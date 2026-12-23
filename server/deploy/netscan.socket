@@ -1,0 +1,12 @@
+[Unit]
+Description=NetScan local socket for nginx
+
+[Socket]
+ListenStream=/run/netscan-download.sock
+SocketUser=www-data
+SocketGroup=www-data
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

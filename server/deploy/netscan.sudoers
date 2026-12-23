@@ -1,0 +1,1 @@
+treenota ALL=(netscan) NOPASSWD: /usr/local/bin/netscan-admin ""

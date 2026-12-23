@@ -1,0 +1,20 @@
+[Unit]
+Description=NetScan read-only APK endpoint
+Requires=netscan.socket
+After=netscan.socket
+
+[Service]
+User=netscan-web
+Group=netscan
+WorkingDirectory=/opt/netscan
+ExecStart=/usr/bin/gunicorn --workers 2 --timeout 90 netscan_admin:application
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0027
+Restart=on-failure
