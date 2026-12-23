@@ -7,12 +7,14 @@ After=netscan.socket
 User=netscan-web
 Group=netscan
 WorkingDirectory=/opt/netscan
-ExecStart=/usr/bin/gunicorn --workers 2 --timeout 90 netscan_admin:application
+Environment=PYTHONPATH=/opt/netscan/dist:/opt/netscan
+ExecStart=/usr/bin/python3 -B -c "from gunicorn.app.wsgiapp import run; run()" --workers 2 --timeout 90 netscan_admin:application
 Environment=PYTHONDONTWRITEBYTECODE=1
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ReadOnlyPaths=/var/lib/netscan
 PrivateDevices=yes
 RestrictAddressFamilies=AF_UNIX
 CapabilityBoundingSet=
