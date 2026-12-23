@@ -1,0 +1,10 @@
+**
+!netscan_admin.py
+!test_release.py
+!deploy/
+!deploy/*.py
+!deploy/*.nginx
+!deploy/*.sudoers
+!deploy/certificate.sha256
+!lab/
+!lab/run.py
