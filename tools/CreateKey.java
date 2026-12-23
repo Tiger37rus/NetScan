@@ -4,7 +4,12 @@ import java.util.*;
 
 class CreateKey {
     public static void main(String[] args) throws Exception {
-        Path dir=Path.of(System.getProperty("user.home"),".netscan-signing");
+        Path home=Path.of(System.getProperty("user.home"));
+        Path old=home.resolve(".netscan-signing");
+        Path dir=home.resolve("Desktop/Project/NetScan/Keys");
+        if(!Files.notExists(old,LinkOption.NOFOLLOW_LINKS))
+            throw new IllegalStateException("Check existing signing files in "+old+" and copy them to "+dir+" instead of generating another key.");
+        Files.createDirectories(dir.getParent());
         if(Files.exists(dir)) throw new IllegalStateException("Already exists. No key replaced: "+dir);
         Files.createDirectory(dir);
         if(dir.getFileSystem().supportedFileAttributeViews().contains("posix"))
