@@ -104,7 +104,7 @@ def application(env, start_response):
     path = env['PATH_INFO']
     if path=='/netscan/apk/latest.json':
         return response('200 OK',dict(row or {'version':0},package=PACKAGE))
-    if not row or path!='/netscan/apk/'+row['sha256']+'.apk':
+    if not row or path!='/netscan/apk/download' and path!='/netscan/apk/'+row['sha256']+'.apk':
         return response('404 Not Found',{})
     f = (ROOT/(row['sha256']+'.apk')).open('rb')
     start_response('200 OK',[('Content-Type','application/vnd.android.package-archive'),
