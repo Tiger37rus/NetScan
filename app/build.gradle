@@ -1,13 +1,35 @@
 plugins { id 'com.android.application' }
+def secrets = new File(System.getProperty("user.home"), ".netscan-signing")
+def props = new Properties()
+def settingsFile = new File(secrets, "signing.properties")
+def keyFile = new File(secrets, "netscan.p12")
+if (settingsFile.isFile()) settingsFile.withInputStream { props.load(it) }
+def ready = keyFile.isFile() && props.getProperty("password") != null
 android {
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        if (ready) {
+            netScan {
+                storeFile keyFile
+                storeType 'PKCS12'
+                storePassword props.getProperty("password")
+                keyAlias 'netscan'
+                keyPassword props.getProperty("password")
+            }
+        }
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.debug' }
+        release { if (ready) signingConfig signingConfigs.netScan }
+    }
     namespace 'ru.treenota.netscan'
     compileSdk 35
     defaultConfig {
         applicationId 'ru.treenota.netscan'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.0.1 Alpha'
+        versionCode 2
+        versionName '0.0.2 Alpha'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -15,3 +37,37 @@ android {
     }
 }
 dependencies { testImplementation 'junit:junit:4.13.2' }
+
+def releaseName = "NetScan-${android.defaultConfig.versionName.replace(' ', '-')}-build${android.defaultConfig.versionCode}.apk"
+def outputDir = new File(System.getProperty('user.home'), 'Desktop/Project/NetScan/Releases')
+def apk = layout.buildDirectory.file('outputs/apk/release/app-release.apk')
+
+tasks.register('netScanCreateKey', Exec) {
+    group = 'netscan'
+    description = 'One-time setup. Never replaces an existing NetScan key.'
+    commandLine new File(System.getProperty('java.home'), File.separator == '\\' ? 'bin/java.exe' : 'bin/java').absolutePath,
+        rootProject.file('tools/CreateKey.java').absolutePath
+}
+tasks.register('netScanCheckKey') {
+    doLast {
+        if (!ready) throw new GradleException('Run :app:netScanCreateKey once, then run :app:netScanRelease separately. Restore the backup if a key already exists.')
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn 'netScanCheckKey' }
+tasks.register('netScanRelease') {
+    group = 'netscan'
+    description = 'Test, sign and export NetScan to Desktop/Project/NetScan/Releases'
+    dependsOn 'netScanCheckKey', 'testReleaseUnitTest', 'assembleRelease'
+    doLast {
+        def source = apk.get().asFile
+        if (!ready || !source.isFile()) throw new GradleException('Signed APK missing')
+        outputDir.mkdirs()
+        def dest = new File(outputDir,releaseName)
+        def tmp = File.createTempFile('NetScan-', '.tmp', outputDir)
+        try {
+            java.nio.file.Files.copy(source.toPath(),tmp.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            java.nio.file.Files.move(tmp.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally { tmp.delete() }
+        logger.lifecycle("NetScan APK: " + dest.absolutePath)
+    }
+}

@@ -79,8 +79,9 @@ public final class MainActivity extends Activity {
             return i;
         });
         label(root,"NetScan",30).setTypeface(Typeface.DEFAULT_BOLD);
-        label(root,"0.0.1 Alpha  ·  build 1     /     USB Host",15);
+        label(root,"" + BuildConfig.VERSION_NAME + "  ·  build " + BuildConfig.VERSION_CODE + "     /     USB Host",15);
         label(root,"Подключите адаптер. Проверка доступа не отправляет кадры и не отключает драйвер принудительно.",16);
+        button(root,"Скачать обновление",v -> Updates.check(this,(Button)v));
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
         root.addView(devices);
@@ -111,7 +112,12 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver,filter,RECEIVER_NOT_EXPORTED);
         else registerReceiver(receiver,filter);
         registered = true;
-        log("NetScan 0.0.1 Alpha build 1 · Android API " + Build.VERSION.SDK_INT + " · USB Host");
+        log("NetScan " + BuildConfig.VERSION_NAME + " build " + BuildConfig.VERSION_CODE + " · Android API " + Build.VERSION.SDK_INT + " · USB Host");
+    }
+
+    protected void onActivityResult(int requestCode,int resultCode,Intent data) {
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==Updates.SAVE) Updates.save(this,resultCode==RESULT_OK && data!=null ? data.getData() : null);
     }
 
     protected void onResume() { super.onResume(); scan(); }
