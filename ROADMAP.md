@@ -23,3 +23,6 @@
 
 - [x] Server build 3 — локальный Docker-стенд для подписанного Android build 4.
 - [ ] Получить NETSCAN_LAB_PASS, сверить версии и хеши перед вмешательством на VPS.
+
+- [x] Server 0.0.4 build 4 — проверка реального подписанного APK без Docker в закрытой временной папке VPS.
+- [ ] Подтвердить NETSCAN_CHECK_PASS, согласовать отдельный путь поставки службы. TreeNota transactional_sql не поддерживает конфигурацию systemd и nginx. Номер TreeNota 68 не использовать для NetScan.
