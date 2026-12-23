@@ -1,8 +1,8 @@
 plugins { id 'com.android.application' }
 def secrets = new File(System.getProperty("user.home"), "Desktop/Project/NetScan/Keys")
 def props = new Properties()
-def settingsFile = new File(secrets, "signing.properties")
-def keyFile = new File(secrets, "netscan.p12")
+def settingsFile = new File(System.getProperty("user.home"), ".gradle/netscan-signing.properties")
+def keyFile = new File(secrets, "netscan.jks")
 if (settingsFile.isFile()) settingsFile.withInputStream { props.load(it) }
 def ready = keyFile.isFile() && props.getProperty("password") != null
 android {
@@ -11,7 +11,7 @@ android {
         if (ready) {
             netScan {
                 storeFile keyFile
-                storeType 'PKCS12'
+                storeType props.getProperty('type', 'JKS')
                 storePassword props.getProperty("password")
                 keyAlias 'netscan'
                 keyPassword props.getProperty("password")
@@ -28,8 +28,8 @@ android {
         applicationId 'ru.treenota.netscan'
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName '0.0.3 Alpha'
+        versionCode 4
+        versionName '0.0.4 Alpha'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -42,15 +42,20 @@ def releaseName = "NetScan-${android.defaultConfig.versionName.replace(' ', '-')
 def outputDir = new File(System.getProperty('user.home'), 'Desktop/Project/NetScan/Releases')
 def apk = layout.buildDirectory.file('outputs/apk/release/app-release.apk')
 
-tasks.register('netScanCreateKey', Exec) {
+tasks.register('netScanSetupSigning', Exec) {
     group = 'netscan'
-    description = 'One-time setup. Never replaces an existing NetScan key.'
-    commandLine new File(System.getProperty('java.home'), File.separator == '\\' ? 'bin/java.exe' : 'bin/java').absolutePath,
-        rootProject.file('tools/CreateKey.java').absolutePath
+    description = 'Connect the existing Android Studio key using a local password dialog.'
+    commandLine new File(System.getProperty('java.home'), System.getProperty('os.name').startsWith('Windows') ? 'bin/java.exe' : 'bin/java').absolutePath,
+        rootProject.file('tools/SetupSigning.java').absolutePath
 }
 tasks.register('netScanCheckKey') {
     doLast {
-        if (!ready) throw new GradleException('Run :app:netScanCreateKey once, then run :app:netScanRelease separately. Restore the backup if a key already exists.')
+        if (!ready) throw new GradleException('Run :app:netScanSetupSigning, then sync and run :app:netScanRelease.')
+        def ks = java.security.KeyStore.getInstance(keyFile, props.getProperty('password').toCharArray())
+        def cert = ks.getCertificate('netscan')
+        if (!ks.isKeyEntry('netscan') || cert == null ||
+            java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance('SHA-256').digest(cert.encoded)) != props.getProperty('certificate'))
+            throw new GradleException('Unexpected NetScan signing certificate.')
     }
 }
 tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn 'netScanCheckKey' }
