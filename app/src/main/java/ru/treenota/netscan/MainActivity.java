@@ -1,0 +1,244 @@
+package ru.treenota.netscan;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.hardware.usb.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.util.UUID;
+import java.util.concurrent.*;
+
+public final class MainActivity extends Activity {
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private final String result = "ru.treenota.netscan.USB." + UUID.randomUUID();
+    private UsbManager usb;
+    private LinearLayout devices;
+    private TextView journal;
+    private UsbDevice pending;
+    private boolean busy;
+    private boolean registered;
+    private int generation;
+
+    private final BroadcastReceiver receiver = new BroadcastReceiver() {
+        public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (result.equals(action)) {
+                UsbDevice d = pending;
+                pending = null;
+                if (d != null) {
+                    if (present(d) && usb.hasPermission(d)) {
+                        log("Разрешение получено");
+                        read(d, false);
+                    } else log("Разрешение не получено или USB отключён");
+                }
+            } else {
+                generation++;
+                pending = null;
+                log(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
+                        ? "USB отключён" : "USB подключён");
+            }
+            scan();
+        }
+    };
+
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+
+    private TextView label(LinearLayout parent, String title, int size) {
+        TextView v = new TextView(this);
+        v.setText(title);
+        v.setTextSize(size);
+        v.setTextColor(Color.rgb(17,48,68));
+        v.setPadding(0,dp(9),0,dp(7));
+        parent.addView(v);
+        return v;
+    }
+
+    private void button(LinearLayout parent, String title, View.OnClickListener click) {
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setText(title);
+        b.setOnClickListener(click);
+        parent.addView(b);
+    }
+
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18),dp(12),dp(18),dp(24));
+        root.setBackgroundColor(Color.rgb(242,247,249));
+        scroll.addView(root);
+        setContentView(scroll);
+        scroll.setOnApplyWindowInsetsListener((v,i) -> {
+            v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),
+                    i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
+            return i;
+        });
+        label(root,"NetScan",30).setTypeface(Typeface.DEFAULT_BOLD);
+        label(root,"0.0.1 Alpha  ·  build 1     /     USB Host",15);
+        label(root,"Подключите адаптер. Проверка доступа не отправляет кадры и не отключает драйвер принудительно.",16);
+        devices = new LinearLayout(this);
+        devices.setOrientation(LinearLayout.VERTICAL);
+        root.addView(devices);
+        button(root,"Обновить список",v -> {
+            pending = null;
+            scan();
+            log("Список обновлён");
+        });
+        label(root,"Журнал",21);
+        button(root,"Копировать журнал",v -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(
+                    ClipData.newPlainText("NetScan",journal.getText()));
+            Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();
+        });
+        button(root,"Очистить",v -> journal.setText(""));
+        journal = label(root,"",13);
+        journal.setTypeface(Typeface.MONOSPACE);
+        journal.setTextIsSelectable(true);
+        usb = getSystemService(UsbManager.class);
+        if (usb == null || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_USB_HOST)) {
+            usb = null;
+            log("USB Host не заявлен системой");
+            return;
+        }
+        IntentFilter filter = new IntentFilter(result);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver,filter,RECEIVER_NOT_EXPORTED);
+        else registerReceiver(receiver,filter);
+        registered = true;
+        log("NetScan 0.0.1 Alpha build 1 · Android API " + Build.VERSION.SDK_INT + " · USB Host");
+    }
+
+    protected void onResume() { super.onResume(); scan(); }
+    protected void onDestroy() {
+        if (registered) unregisterReceiver(receiver);
+        super.onDestroy();
+    }
+
+    private void log(String line) {
+        String s = journal.getText() + line + "\n";
+        journal.setText(s.substring(Math.max(0,s.length()-32000)));
+    }
+
+    private static String id(UsbDevice d) {
+        return Probe.hex(d.getVendorId(),4) + ":" + Probe.hex(d.getProductId(),4);
+    }
+
+    private boolean present(UsbDevice d) {
+        UsbDevice now = usb.getDeviceList().get(d.getDeviceName());
+        return now != null && id(now).equals(id(d));
+    }
+
+    private void scan() {
+        devices.removeAllViews();
+        if (usb == null) return;
+        if (busy || pending != null) {
+            label(devices,busy ? "Чтение USB…" : "Ожидается разрешение…",17);
+            return;
+        }
+        for (UsbDevice d : usb.getDeviceList().values()) {
+            String name = Probe.family(d.getVendorId(),d.getProductId());
+            label(devices,id(d) + " · " + (name == null ? "Не поддерживается" : name),17);
+            if (name == null) continue;
+            boolean granted = usb.hasPermission(d);
+            button(devices,granted ? "Прочитать дескрипторы" : "Разрешить и прочитать",v -> request(d));
+            if (granted) button(devices,"Проверить прямой доступ",v ->
+                new AlertDialog.Builder(this).setTitle(id(d))
+                    .setMessage("Попробовать захватить интерфейс 0 без force и сразу освободить? Занятый интерфейс может отказать.")
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Проверить",(dialog,n) -> read(d,true)).show());
+        }
+        if (devices.getChildCount()==0) label(devices,"USB-устройства не найдены",17);
+    }
+
+    private void request(UsbDevice d) {
+        if (!present(d)) { scan(); return; }
+        if (usb.hasPermission(d)) { read(d,false); return; }
+        pending = d;
+        scan();
+        log(id(d) + " · запрос разрешения");
+        try {
+            PendingIntent reply = PendingIntent.getBroadcast(this,0,
+                new Intent(result).setPackage(getPackageName()),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_CANCEL_CURRENT);
+            usb.requestPermission(d,reply);
+        } catch (RuntimeException e) {
+            pending = null;
+            log("Ошибка разрешения · " + e.getClass().getSimpleName());
+            scan();
+        }
+    }
+
+    private void read(UsbDevice d, boolean claim) {
+        if (busy || !present(d) || !usb.hasPermission(d)) {
+            log("Обновите список и проверьте разрешение");
+            scan();
+            return;
+        }
+        busy = true;
+        scan();
+        int token = generation;
+        IO.execute(() -> {
+            StringBuilder out = new StringBuilder(id(d)).append(" · ")
+                    .append(Probe.family(d.getVendorId(),d.getProductId())).append("\n");
+            try { inspect(d,claim,out); }
+            catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                busy = false;
+                if (token != generation || !present(d)) log("USB изменился, повторите проверку");
+                else log(out.toString());
+                scan();
+            });
+        });
+    }
+
+    private void inspect(UsbDevice d, boolean claim, StringBuilder out) {
+        out.append("openDevice ");
+        UsbDeviceConnection c = usb.openDevice(d);
+        if (c == null) { out.append("FAIL"); return; }
+        try {
+            out.append("OK · дескрипторы ");
+            byte[] raw = c.getRawDescriptors();
+            String rev = Probe.revision(raw,d.getVendorId(),d.getProductId());
+            if (rev == null) { out.append("FAIL"); return; }
+            out.append(raw.length).append(" Б · bcdDevice 0x").append(rev)
+               .append(" · конфигураций ").append(d.getConfigurationCount()).append("\n");
+            UsbInterface zero = null;
+            for (int k=0;k<d.getConfigurationCount();k++) {
+                UsbConfiguration cfg = d.getConfiguration(k);
+                out.append("Конфигурация ").append(cfg.getId()).append("\n");
+                for (int j=0;j<cfg.getInterfaceCount();j++) {
+                    UsbInterface i = cfg.getInterface(j);
+                    if (i.getId()==0 && i.getAlternateSetting()==0) zero=i;
+                    out.append(" IF ").append(i.getId()).append(" alt ").append(i.getAlternateSetting())
+                       .append(" class/sub ").append(Probe.hex(i.getInterfaceClass(),2))
+                       .append("/").append(Probe.hex(i.getInterfaceSubclass(),2)).append("\n");
+                    for (int n=0;n<i.getEndpointCount();n++) {
+                        UsbEndpoint ep = i.getEndpoint(n);
+                        out.append("  0x").append(Probe.hex(ep.getAddress(),2))
+                           .append(ep.getDirection()==UsbConstants.USB_DIR_IN ? " IN " : " OUT ")
+                           .append(new String[]{"Control","Iso","Bulk","Interrupt"}[ep.getType()])
+                           .append(" max ").append(ep.getMaxPacketSize()).append("\n");
+                    }
+                }
+            }
+            if (!claim) return;
+            if (zero==null || !present(d)) { out.append("IF 0 недоступен"); return; }
+            UsbInterface target = zero;
+            out.append("IF 0 · force=false · ");
+            Probe.check(new Probe.Port() {
+                public boolean claim() { return c.claimInterface(target,false); }
+                public boolean release() { return c.releaseInterface(target); }
+            },out);
+        } finally {
+            c.close();
+            out.append("\nСоединение закрыто");
+        }
+    }
+}
