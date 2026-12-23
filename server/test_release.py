@@ -25,11 +25,14 @@ class Release(unittest.TestCase):
         self.call('apk_upload')
         path=self.sha+'.apk'
         self.assertEqual(self.get(path)[0],'404 Not Found')
+        self.assertEqual(self.get('download')[0],'404 Not Found')
         self.assertEqual(self.call('apk_publish')['apk']['notes'],'тест')
         self.assertEqual(self.get(path)[1],b'abc')
+        self.assertEqual(self.get('download'),('200 OK',b'abc'))
         self.assertIn(b'"version": 2',self.get('latest.json')[1])
         self.call('apk_unpublish')
         self.assertEqual(self.get(path)[0],'404 Not Found')
+        self.assertEqual(self.get('download')[0],'404 Not Found')
         self.assertRaises(ValueError,self.call,'apk_upload')
     def test_reject(self):
         for data in (b'a',b'abcd',b'xxx'):
