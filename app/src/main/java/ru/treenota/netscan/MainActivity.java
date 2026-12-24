@@ -198,7 +198,8 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
 
-    protected void onResume() { super.onResume(); scan(); }
+    protected void onResume() { super.onResume(); scan(); InstallPrompt.resume(this); }
+    @Override protected void onPause() { InstallPrompt.pause(this); super.onPause(); }
     protected void onDestroy() {
         if (registered) unregisterReceiver(receiver);
         super.onDestroy();

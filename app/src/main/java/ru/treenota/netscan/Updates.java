@@ -59,7 +59,7 @@ final class Updates {
                 if(!hash.matches("[a-f0-9]{64}") || size<1 || size>104857600) throw new IOException();
                 String message=j.getString("name")+" · сборка "+version+" · "+
                     (size+1023)/1024+" КБ\n\n"+j.optString("notes")+
-                    "\n\nСкачивание через доступную сеть Android. Установка вручную.";
+                    "\n\nСкачивание через доступную сеть Android. Установку подтвердите в Android.";
                 a.runOnUiThread(()->{
                     if(!a.isDestroyed()&&!a.isFinishing()) new AlertDialog.Builder(a)
                         .setTitle("Обновление NetScan").setMessage(message)
@@ -97,8 +97,8 @@ final class Updates {
                     throw new IOException();
                 if(android.os.Build.VERSION.SDK_INT>=29) {
                     try {
-                        publishDownload(a,file,version);
-                        report(a,"Обновление в папке «Загрузки». Откройте APK для установки.");
+                        Uri ready=publishDownload(a,file,version);
+                        a.runOnUiThread(()->InstallPrompt.ready(ready));
                     } catch(Exception e) {
                         report(a,"Не удалось сохранить APK в «Загрузки». Проверьте свободное место.");
                     } finally { file.delete(); }
@@ -122,7 +122,7 @@ final class Updates {
     }
 
     @android.annotation.TargetApi(29)
-    private static void publishDownload(Activity a,File file,int version) throws IOException {
+    private static Uri publishDownload(Activity a,File file,int version) throws IOException {
         ContentResolver resolver=a.getContentResolver();
         ContentValues meta=new ContentValues();
         meta.put("_display_name","NetScan-build"+version+".apk");
@@ -144,6 +144,7 @@ final class Updates {
             meta.put("is_pending",0);
             if(resolver.update(uri,meta,null,null)!=1)throw new IOException();
             published=true;
+            return uri;
         } finally {
             if(!published)resolver.delete(uri,null,null);
         }
