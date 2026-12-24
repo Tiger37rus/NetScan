@@ -245,9 +245,9 @@ public final class MainActivity extends Activity {
             action.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
             if(granted && id(d).equals("0BDA:8153"))
-                button(box,"Проверить приём с ПК",v -> new AlertDialog.Builder(this)
+                button(box,"Проверить обмен с ПК",v -> new AlertDialog.Builder(this)
                     .setTitle("Проверить переключение USB?")
-                    .setMessage("Только на своей тестовой сети. Связь может прерваться. NetScan включит режим данных, подождёт до 5 секунд и вернёт исходный режим. Запустите NETSCAN_RX.bat на ПК и сравните шестизначный код. В журнале будут только результат и код теста. При сбое переподключите адаптер.")
+                    .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
                     .setNeutralButton("Только режим",(dialog,n)->read(d,true,true,false))
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Проверить",(dialog,n)->read(d,true,true,true)).show());
@@ -402,11 +402,13 @@ public final class MainActivity extends Activity {
         if(zero==null || one==null)return skip;
         UsbInterface idle=zero, data=one;
         UsbEndpoint input=data.getEndpoint(data.getEndpoint(0).getAddress()==129?0:1);
+        UsbEndpoint output=data.getEndpoint(data.getEndpoint(0).getAddress()==2?0:1);
         return EcmTrial.run(new EcmTrial.Port(){
             public boolean claim(){return c.claimInterface(idle,false);}
             public int current(){return queryByte(c,0x81,10,1);}
             public boolean select(int alt){return c.setInterface(alt==0?idle:data);}
             public boolean release(){return c.releaseInterface(idle);}
-        },out,receive ? new LanMarker((buffer,timeout)->c.bulkTransfer(input,buffer,buffer.length,timeout)) : null);
+        },out,receive ? new LanMarker((buffer,timeout)->c.bulkTransfer(input,buffer,buffer.length,timeout),
+                frame->c.bulkTransfer(output,frame,frame.length,1200)) : null);
     }
 }

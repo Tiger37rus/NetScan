@@ -5,10 +5,14 @@ import java.nio.charset.StandardCharsets;
 final class LanMarker implements EcmTrial.Input {
     private static final byte[] PREFIX="NETSCAN-RX-13/".getBytes(StandardCharsets.US_ASCII);
     private final EcmTrial.Input source;
+    interface Output { int send(byte[] frame); }
+    private final Output output;
+    private String sent;
     private String code;
     private int count;
 
-    LanMarker(EcmTrial.Input source) { this.source=source; }
+    LanMarker(EcmTrial.Input source) { this(source,null); }
+    LanMarker(EcmTrial.Input source,Output output) { this.source=source;this.output=output; }
 
     private static int word(byte[] b,int i){return (b[i]&255)*256+(b[i+1]&255);}
     static String parse(byte[] b,int n){
@@ -38,11 +42,24 @@ final class LanMarker implements EcmTrial.Input {
             code=parse(b,n);
             if(code!=null)break;
         }
+        if(code!=null && output!=null){
+            java.security.SecureRandom random=new java.security.SecureRandom();
+            String phone=Integer.toString(100000+random.nextInt(900000));
+            byte[] mac=new byte[6];
+            random.nextBytes(mac);
+            byte[] frame=LanReply.make(code,phone,mac);
+            sent="Запись в USB не подтверждена.";
+            try {
+                int n=output.send(frame);
+                if(n==frame.length)sent="Код телефона: "+phone+". Сверьте на ПК.";
+                else sent+=" TX="+n+"/"+frame.length;
+            } catch(RuntimeException ignored) {}
+        }
         return last;
     }
 
     public String summary(){
         return code==null ? "Метка ПК не найдена. Чтений с данными: "+count+"."
-                : "Получена метка ПК: "+code+". Сверьте код на компьютере.";
+                : "Получена метка ПК: "+code+". "+(sent==null?"Сверьте код на компьютере.":sent);
     }
 }

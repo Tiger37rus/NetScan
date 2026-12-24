@@ -39,3 +39,6 @@
 
 ## 0.0.13 Alpha build 13
 Проверка приёма известной метки с Windows через Realtek.
+
+## 0.0.14 Alpha build 14
+Обратный тестовый код Realtek, выбор Ethernet в NETSCAN_RX.bat. Подготовлены исходники.

@@ -19,6 +19,26 @@ public class LanMarkerTest {
             return 62;
         });
         check(m.read(new byte[2048],5000)==62 && reads[0]==2 && m.summary().contains("512345"));
+        EcmTrial.Input valid=(b,time)->{System.arraycopy(frame,0,b,0,62);return 62;};
+        int[] sent={0};
+        LanMarker both=new LanMarker(valid,b->{
+            sent[0]++;
+            check(b.length==69 && (b[6]&3)==2 && b[37]==22 && b[39]==35);
+            int sum=0;
+            for(int i=14;i<34;i+=2)sum+=((b[i]&255)<<8)+(b[i+1]&255);
+            check(sum%65535==0);
+            check(new String(b,42,27,java.nio.charset.StandardCharsets.US_ASCII).matches("NETSCAN-TX-14/512345/[0-9]{6}"));
+            return b.length;
+        });
+        both.read(new byte[2048],5000);
+        check(sent[0]==1 && both.summary().contains("Код телефона"));
+        LanMarker partial=new LanMarker(valid,b->3);
+        partial.read(new byte[2048],5000);
+        check(partial.summary().contains("TX=3/69"));
+        frame[42]=0;
+        LanMarker unrelated=new LanMarker(valid,b->{throw new AssertionError();});
+        unrelated.read(new byte[2048],5000);
+        check(unrelated.summary().contains("не найдена"));
         LanMarker empty=new LanMarker((b,time)->-1);
         check(empty.read(new byte[2048],5000)==-1 && empty.summary().contains("не найдена"));
     }
