@@ -36,7 +36,7 @@ final class EcmTrial {
         return run(port,log,null);
     }
 
-    interface Input { int read(byte[] buffer,int timeout); }
+    interface Input { int read(byte[] buffer,int timeout); default String summary(){return null;} }
 
     static String run(Port port,StringBuilder log,Input input) {
         String rx="Чтение USB прервано.";
@@ -59,6 +59,8 @@ final class EcmTrial {
                         log.append(" · RX=").append(n);
                         rx=n>0 && n<=buffer.length ? "Получено по USB: "+n+" Б. Передача не проверялась."
                                 : "Данные не получены. Возможны тишина в сети или ошибка чтения USB.";
+                        String summary=input.summary();
+                        if(summary!=null){rx=summary;log.append(" · ").append(summary);}
                     } finally { java.util.Arrays.fill(buffer,(byte)0); }
                 }
             }

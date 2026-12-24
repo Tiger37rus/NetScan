@@ -245,9 +245,9 @@ public final class MainActivity extends Activity {
             action.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
             if(granted && id(d).equals("0BDA:8153"))
-                button(box,"Проверить приём Realtek",v -> new AlertDialog.Builder(this)
+                button(box,"Проверить приём с ПК",v -> new AlertDialog.Builder(this)
                     .setTitle("Проверить переключение USB?")
-                    .setMessage("Только на своей тестовой сети. Связь может прерваться. NetScan включит режим данных, подождёт до 5 секунд и вернёт исходный режим. В журнал попадёт только размер. При сбое переподключите адаптер.")
+                    .setMessage("Только на своей тестовой сети. Связь может прерваться. NetScan включит режим данных, подождёт до 5 секунд и вернёт исходный режим. Запустите NETSCAN_RX.bat на ПК и сравните шестизначный код. В журнале будут только результат и код теста. При сбое переподключите адаптер.")
                     .setNeutralButton("Только режим",(dialog,n)->read(d,true,true,false))
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Проверить",(dialog,n)->read(d,true,true,true)).show());
@@ -407,6 +407,6 @@ public final class MainActivity extends Activity {
             public int current(){return queryByte(c,0x81,10,1);}
             public boolean select(int alt){return c.setInterface(alt==0?idle:data);}
             public boolean release(){return c.releaseInterface(idle);}
-        },out,receive ? (buffer,timeout)->c.bulkTransfer(input,buffer,buffer.length,timeout) : null);
+        },out,receive ? new LanMarker((buffer,timeout)->c.bulkTransfer(input,buffer,buffer.length,timeout)) : null);
     }
 }
