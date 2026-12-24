@@ -245,12 +245,19 @@ public final class MainActivity extends Activity {
             action.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
             if(granted && id(d).equals("0BDA:8153"))
+            {
+                button(box,"Проверить DHCP",v -> new AlertDialog.Builder(this)
+                    .setTitle("Запросить предложение адреса?")
+                    .setMessage("Подключите Realtek к своему роутеру. NetScan отправит один запрос и подождёт до 5 секунд. Адрес не будет назначен. При сбое переподключите адаптер.")
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Проверить",(dialog,n)->read(d,true,true,true,true)).show());
                 button(box,"Проверить обмен с ПК",v -> new AlertDialog.Builder(this)
                     .setTitle("Проверить переключение USB?")
                     .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
                     .setNeutralButton("Только режим",(dialog,n)->read(d,true,true,false))
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Проверить",(dialog,n)->read(d,true,true,true)).show());
+            }
             if(granted)button(box,"Считать сведения об адаптере",v -> request(d));
         }
         if (devices.getChildCount()==0) label(devices,"USB-устройства не найдены",17);
@@ -277,6 +284,9 @@ public final class MainActivity extends Activity {
     private void read(UsbDevice d, boolean claim) { read(d,claim,false,false); }
 
     private void read(UsbDevice d, boolean claim, boolean trial, boolean receive) {
+        read(d,claim,trial,receive,false);
+    }
+    private void read(UsbDevice d, boolean claim, boolean trial, boolean receive, boolean dhcp) {
         if (busy || !present(d) || !usb.hasPermission(d)) {
             log("Обновите список и проверьте разрешение");
             scan();
@@ -290,7 +300,7 @@ public final class MainActivity extends Activity {
             StringBuilder out = new StringBuilder(id(d)).append(" · ")
                     .append(Probe.family(d.getVendorId(),d.getProductId())).append("\n");
             StringBuilder verdict = new StringBuilder();
-            try { inspect(d,claim,out,verdict,trial,receive); }
+            try { inspect(d,claim,out,verdict,trial,receive,dhcp); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
@@ -311,7 +321,7 @@ public final class MainActivity extends Activity {
         return c.controlTransfer(type,request,0,index,value,1,1200)==1 ? value[0]&255 : -1;
     }
 
-    private void inspect(UsbDevice d, boolean claim, StringBuilder out, StringBuilder verdict, boolean trial, boolean receive) {
+    private void inspect(UsbDevice d, boolean claim, StringBuilder out, StringBuilder verdict, boolean trial, boolean receive, boolean dhcp) {
         out.append("openDevice ");
         UsbDeviceConnection c = usb.openDevice(d);
         if (c == null) { out.append("FAIL"); return; }
@@ -362,7 +372,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             if(trial) {
-                verdict.append(trial(d,c,active,rev,raw,out,receive));
+                verdict.append(trial(d,c,active,rev,raw,out,receive,dhcp));
                 out.append("\n").append(verdict);
                 return;
             }
@@ -378,7 +388,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private String trial(UsbDevice d,UsbDeviceConnection c,int active,String rev,byte[] raw,StringBuilder out,boolean receive) {
+    private String trial(UsbDevice d,UsbDeviceConnection c,int active,String rev,byte[] raw,StringBuilder out,boolean receive, boolean dhcp) {
         String skip="Профиль Realtek не подтверждён. Переключение пропущено.";
         if(!id(d).equals("0BDA:8153") || !"3100".equals(rev) || active!=2 || !EcmTrial.union(raw))return skip;
         UsbInterface zero=null,one=null;
@@ -403,12 +413,13 @@ public final class MainActivity extends Activity {
         UsbInterface idle=zero, data=one;
         UsbEndpoint input=data.getEndpoint(data.getEndpoint(0).getAddress()==129?0:1);
         UsbEndpoint output=data.getEndpoint(data.getEndpoint(0).getAddress()==2?0:1);
+        EcmTrial.Input source=(buffer,timeout)->c.bulkTransfer(input,buffer,buffer.length,timeout);
+        LanMarker.Output sink=frame->c.bulkTransfer(output,frame,frame.length,1200);
         return EcmTrial.run(new EcmTrial.Port(){
             public boolean claim(){return c.claimInterface(idle,false);}
             public int current(){return queryByte(c,0x81,10,1);}
             public boolean select(int alt){return c.setInterface(alt==0?idle:data);}
             public boolean release(){return c.releaseInterface(idle);}
-        },out,receive ? new LanMarker((buffer,timeout)->c.bulkTransfer(input,buffer,buffer.length,timeout),
-                frame->c.bulkTransfer(output,frame,frame.length,1200)) : null);
+        },out,dhcp ? new Dhcp(source,sink) : receive ? new LanMarker(source,sink) : null);
     }
 }
