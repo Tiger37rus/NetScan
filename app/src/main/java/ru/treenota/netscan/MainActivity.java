@@ -233,10 +233,10 @@ public final class MainActivity extends Activity {
             if (name == null) { label(box,"Устройство пока не поддерживается",15); continue; }
             boolean granted = usb.hasPermission(d);
             label(box,granted?results.getOrDefault(d.getDeviceName(),"Доступ к USB разрешён"):"Нужно разрешение на доступ к USB",15);
-            Button action=button(box,granted?"Проверить прямой доступ":"Разрешить доступ",v -> {
+            Button action=button(box,granted?"Проверить каналы данных":"Разрешить доступ",v -> {
                 if(!granted){ request(d); return; }
                 new AlertDialog.Builder(this).setTitle(id(d))
-                    .setMessage("NetScan ненадолго запросит доступ к адаптеру и сразу освободит его. Проверка не отправляет данные в сеть.")
+                    .setMessage("NetScan проверит доступ к интерфейсу данных без переключения режима и отправки пакетов.")
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Проверить",(dialog,n) -> read(d,true)).show();
             });
@@ -279,7 +279,8 @@ public final class MainActivity extends Activity {
         IO.execute(() -> {
             StringBuilder out = new StringBuilder(id(d)).append(" · ")
                     .append(Probe.family(d.getVendorId(),d.getProductId())).append("\n");
-            try { inspect(d,claim,out); }
+            StringBuilder verdict = new StringBuilder();
+            try { inspect(d,claim,out,verdict); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
@@ -287,7 +288,7 @@ public final class MainActivity extends Activity {
                 if (token != generation || !present(d)) log("USB изменился, повторите проверку");
                 else {
                     String detail=out.toString();
-                    results.put(d.getDeviceName(), UsbOutcome.describe(detail,claim));
+                    results.put(d.getDeviceName(), verdict.length()==0 || detail.contains("Ошибка") ? UsbOutcome.describe(detail,claim) : verdict.toString());
                     log(detail);
                 }
                 scan();
@@ -295,7 +296,12 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void inspect(UsbDevice d, boolean claim, StringBuilder out) {
+    private static int queryByte(UsbDeviceConnection c,int type,int request,int index) {
+        byte[] value=new byte[1];
+        return c.controlTransfer(type,request,0,index,value,1,1200)==1 ? value[0]&255 : -1;
+    }
+
+    private void inspect(UsbDevice d, boolean claim, StringBuilder out, StringBuilder verdict) {
         out.append("openDevice ");
         UsbDeviceConnection c = usb.openDevice(d);
         if (c == null) { out.append("FAIL"); return; }
@@ -306,33 +312,51 @@ public final class MainActivity extends Activity {
             if (rev == null) { out.append("FAIL"); return; }
             out.append(raw.length).append(" Б · bcdDevice 0x").append(rev)
                .append(" · конфигураций ").append(d.getConfigurationCount()).append("\n");
-            UsbInterface zero = null;
+            int active = queryByte(c,0x80,8,0);
+            out.append("GET_CONFIGURATION ").append(active).append("\n");
+            DataProbe<UsbInterface> data = new DataProbe<>();
+            boolean known=false;
             for (int k=0;k<d.getConfigurationCount();k++) {
                 UsbConfiguration cfg = d.getConfiguration(k);
+                if (cfg.getId()==active) known=true;
                 out.append("Конфигурация ").append(cfg.getId()).append("\n");
                 for (int j=0;j<cfg.getInterfaceCount();j++) {
                     UsbInterface i = cfg.getInterface(j);
-                    if (i.getId()==0 && i.getAlternateSetting()==0) zero=i;
+                    boolean in=false, send=false;
                     out.append(" IF ").append(i.getId()).append(" alt ").append(i.getAlternateSetting())
                        .append(" class/sub ").append(Probe.hex(i.getInterfaceClass(),2))
                        .append("/").append(Probe.hex(i.getInterfaceSubclass(),2)).append("\n");
                     for (int n=0;n<i.getEndpointCount();n++) {
                         UsbEndpoint ep = i.getEndpoint(n);
+                        if(ep.getType()==UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                            if(ep.getDirection()==UsbConstants.USB_DIR_IN) in=true;
+                            else send=true;
+                        }
                         out.append("  0x").append(Probe.hex(ep.getAddress(),2))
                            .append(ep.getDirection()==UsbConstants.USB_DIR_IN ? " IN " : " OUT ")
                            .append(new String[]{"Control","Iso","Bulk","Interrupt"}[ep.getType()])
                            .append(" max ").append(ep.getMaxPacketSize()).append("\n");
                     }
+                    if(cfg.getId()==active)
+                        data.add(i,i.getId(),i.getAlternateSetting(),i.getInterfaceClass(),in,send);
                 }
             }
-            if (!claim) return;
-            if (zero==null || !present(d)) { out.append("IF 0 недоступен"); return; }
-            UsbInterface target = zero;
-            out.append("IF 0 · force=false · ");
-            Probe.check(new Probe.Port() {
-                public boolean claim() { return c.claimInterface(target,false); }
-                public boolean release() { return c.releaseInterface(target); }
-            },out);
+            if(active<=0 || !known) {
+                verdict.append(active==0 ? "Адаптер не настроен системой." : "Не удалось прочитать активную конфигурацию USB.");
+                return;
+            }
+            verdict.append("Конфигурация USB ").append(active).append(". ");
+            if (!claim) { verdict.append("Сведения получены."); return; }
+            if (!present(d) || queryByte(c,0x80,8,0)!=active) {
+                verdict.append("Устройство изменилось. Повторите проверку.");
+                return;
+            }
+            verdict.append(data.run(new DataProbe.Access<UsbInterface>() {
+                public boolean claim(UsbInterface target) { return c.claimInterface(target,false); }
+                public int alternate(int id) { return queryByte(c,0x81,10,id); }
+                public boolean release(UsbInterface target) { return c.releaseInterface(target); }
+            },out));
+            out.append("\n").append(verdict);
         } finally {
             c.close();
             out.append("\nСоединение закрыто");
