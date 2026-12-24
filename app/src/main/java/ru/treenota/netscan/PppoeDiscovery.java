@@ -106,7 +106,9 @@ final class PppoeDiscovery implements EcmTrial.Input {
                 }else errors=0;
                 String match=offer(b,n,q);
                 if(match!=null){
-                    result=match+"\nВремя ожидания · "+((clock.getAsLong()-start)/1000000)+" мс\nСеанс не открывался.";
+                    result=match+"\nВремя ожидания · "+((clock.getAsLong()-start)/1000000)+" мс\n";
+                    result+=run.mode==CableRun.Mode.SESSION?
+                        new PppoeTrial(input,output,run,clock).test(b,n,q):"Сеанс не открывался.";
                     return n;
                 }
             }

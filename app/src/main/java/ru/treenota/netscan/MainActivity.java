@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     private UsbDevice pending;
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
-        PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии");
+        SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -352,10 +352,18 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Начать",(dialog,n)->read(d,Task.LINE)).show();
     }
 
+    private void pppoeTest(UsbDevice device,String service){
+        new AlertDialog.Builder(this).setTitle("Проверка PPPoE")
+            .setMessage("«Линия» проверит ответ концентратора. «Тест сеанса» временно откроет сеанс и запросит его завершение. Используйте на свободной линии. Логин и пароль не передаются.")
+            .setNeutralButton("Отмена",null)
+            .setNegativeButton("Линия",(d,i)->read(device,Task.PPPOE,null,service))
+            .setPositiveButton("Тест сеанса",(d,i)->read(device,Task.SESSION,null,service)).show();
+    }
+
     private void connection(UsbDevice device){
         new AlertDialog.Builder(this).setTitle("Подключение")
             .setItems(new String[]{"DHCP · автоматически","Статический IP","PPPoE · линия и профили"},(dialog,n)->{
-                if(n==2)new PppoeProfiles(this,service->read(device,Task.PPPOE,null,service)).show();
+                if(n==2)new PppoeProfiles(this,service->pppoeTest(device,service)).show();
                 else if(n==1)new ProfileDialog(this,p->read(device,Task.STATIC,p)).show();
                 else new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
                     .setMessage("NetScan будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.")
@@ -582,7 +590,8 @@ public final class MainActivity extends Activity {
             return;
         }
         log(id(d)+" · "+task.title);
-        CableRun.Mode mode=task==Task.PPPOE?CableRun.Mode.PPPOE:
+        CableRun.Mode mode=task==Task.SESSION?CableRun.Mode.SESSION:
+                task==Task.PPPOE?CableRun.Mode.PPPOE:
                 task==Task.STATIC?CableRun.Mode.STATIC:
                 task==Task.LINE?CableRun.Mode.GATEWAY:
                 task==Task.CONNECT?CableRun.Mode.CONNECT:
@@ -740,7 +749,7 @@ public final class MainActivity extends Activity {
             if(run.cancelled())return "Проверка остановлена.";
             byte[] mac=EcmAddress.read(raw,(index,lang,b)->c.controlTransfer(0x80,6,0x0300|index,lang,b,b.length,650));
             out.append(mac!=null?"MAC из ECM\n":"Временный MAC\n");
-            test=run.mode==CableRun.Mode.PPPOE?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
+            test=(run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
                 run.mode==CableRun.Mode.STATIC?run.profile.check(source,sink,run,mac):new Dhcp(source,sink,run,mac,System::nanoTime);
         } else if(task==Task.PC) test=new LanMarker(source,sink);
         return EcmTrial.run(new EcmTrial.Port(){
