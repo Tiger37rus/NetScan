@@ -297,7 +297,7 @@ final class Dhcp implements EcmTrial.Input {
         if(output.send(request)!=request.length)return -1;
         Reply selected=null;
         long start=clock.getAsLong();
-        result="Предложение DHCP не получено. Проверьте кабель и настройки роутера.";
+        result="Подходящего предложения DHCP не получено.";
         long first=start;
         boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT;
         if(operator)result="Оператор не определён. Нет подходящего предложения DHCP.";

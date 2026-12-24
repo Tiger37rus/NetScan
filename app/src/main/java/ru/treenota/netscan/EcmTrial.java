@@ -56,7 +56,7 @@ final class EcmTrial {
                     byte[] buffer=new byte[2048];
                     try {
                         int n=input.read(buffer,5000);
-                        log.append(" · RX=").append(n);
+                        log.append(" · результат чтения=").append(n);
                         rx=n>0 && n<=buffer.length ? "Получено по USB: "+n+" Б. Передача не проверялась."
                                 : "Данные не получены. Возможны тишина в сети или ошибка чтения USB.";
                         String summary=input.summary();

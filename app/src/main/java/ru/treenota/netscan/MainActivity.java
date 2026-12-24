@@ -737,12 +737,14 @@ public final class MainActivity extends Activity {
     private String trial(UsbDevice d,UsbDeviceConnection c,int active,String rev,byte[] raw,StringBuilder out,Task task,CableRun run) {
         String skip="Профиль Realtek не подтверждён. Переключение пропущено.";
         if(!id(d).equals("0BDA:8153") || !"3100".equals(rev) || active!=2 || !EcmTrial.union(raw))return skip;
-        UsbInterface zero=null,one=null;
+        UsbInterface zero=null,one=null,control=null;
         for(int k=0;k<d.getConfigurationCount();k++) {
             UsbConfiguration cfg=d.getConfiguration(k);
             if(cfg.getId()!=2)continue;
             for(int j=0;j<cfg.getInterfaceCount();j++) {
                 UsbInterface i=cfg.getInterface(j);
+                if(i.getId()==0 && i.getAlternateSetting()==0 && i.getInterfaceClass()==2
+                        && i.getInterfaceSubclass()==6)control=i;
                 if(i.getId()!=1 || i.getInterfaceClass()!=10)continue;
                 if(i.getAlternateSetting()==0 && i.getEndpointCount()==0)zero=i;
                 if(i.getAlternateSetting()==1 && i.getEndpointCount()==2) {
@@ -756,11 +758,21 @@ public final class MainActivity extends Activity {
             }
         }
         if(zero==null || one==null)return skip;
-        UsbInterface idle=zero, data=one;
+        UsbInterface idle=zero, data=one, management=control;
         UsbEndpoint input=data.getEndpoint(data.getEndpoint(0).getAddress()==129?0:1);
         UsbEndpoint output=data.getEndpoint(data.getEndpoint(0).getAddress()==2?0:1);
-        EcmTrial.Input source=(buffer,timeout)->c.bulkTransfer(input,buffer,buffer.length,timeout);
-        LanMarker.Output sink=frame->c.bulkTransfer(output,frame,frame.length,1200);
+        EcmTrace trace=new EcmTrace();
+        EcmTrial.Input source=(buffer,timeout)->{
+            long start=System.nanoTime();
+            int n=c.bulkTransfer(input,buffer,buffer.length,timeout);
+            trace.received(buffer,n,timeout,System.nanoTime()-start);
+            return n;
+        };
+        LanMarker.Output sink=frame->{
+            int n=c.bulkTransfer(output,frame,frame.length,1200);
+            trace.sent(frame,n);
+            return n;
+        };
         EcmTrial.Input test=null;
         if (run!=null) {
             if(run.cancelled())return "Проверка остановлена.";
@@ -768,13 +780,35 @@ public final class MainActivity extends Activity {
             out.append(mac!=null?"MAC из ECM\n":"Временный MAC\n");
             test=(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
                 run.mode==CableRun.Mode.STATIC?run.profile.check(source,sink,run,mac):new Dhcp(source,sink,run,mac,System::nanoTime);
+            if(run.mode==CableRun.Mode.OPERATOR)
+                test=EcmTrace.combined(test,new PppoeDiscovery(source,sink,run,mac,System::nanoTime),run);
         } else if(task==Task.PC) test=new LanMarker(source,sink);
-        return EcmTrial.run(new EcmTrial.Port(){
+        EcmTrial.Input selected=test;
+        if(selected!=null && run!=null)test=new EcmTrial.Input(){
+            public int read(byte[] buffer,int timeout){
+                boolean claimed=false;
+                try{
+                    try{
+                        claimed=management!=null && c.claimInterface(management,false);
+                        if(claimed){
+                            // CDC ECM SET_ETHERNET_PACKET_FILTER: directed and broadcast.
+                            int rc=c.controlTransfer(0x21,0x43,0x0c,0,null,0,600);
+                            out.append(" · ECM filter 0x0C=").append(rc==0?"OK":"отказ");
+                        }else out.append(" · ECM filter недоступен");
+                    }catch(RuntimeException e){out.append(" · ECM filter не установлен");}
+                    return selected.read(buffer,timeout);
+                }finally{
+                    if(claimed)out.append(" · IF0 release=").append(c.releaseInterface(management));
+                }
+            }
+            public String summary(){return selected.summary();}
+        };
+        try{return EcmTrial.run(new EcmTrial.Port(){
             public boolean claim(){return c.claimInterface(idle,false);}
             public int current(){return queryByte(c,0x81,10,1);}
             public boolean select(int alt){return c.setInterface(alt==0?idle:data);}
             public boolean release(){return c.releaseInterface(idle);}
-        },out,test);
+        },out,test);}finally{if(selected!=null)out.append(trace.report());}
     }
 }
 
