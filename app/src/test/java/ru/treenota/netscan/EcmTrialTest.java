@@ -29,4 +29,20 @@ public class EcmTrialTest {
             check(result.contains("Отключите")== (i==3||i==4));
         }
     }
+    @org.junit.Test public void receive(){
+        for(int mode=0;mode<6;mode++){
+            Fake a=new Fake();a.mode=mode;if(mode==5)a.alt=1;
+            int[] calls={0};
+            String result=EcmTrial.run(a,new StringBuilder(),(buffer,timeout)->{
+                calls[0]++;check(a.alt==1 && timeout==5000);return 64;
+            });
+            check(calls[0]==((mode==0||mode==3||mode==4)?1:0));
+            check(result.contains("64 Б")== (mode==0));
+            check(a.releases==(mode==1?0:1));
+        }
+        Fake a=new Fake();
+        check(EcmTrial.run(a,new StringBuilder(),(b,t)->-1).contains("не получены"));
+        check(EcmTrial.run(a,new StringBuilder(),(b,t)->{throw new IllegalStateException();}).contains("прервано"));
+        check(a.alt==0 && a.releases==2);
+    }
 }

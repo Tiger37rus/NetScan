@@ -33,6 +33,13 @@ final class EcmTrial {
     }
 
     static String run(Port port,StringBuilder log) {
+        return run(port,log,null);
+    }
+
+    interface Input { int read(byte[] buffer,int timeout); }
+
+    static String run(Port port,StringBuilder log,Input input) {
+        String rx="Чтение USB прервано.";
         if(!port.claim())return "Интерфейс данных занят или доступ запрещён.";
         log.append("ECM IF 1 claim OK");
         boolean attempted=false, enabled=false, restored=false, released=false;
@@ -45,6 +52,15 @@ final class EcmTrial {
                 int active=port.current();
                 log.append(" · set1=").append(set).append(" · active=").append(active);
                 enabled=set && active==1;
+                if(enabled && input!=null) {
+                    byte[] buffer=new byte[2048];
+                    try {
+                        int n=input.read(buffer,5000);
+                        log.append(" · RX=").append(n);
+                        rx=n>0 && n<=buffer.length ? "Получено по USB: "+n+" Б. Передача не проверялась."
+                                : "Данные не получены. Возможны тишина в сети или ошибка чтения USB.";
+                    } finally { java.util.Arrays.fill(buffer,(byte)0); }
+                }
             }
         } catch(RuntimeException e) { log.append(" · interrupted"); }
         finally {
@@ -62,6 +78,7 @@ final class EcmTrial {
         if(!released || (attempted && !restored))
             return "Восстановление не подтверждено. Отключите и подключите адаптер.";
         if(!attempted)return "Исходный режим 0 не подтверждён. Переключение пропущено.";
+        if(enabled && input!=null)return rx+" Режим 0 восстановлен.";
         return enabled ? "Режим данных включён и возвращён в исходное состояние. Обмен не проверялся."
                        : "Включение режима данных не подтверждено. Режим 0 восстановлен.";
     }
