@@ -34,6 +34,21 @@ class Release(unittest.TestCase):
         self.assertEqual(self.get(path)[0],'404 Not Found')
         self.assertEqual(self.get('download')[0],'404 Not Found')
         self.assertRaises(ValueError,self.call,'apk_upload')
+    def test_download_switches_only_on_publication(self):
+        self.call('apk_upload')
+        self.call('apk_publish')
+        next_data = b'next release'
+        digest = hashlib.sha256(next_data).hexdigest()
+        args = dict(version=3, sha256=digest, bytes=len(next_data))
+        with patch.object(mod, 'verify', return_value=dict(version=3, name='Next')):
+            mod.handle(dict(args, action='apk_upload'), io.BytesIO(next_data))
+            self.assertEqual(self.get('download'), ('200 OK', b'abc'))
+            self.assertEqual(self.get(digest+'.apk')[0], '404 Not Found')
+            mod.handle(dict(args, action='apk_publish'), io.BytesIO())
+        self.assertEqual(self.get('download'), ('200 OK', next_data))
+        self.assertEqual(self.get(digest+'.apk'), self.get('download'))
+        self.assertEqual(self.get(self.sha+'.apk')[0], '404 Not Found')
+
     def test_reject(self):
         for data in (b'a',b'abcd',b'xxx'):
             self.assertRaises(ValueError,self.call,'apk_upload',data)
