@@ -34,7 +34,7 @@ final class PppoeTrial {
         put(r,18,pos-20);
         return Arrays.copyOf(r,Math.max(60,pos));
     }
-    private static boolean peer(byte[] b,int n,byte[] r){
+    static boolean peer(byte[] b,int n,byte[] r){
         if(n<20 || n>b.length || b[14]!=0x11 || word(b,18)>Math.min(n-20,1494))return false;
         for(int i=0;i<6;i++)if(b[i]!=r[i+6] || b[i+6]!=r[i])return false;
         return true;
@@ -94,6 +94,7 @@ final class PppoeTrial {
         if(output.send(r)!=r.length)return "Ошибка отправки PADR.";
         long end=clock.getAsLong()+3000000000L;
         int sid=0;
+        Lcp lcp=null;
         String info="Метод авторизации не получен.";
         boolean sent=false,remote=false;
         try{
@@ -102,18 +103,26 @@ final class PppoeTrial {
                 if(sid>0 && run.cancelled()){info="Проверка остановлена.";break;}
                 long left=end-clock.getAsLong();
                 if(left<=0)break;
+                if(lcp!=null){
+                    lcp.tick(clock.getAsLong());
+                    if(lcp.failure!=null){info=lcp.report();break;}
+                }
                 int got=input.read(b,(int)Math.min(200,(left+999999)/1000000));
                 if(sid==0){
                     sid=confirmation(b,got,r);
                     if(sid<0)return "Концентратор отклонил запрос сеанса.";
                     if(sid==0)continue;
-                    end=clock.getAsLong()+2500000000L;
-                    run.stage("Сеанс открыт · ждём параметры PPP");
+                    end=clock.getAsLong()+5000000000L;
+                    lcp=new Lcp(r,sid,output);
+                    info=lcp.report();
+                    run.stage("Сеанс открыт · согласуем параметры PPP");
                 }else if(peer(b,got,r) && word(b,12)==0x8863 && (b[15]&255)==0xa7 && word(b,16)==sid){
                     remote=true;break;
                 }else{
-                    String method=auth(b,got,r,sid);
-                    if(method!=null){info="Метод авторизации · "+method;break;}
+                    if(run.cancelled()){info="Проверка остановлена.";break;}
+                    lcp.receive(b,got,clock.getAsLong());
+                    info=lcp.report();
+                    if(lcp.done() || lcp.failure!=null)break;
                 }
             }
         }catch(RuntimeException e){info="Обмен по USB прерван.";}

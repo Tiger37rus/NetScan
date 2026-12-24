@@ -354,7 +354,7 @@ public final class MainActivity extends Activity {
 
     private void pppoeTest(UsbDevice device,String service){
         new AlertDialog.Builder(this).setTitle("Проверка PPPoE")
-            .setMessage("«Линия» проверит ответ концентратора. «Тест сеанса» временно откроет сеанс и запросит его завершение. Используйте на свободной линии. Логин и пароль не передаются.")
+            .setMessage("«Линия» проверит ответ концентратора. «Тест сеанса» откроет сеанс, проверит согласование LCP и запросит завершение. Используйте на свободной линии. Логин и пароль не передаются.")
             .setNeutralButton("Отмена",null)
             .setNegativeButton("Линия",(d,i)->read(device,Task.PPPOE,null,service))
             .setPositiveButton("Тест сеанса",(d,i)->read(device,Task.SESSION,null,service)).show();

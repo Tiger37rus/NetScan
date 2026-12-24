@@ -54,19 +54,82 @@ public class PppoeTrialTest {
             if(scenario==1)run.cancel();
             if(scenario==2 && reads[0]>0)throw new IllegalStateException();
             byte[] frame=reads[0]++==0?incoming(0x65,123):lcp();
+            if(reads[0]==3)frame=mru(2,1,1492);
             System.arraycopy(frame,0,b,0,60);return 60;
         },p->{sent.add(p);return p.length;},run,()->time[0]);
         String s=t.test(offer(),60,q);
-        assertEquals(scenario==3?1:2,sent.size());
+        assertEquals(new int[]{4,2,3,1}[scenario],sent.size());
         if(scenario!=3){
-            assertEquals(0xa7,sent.get(1)[15]&255);
-            assertEquals(123,word(sent.get(1),16));
-            assertEquals(0,word(sent.get(1),18));
+            assertEquals(0xa7,sent.get(sent.size()-1)[15]&255);
+            assertEquals(123,word(sent.get(sent.size()-1),16));
+            assertEquals(0,word(sent.get(sent.size()-1),18));
         }
         return s;
     }
-    @Test public void normal(){assertTrue(trial(0).contains("CHAP-MD5"));}
+    @Test public void normal(){String report=trial(0);assertTrue(report.contains("CHAP-MD5"));assertTrue(report.contains("LCP согласован"));}
     @Test public void cancel(){assertTrue(trial(1).contains("остановлена"));}
     @Test public void error(){assertTrue(trial(2).contains("прерван"));}
     @Test public void timeout(){assertTrue(trial(3).contains("не подтверждено"));}
+
+    private byte[] mru(int code,int id,int value){
+        byte[] b=lcp();
+        put(b,18,10);b[22]=(byte)code;b[23]=(byte)id;put(b,24,8);
+        b[26]=1;b[27]=4;put(b,28,value);
+        return b;
+    }
+    private final List<byte[]> packets=new ArrayList<>();
+    private Lcp start(){
+        Lcp l=new Lcp(PppoeTrial.select(q,offer(),60),123,p->{packets.add(p);return p.length;});
+        l.tick(0);return l;
+    }
+    @Test public void bothSides(){
+        Lcp l=start();
+        l.receive(lcp(),60,1);
+        assertEquals(2,packets.get(1)[22]);
+        l.receive(mru(2,2,1492),60,2);
+        l.receive(mru(2,1,1400),60,3);
+        assertFalse(l.done());
+        l.receive(mru(2,1,1492),60,4);
+        assertTrue(l.done());
+    }
+    @Test public void smallerMru(){
+        Lcp l=start();
+        l.receive(mru(3,1,1480),60,1);
+        assertEquals(1480,word(packets.get(1),28));
+        assertEquals(2,packets.get(1)[23]);
+        l.receive(mru(2,2,1480),60,2);
+        assertFalse(l.done());
+        l.receive(lcp(),60,3);
+        assertTrue(l.done());
+        assertTrue(l.report().contains("1480"));
+    }
+    @Test public void nakAndReject(){
+        Lcp l=start();
+        l.receive(mru(1,9,1500),60,1);
+        assertEquals(3,packets.get(1)[22]);
+        assertEquals(1492,word(packets.get(1),28));
+        byte[] frame=mru(1,9,1500);frame[26]=99;
+        l.receive(frame,60,2);
+        assertEquals(4,packets.get(2)[22]);
+        assertEquals(99,packets.get(2)[26]);
+        l.receive(mru(4,1,1492),60,3);
+        assertNotNull(l.failure);
+        assertFalse(l.done());
+    }
+    @Test public void retriesBounded(){
+        Lcp l=start();
+        for(long i=1;i<=9;i++)l.tick(i*1500000000L);
+        assertEquals(3,packets.size());
+        assertFalse(l.done());
+    }
+    @Test public void malformedAndForeign(){
+        Lcp l=start();
+        byte[] frame=lcp();
+        for(int i=0;i<31;i++)l.receive(frame,i,1);
+        frame[17]++;
+        l.receive(frame,60,2);
+        frame[17]--;frame[27]=0;
+        l.receive(frame,60,3);
+        assertEquals(1,packets.size());
+    }
 }
