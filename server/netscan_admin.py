@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """NetScan only. Run as the dedicated unprivileged netscan account."""
-import datetime, fcntl, hashlib, json, os, re, subprocess, sys, tempfile
+import ipaddress, datetime, fcntl, hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path('/var/lib/netscan')
@@ -60,10 +60,79 @@ def upload(a, stream, state):
         state['apkDraft'] = dict(meta,size=size,notes=notes,sha256=sha.hexdigest())
         path.replace(ROOT/'draft.apk')
 
+def operator_change(a, state):
+    rows = state.setdefault('operators', [])
+    require(a.get('revision') == state.get('operatorRevision', 0), 'Список изменился. Обновите страницу.')
+    index = a.get('index')
+    require(type(index) is int and -1 <= index < len(rows))
+    if a['action'] == 'operator_delete':
+        require(index >= 0)
+        rows.pop(index)
+    else:
+        def field(key, limit):
+            value = a.get(key, '')
+            require(isinstance(value, str) and len(value)<=limit and value.isprintable())
+            return value.strip()
+        name, city = field('name', 64), field('city', 64)
+        cidr, ac = field('cidr', 18), field('ac', 96)
+        require(name and (cidr or ac), 'Укажите оператора и хотя бы один признак.')
+        if cidr:
+            try:
+                network = ipaddress.IPv4Network(cidr, strict=True)
+                require(network.prefixlen and str(network)==cidr)
+            except ValueError:
+                raise ValueError('Укажите адрес сети с префиксом, например 100.85.0.0/17.')
+        row = dict(name=name, city=city, cidr=cidr, ac=ac)
+        require(all(i==index or v!=row for i,v in enumerate(rows)), 'Такая запись уже есть.')
+        if index==-1:
+            require(len(rows)<2000,'Достигнут предел списка.')
+            rows.append(row)
+        else:
+            rows[index]=row
+    state['operatorRevision']=state.get('operatorRevision',0)+1
+
+def trim_history(state, publishing=False):
+    rows=state['apkHistory']
+    current=state['apk']
+    require(not current or (rows and rows[0]['sha256']==current['sha256']), 'Проверьте текущую публикацию.')
+    if len(rows)>3:
+        for row in rows[:3]:
+            sha=row['sha256']
+            require(re.fullmatch('[a-f0-9]{64}',sha))
+            path=ROOT/'draft.apk' if publishing and row is current else ROOT/(sha+'.apk')
+            require(not path.is_symlink() and path.is_file() and path.stat().st_size==row['size'],
+                    'Одна из трёх последних сборок отсутствует или повреждена.')
+            with path.open('rb') as f:
+                require(hashlib.file_digest(f,'sha256').hexdigest()==sha,'Повреждён APK. Очистка остановлена.')
+        state.setdefault('pendingRemoval',[]).extend(row['sha256'] for row in rows[3:])
+        state['apkHistory']=rows[:3]
+
+def cleanup(state):
+    protected={row['sha256'] for row in state['apkHistory']+[state['apk'],state['apkDraft']] if row}
+    remaining=[]
+    for sha in set(state.get('pendingRemoval',[]))-protected:
+        try:
+            if not re.fullmatch('[a-f0-9]{64}',sha):
+                remaining.append(sha)
+                continue
+            path=ROOT/(sha+'.apk')
+            if path.is_symlink():
+                remaining.append(sha)
+                continue
+            path.unlink(missing_ok=True)
+        except OSError:
+            remaining.append(sha)
+    state['pendingRemoval']=remaining
+    write(ROOT/'state.json',state)
+
 def handle(a, stream):
     state = load()
     op, draft, current = a['action'], state['apkDraft'], state['apk']
-    if op=='apk_upload':
+    if op in ('operator_save','operator_delete'):
+        operator_change(a,state)
+    elif op=='apk_prune':
+        require(a.get('revision')==[v['version'] for v in state['apkHistory']], 'История изменилась.')
+    elif op=='apk_upload':
         upload(a,stream,state)
     elif op in ('apk_publish','apk_discard'):
         require(draft and (draft['version'],draft['sha256'])==(a['version'],a['sha256']),'Черновик изменился.')
@@ -72,10 +141,7 @@ def handle(a, stream):
             require(path.stat().st_size==draft['size'] and hashlib.sha256(path.read_bytes()).hexdigest()==draft['sha256'])
             info = verify(path)
             require(all(draft[k]==v for k,v in info.items()))
-            dest = ROOT/(draft['sha256']+'.apk')
-            if not dest.exists():
-                os.link(path,dest)
-            require(os.path.samefile(path,dest))
+            require(not current or state['apkHistory'][0]['sha256']==current['sha256'])
             state['apk'] = dict(draft,publishedAt=datetime.datetime.now(datetime.timezone.utc).isoformat())
             state['apkHistory'].insert(0,state['apk'])
         state['apkDraft'] = None
@@ -84,10 +150,22 @@ def handle(a, stream):
         state['apk'] = None
     else:
         require(op=='status')
+    if op in ('apk_publish','apk_prune'):
+        trim_history(state, op=='apk_publish')
+    if op=='apk_publish':
+        dest = ROOT/(draft['sha256']+'.apk')
+        if not dest.exists():
+            os.link(path,dest)
+        require(not dest.is_symlink() and os.path.samefile(path,dest))
     if op!='status':
         write(ROOT/'state.json',state)
         if op in ('apk_discard','apk_publish'):
             (ROOT/'draft.apk').unlink(missing_ok=True)
+        if op in ('apk_prune','apk_publish') and state.get('pendingRemoval'):
+            cleanup(state)
+    state.setdefault('operators',[])
+    state.setdefault('operatorRevision',0)
+    state['apkKeep']=3
     for row in state['apkHistory']:
         row['current'] = bool(state['apk'] and row['version']==state['apk']['version'])
         row['available'] = (ROOT/(row['sha256']+'.apk')).is_file()
@@ -100,7 +178,11 @@ def application(env, start_response):
         return [json.dumps(data,ensure_ascii=False).encode()]
     if env.get('REQUEST_METHOD')!='GET':
         return response('405 Method Not Allowed',{})
-    row = load()['apk']
+    state = load()
+    if env['PATH_INFO']=='/netscan/apk/operators.json':
+        return response('200 OK',dict(schema=1,revision=state.get('operatorRevision',0),
+                                       operators=state.get('operators',[])))
+    row = state['apk']
     path = env['PATH_INFO']
     if path=='/netscan/apk/latest.json':
         return response('200 OK',dict(row or {'version':0},package=PACKAGE))
