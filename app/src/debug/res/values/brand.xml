@@ -1,0 +1,4 @@
+<resources>
+    <color name="launcher_background">#22468D</color>
+    <string name="app_name" translatable="false">NetScan Test</string>
+</resources>

@@ -30,6 +30,8 @@ final class EthernetState<K> {
         return items.isEmpty() ? "нет данных" : String.join(", ", items);
     }
 
+    boolean hasEthernet() { return !visible.isEmpty(); }
+
     String display() {
         return visible.isEmpty() ? "Android пока не сообщает о проводной сети."
                 : String.join("\n\n", visible.values());

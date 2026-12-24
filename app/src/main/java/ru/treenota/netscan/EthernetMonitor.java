@@ -76,6 +76,8 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
         render();
     }
 
+    boolean hasConnectionOrError() { return !active || state.hasEthernet(); }
+
     String currentStatus() {
         return active ? state.summary() : "Наблюдение Ethernet недоступно";
     }

@@ -20,9 +20,11 @@ public class EthernetStateTest {
     @org.junit.Test public void lifecycle() {
         EthernetState<String> s = new EthernetState<>();
         String empty = s.display();
+        assertFalse(s.hasEthernet());
         s.update("a","wlan0",ip,none,none);
         assertEquals(empty, s.display());
         s.capabilities("a",true);
+        assertTrue(s.hasEthernet());
         s.update("a","eth0",ip,Arrays.asList("192.0.2.1"),Arrays.asList("192.0.2.3"));
         assertTrue(s.display().contains("2001:db8::2/64"));
         assertTrue(s.display().contains("Шлюз: 192.0.2.1"));
@@ -30,6 +32,7 @@ public class EthernetStateTest {
         assertEquals("Сетей Ethernet в Android: 1",s.summary());
         String previous = s.display();
         s.capabilities("a",true);
+        assertTrue(s.hasEthernet());
         assertEquals(previous,s.display());
         s.capabilities("b",true);
         s.update("b","eth1",none,none,none);
@@ -39,6 +42,7 @@ public class EthernetStateTest {
         assertTrue(!s.display().contains("192.0.2"));
         assertTrue(s.display().contains("eth1"));
         s.capabilities("b",false);
+        assertFalse(s.hasEthernet());
         assertEquals(empty,s.display());
     }
 }

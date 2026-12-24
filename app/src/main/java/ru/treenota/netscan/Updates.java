@@ -121,8 +121,8 @@ final class Updates {
         });
     }
 
-    @android.annotation.TargetApi(29)
     private static Uri publishDownload(Activity a,File file,int version) throws IOException {
+        if (android.os.Build.VERSION.SDK_INT < 29) throw new IOException("MediaStore Downloads needs API 29");
         ContentResolver resolver=a.getContentResolver();
         ContentValues meta=new ContentValues();
         meta.put("_display_name","NetScan-build"+version+".apk");

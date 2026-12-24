@@ -1,0 +1,5 @@
+<resources>
+    <string name="test_at">Последний тест  ·  %1$s</string>
+    <string name="link_changed_at">Линк изменился после теста  ·  %1$s</string>
+    <string name="ping_result">Ping  %1$s</string>
+</resources>

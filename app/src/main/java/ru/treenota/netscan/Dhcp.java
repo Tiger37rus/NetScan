@@ -2,17 +2,27 @@ package ru.treenota.netscan;
 
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.function.LongSupplier;
+import static ru.treenota.netscan.CableRun.Mode;
 
 final class Dhcp implements EcmTrial.Input {
     private final EcmTrial.Input input;
     private final LanMarker.Output output;
     private String result;
-    private final boolean lease;
+    private final CableRun run;
+    private final byte[] adapter;
+    private final LongSupplier clock;
     Dhcp(EcmTrial.Input input,LanMarker.Output output){
         this(input,output,false);
     }
     Dhcp(EcmTrial.Input input,LanMarker.Output output,boolean lease){
-        this.lease=lease;
+        this(input,output,new CableRun(lease ? Mode.LEASE : Mode.OFFER, stage -> {}),null,System::nanoTime);
+    }
+
+    Dhcp(EcmTrial.Input input, LanMarker.Output output, CableRun run, byte[] adapter, LongSupplier clock){
+        this.run=run;
+        this.adapter=adapter;
+        this.clock=clock;
         this.input=input;
         this.output=output;
     }
@@ -69,7 +79,7 @@ final class Dhcp implements EcmTrial.Input {
     private static class Reply {
         int type;
         long duration;
-        byte[] address,server,mac;
+        byte[] address,server,mac,mask,router;
         boolean direct;
         String text;
     }
@@ -109,18 +119,23 @@ final class Dhcp implements EcmTrial.Input {
                 type=true;
                 r.type=b[i];
             }else if(tag==51){
-                if(len!=4 || r.duration!=0)return null;
+                if(len!=4 || r.duration!=0 || (word(b,i)==0 && word(b,i+2)==0))return null;
                 r.duration=((long)word(b,i)<<16)+word(b,i+2);
             }else if(tag==54){
-                if(server!=null || len!=4 || b[i]==0 || (b[i]&255)>=224)return null;
+                if(server!=null || len!=4 || b[i]==0 || b[i]==127 || (b[i]&255)>=224)return null;
                 server=ip(b,i);
                 r.server=Arrays.copyOfRange(b,i,i+4);
             }else if(tag==1){
-                if(len!=4)return null;
+                if(len!=4 || r.mask!=null)return null;
+                r.mask=Arrays.copyOfRange(b,i,i+4);
                 mask=ip(b,i);
             }else if(tag==3 || tag==6){
                 if(len==0 || len%4!=0)return null;
-                if(tag==3)gateway=ip(b,i);
+                if(tag==3){
+                    if(r.router!=null)return null;
+                    r.router=Arrays.copyOfRange(b,i,i+4);
+                    gateway=ip(b,i);
+                }
                 else dns=ip(b,i)+(len>=8?", "+ip(b,i+4):"");
             }
             i+=len;
@@ -151,47 +166,81 @@ final class Dhcp implements EcmTrial.Input {
         return q;
     }
 
+    private String gateway(byte[] buffer, Reply ack, byte[] client){
+        if (run.cancelled()) return "Проверка остановлена.";
+        if (ack.router == null) return "Шлюз не указан в подтверждении DHCP.";
+        if (ack.mask == null) return "Маска не указана в подтверждении DHCP.";
+        if (!GatewayFrames.onLink(ack.address,ack.mask,ack.router))
+            return "Проверьте маску и адрес шлюза. Ping пропущен.";
+        if (ack.duration < 30) return "Аренда короче 30 с. Ping пропущен.";
+        GatewayFrames frames=new GatewayFrames(client,ack.address,ack.router);
+        return new GatewayCheck(input,output,run,frames,clock).test(buffer);
+    }
+
+    private void confirmed(byte[] buffer, byte[] request, Reply ack){
+        result=ack.text+"\nСрок аренды "+(ack.duration==0xffffffffL?"без ограничения":ack.duration+" с");
+        // Always try to return this exact lease, including on cancellation and USB errors.
+        try {
+            if (run.mode==Mode.GATEWAY) {
+                result+="\n"+gateway(buffer,ack,Arrays.copyOfRange(request,6,12));
+                if (adapter==null) result+="\nВременный MAC. Адаптер может фильтровать ответы.";
+            } else if (run.cancelled()) result+="\nПроверка остановлена.";
+        } catch (RuntimeException e) {
+            result+="\nПроверка шлюза прервалась при обмене по USB.";
+        } finally {
+            byte[] release=message(request,ack,true);
+            boolean sent=false;
+            try { sent=output.send(release)==release.length; } catch(RuntimeException ignored){}
+            result+=sent?"\nDHCPRELEASE передан в USB.":"\nНе удалось отправить DHCPRELEASE.";
+        }
+    }
+
     public int read(byte[] b,int timeout){
+        if(run.cancelled()){result="Проверка остановлена.";return 0;}
         byte[] request=discover();
+        if(run.mode==Mode.GATEWAY && EcmAddress.unicast(adapter)){
+            System.arraycopy(adapter,0,request,6,6);
+            System.arraycopy(adapter,0,request,70,6);
+        }
+        run.stage("Ждём предложение DHCP");
         result="Не удалось отправить запрос по USB.";
         if(output.send(request)!=request.length)return -1;
         Reply selected=null;
-        long start=System.nanoTime();
-        result="Предложение DHCP не получено. Возможна ошибка чтения USB.";
+        long start=clock.getAsLong();
+        result="Предложение DHCP не получено. Проверьте кабель и настройки роутера.";
         for(int k=0;k<1024;k++){
-            int left=timeout-(int)((System.nanoTime()-start)/1000000);
+            // After REQUEST wait for the ACK even on cancellation so we can release it.
+            if(selected==null && run.cancelled()){result="Проверка остановлена.";return 0;}
+            int left=timeout-(int)((clock.getAsLong()-start)/1000000);
             if(left<=0)break;
-            int n=input.read(b,Math.min(left,500));
+            int n=input.read(b,Math.min(left,300));
             if(n<=0)continue;
             Reply r=parse(b,n,request);
             if(r==null)continue;
             if(selected==null){
                 if(r.type!=2)continue;
                 result=r.text;
-                if(!lease)return n;
+                if(run.mode==Mode.OFFER || run.cancelled())return n;
                 if(!r.direct){result+="\nДля аренды нужен прямой ответ роутера.";return n;}
                 selected=r;
                 byte[] select=message(request,r,false);
                 result="Не удалось передать DHCPREQUEST.";
+                run.stage("Ждём подтверждение аренды");
                 if(output.send(select)!=select.length)return -1;
                 result="Предложение получено. Подтверждения аренды нет.";
-                start=System.nanoTime();
+                start=clock.getAsLong();
                 k=-1;
                 continue;
             }
-            if(!Arrays.equals(selected.server,r.server))continue;
+            if(!Arrays.equals(selected.server,r.server) || !r.direct || !Arrays.equals(selected.mac,r.mac))continue;
             if(r.type==6){result="Сервер отклонил запрос аренды (DHCPNAK).";return n;}
             if(r.type!=5 || !Arrays.equals(selected.address,r.address) || r.duration==0)continue;
-            result=r.text+"\nСрок аренды "+(r.duration==0xffffffffL?"без ограничения":r.duration+" с");
-            boolean sent=false;
-            if(r.direct && Arrays.equals(selected.mac,r.mac)){
-                byte[] release=message(request,r,true);
-                try { sent=output.send(release)==release.length; } catch(RuntimeException ignored){}
-            }
-            result+=sent?"\nDHCPRELEASE передан в USB.":"\nНе удалось отправить DHCPRELEASE.";
+            confirmed(b,request,r);
             return n;
         }
+        if(selected!=null)result+=" Не удалось проверить освобождение адреса.";
         return 0;
     }
+
     public String summary(){return result;}
 }
