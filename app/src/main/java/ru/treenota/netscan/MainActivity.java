@@ -16,7 +16,8 @@ public final class MainActivity extends Activity {
     private final String result = "ru.treenota.netscan.USB." + UUID.randomUUID();
     private UsbManager usb;
     private LinearLayout devices;
-    private TextView journal;
+    private TextView journal, ethernet;
+    private EthernetMonitor monitor;
     private UsbJournal history;
     private UsbDevice pending;
     private boolean busy;
@@ -83,6 +84,10 @@ public final class MainActivity extends Activity {
         label(root,"" + BuildConfig.VERSION_NAME + "  ·  build " + BuildConfig.VERSION_CODE + "     /     USB Host",15);
         label(root,"Подключите адаптер. Проверка доступа не отправляет кадры и не отключает драйвер принудительно.",16);
         button(root,"Скачать обновление",v -> Updates.check(this,(Button)v));
+        label(root,"Ethernet в Android",19);
+        ethernet = label(root,"Получаем данные…",15);
+        ethernet.setTextIsSelectable(true);
+        label(root,"USB-адаптеры",19);
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
         root.addView(devices);
@@ -94,7 +99,7 @@ public final class MainActivity extends Activity {
         label(root,"Журнал",21);
         button(root,"Копировать журнал",v -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(
-                    ClipData.newPlainText("NetScan",journal.getText()));
+                    ClipData.newPlainText("NetScan",history.report() + "При копировании: " + monitor.currentStatus()));
             Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();
         });
         button(root,"Очистить",v -> { history.clear(); journal.setText(history.report()); });
@@ -130,6 +135,18 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
         if(requestCode==Updates.SAVE) Updates.save(this,resultCode==RESULT_OK && data!=null ? data.getData() : null);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        monitor = new EthernetMonitor(getSystemService(android.net.ConnectivityManager.class),
+                value -> ethernet.setText(value), this::log);
+        monitor.start();
+    }
+
+    @Override protected void onStop() {
+        monitor.stop();
+        super.onStop();
     }
 
     protected void onResume() { super.onResume(); scan(); }

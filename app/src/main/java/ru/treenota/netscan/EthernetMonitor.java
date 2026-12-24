@@ -1,0 +1,88 @@
+package ru.treenota.netscan;
+
+import android.net.*;
+import android.os.Handler;
+import android.os.Looper;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.function.Consumer;
+
+final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
+    private final ConnectivityManager manager;
+    private final Consumer<String> display, log;
+    private final EthernetState<Network> state = new EthernetState<>();
+    private boolean active;
+    private String last;
+
+    EthernetMonitor(ConnectivityManager manager, Consumer<String> display, Consumer<String> log) {
+        this.manager = manager;
+        this.display = display;
+        this.log = log;
+    }
+
+    void start() {
+        if (manager == null) { unavailable(); return; }
+        NetworkRequest request = new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build();
+        try {
+            manager.registerNetworkCallback(request, this, new Handler(Looper.getMainLooper()));
+            active = true;
+        } catch (RuntimeException e) { unavailable(); return; }
+        display.accept(state.display());
+    }
+
+    private void unavailable() {
+        display.accept("Не удалось получить сведения Ethernet от Android.");
+        log.accept("Наблюдение Ethernet недоступно");
+    }
+
+    void stop() {
+        if (!active) return;
+        active = false;
+        try { manager.unregisterNetworkCallback(this); }
+        catch (IllegalArgumentException ignored) { /* Already unregistered. */ }
+    }
+
+    @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities c) {
+        if (!active) return;
+        state.capabilities(network, EthernetState.accepts(
+                c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+                c.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)));
+        render();
+    }
+
+    @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
+        if (!active) return;
+        ArrayList<String> ips = new ArrayList<>(), gateways = new ArrayList<>(), dns = new ArrayList<>();
+        for (LinkAddress a : properties.getLinkAddresses())
+            ips.add(a.getAddress().getHostAddress() + "/" + a.getPrefixLength());
+        for (RouteInfo route : properties.getRoutes()) {
+            InetAddress gateway = route.getGateway();
+            if (route.isDefaultRoute() && gateway != null && !gateway.isAnyLocalAddress())
+                gateways.add(gateway.getHostAddress());
+        }
+        for (InetAddress server : properties.getDnsServers()) dns.add(server.getHostAddress());
+        state.update(network, properties.getInterfaceName(), ips, gateways, dns);
+        render();
+    }
+
+    @Override public void onLost(Network network) {
+        if (!active) return;
+        state.lost(network);
+        render();
+    }
+
+    String currentStatus() {
+        return active ? state.summary() : "Наблюдение Ethernet недоступно";
+    }
+
+    private void render() {
+        display.accept(state.display());
+        String summary = state.summary();
+        if (!summary.equals(last)) { log.accept(summary); last = summary; }
+    }
+}
