@@ -14,7 +14,10 @@ final class PppoeProfiles {
     private final Activity host;
     private final SharedPreferences prefs;
     private final Consumer<String> probe;
-    PppoeProfiles(Activity host,Consumer<String> probe){
+    private final java.util.function.BiConsumer<String,PppLogin> connect;
+    PppoeProfiles(Activity host,Consumer<String> probe){this(host,probe,null);}
+    PppoeProfiles(Activity host,Consumer<String> probe,java.util.function.BiConsumer<String,PppLogin> connect){
+        this.connect=connect;
         this.host=host;this.probe=probe;
         prefs=host.getSharedPreferences("pppoe_profiles",Context.MODE_PRIVATE);
     }
@@ -73,7 +76,7 @@ final class PppoeProfiles {
             if(i==2)form.addView(remember);
         }
         TextView info=new TextView(host);
-        info.setText("Авторизация пока недоступна. При проверке передаётся только имя сервиса. Оставьте его пустым, если оператор его не указал.");
+        info.setText("Оставьте сервис пустым, если оператор его не указал. «Проверить» не отправляет логин и пароль. Изменения сохраняются только кнопкой «Сохранить».");
         form.addView(info);
         Button delete=new Button(host);
         if(old!=null){delete.setText("Удалить профиль");form.addView(delete);}
@@ -82,6 +85,34 @@ final class PppoeProfiles {
         if(probe!=null)builder.setNeutralButton("Проверить",null);
         AlertDialog dialog=builder.create();
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(connect!=null){
+            Button start=new Button(host);
+            start.setText("Подключиться по PPPoE");
+            form.addView(start,form.indexOfChild(info)+1);
+            start.setOnClickListener(v->{
+                String login=fields[1].getText().toString().trim();
+                String pass=fields[2].getText().toString();
+                String service=fields[3].getText().toString().trim();
+                if(login.isEmpty() || login.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>255){
+                    fields[1].setError("Логин от 1 до 255 байт");return;
+                }
+                if(pass.isEmpty() || pass.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>255){
+                    fields[2].setError("Пароль от 1 до 255 байт");return;
+                }
+                if(service.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>255){
+                    fields[3].setError("До 255 байт");return;
+                }
+                CheckBox pap=new CheckBox(host);
+                pap.setText("Разрешить PAP для этого входа. Пароль передаётся открытым текстом.");
+                new AlertDialog.Builder(host).setTitle("Войти в сеть PPPoE?")
+                    .setMessage("Используйте только доверенную линию провайдера. CHAP-MD5 включён. Сеанс действует внутри NetScan до отключения или сворачивания.")
+                    .setView(pap).setNegativeButton("Отмена",null)
+                    .setPositiveButton("Войти",(d,i)->{
+                        dialog.dismiss();
+                        connect.accept(service,new PppLogin(login,pass,pap.isChecked()));
+                    }).show();
+            });
+        }
         dialog.show();
         delete.setOnClickListener(v->remove(old,"Удалить профиль?",dialog));
         for(int id:new int[]{DialogInterface.BUTTON_POSITIVE,DialogInterface.BUTTON_NEUTRAL}){

@@ -28,13 +28,14 @@ public final class MainActivity extends Activity {
     private UsbDevice pending;
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
-        SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии");
+        ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии");
         final String title;
         Task(String title) { this.title=title; }
     }
     private CableRun activeRun;
     private TextView progressText;
     private Button repeatPing;
+    private String lastPppDevice;
     private void displayStage(String stage){
         progressText.setText(stage);
         if(repeatPing!=null && activeRun!=null){
@@ -84,7 +85,7 @@ public final class MainActivity extends Activity {
                 }
             } else {
                 generation++;
-                configs.clear(); results.clear(); links.clear(); checkedAt.clear(); stale.clear();
+                lastPppDevice=null; configs.clear(); results.clear(); links.clear(); checkedAt.clear(); stale.clear();
                 if(activeRun!=null)activeRun.cancel();
                 pending = null;
                 log(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
@@ -360,10 +361,14 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Тест сеанса",(d,i)->read(device,Task.SESSION,null,service)).show();
     }
 
+    private void openPppoe(UsbDevice device){
+        new PppoeProfiles(this,service->pppoeTest(device,service),(service,login)->read(device,Task.ONLINE,null,service,login)).show();
+    }
+
     private void connection(UsbDevice device){
         new AlertDialog.Builder(this).setTitle("Подключение")
             .setItems(new String[]{"DHCP · автоматически","Статический IP","PPPoE · линия и профили"},(dialog,n)->{
-                if(n==2)new PppoeProfiles(this,service->pppoeTest(device,service)).show();
+                if(n==2)openPppoe(device);
                 else if(n==1)new ProfileDialog(this,p->read(device,Task.STATIC,p)).show();
                 else new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
                     .setMessage("NetScan будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.")
@@ -382,6 +387,8 @@ public final class MainActivity extends Activity {
             resultRow(box,"IPv4",fields[0]);
             resultRow(box,"Маска",fields[1]);
             resultRow(box,"Шлюз",fields[2]);
+        }else if(activeRun!=null && activeRun.mode==CableRun.Mode.ONLINE){
+            label(box,"PPPoE",22).setTypeface(Typeface.DEFAULT_BOLD);
         }else{
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
             bar.setIndeterminate(true);
@@ -390,15 +397,15 @@ public final class MainActivity extends Activity {
         progressText=label(box,busy?"Подключаемся к адаптеру…":"Разрешите доступ к USB",17);
         progressText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if(activeRun!=null){
-            if(activeRun.profile!=null){
-                repeatPing=button(box,"Повторить Ping шлюза",v->{
+            if(activeRun.profile!=null || activeRun.mode==CableRun.Mode.ONLINE){
+                repeatPing=button(box,activeRun.mode==CableRun.Mode.ONLINE?"Ping узла PPP":"Повторить Ping шлюза",v->{
                     v.setEnabled(false);
                     if(activeRun!=null)activeRun.requestPing();
                 });
                 repeatPing.setEnabled(false);
             }
             if(!activeRun.lastStage.isEmpty())displayStage(activeRun.lastStage);
-            button(box,activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
+            button(box,activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
                 if(activeRun!=null)activeRun.cancel();
                 v.setEnabled(false);
                 displayStage("Завершаем проверку и освобождаем адаптер…");
@@ -521,6 +528,7 @@ public final class MainActivity extends Activity {
             if(rtl)button(box,"Подключиться",v -> connection(d));
             if(rtl)button(box,"Определить оператора",v -> read(d,Task.OPERATOR));
             showResult(box,key);
+            if(rtl && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));
             Button expand=button(box,"Диагностика USB  ▾",null);
             expand.setBackgroundColor(Color.TRANSPARENT);
             LinearLayout extra=new LinearLayout(this);
@@ -584,13 +592,19 @@ public final class MainActivity extends Activity {
     private void read(UsbDevice d, Task task, StaticProfile profile) {read(d,task,profile,"");}
 
     private void read(UsbDevice d, Task task, StaticProfile profile,String service) {
+        read(d,task,profile,service,null);
+    }
+
+    private void read(UsbDevice d,Task task,StaticProfile profile,String service,PppLogin login){
         if (busy || !present(d) || !usb.hasPermission(d)) {
+            if(login!=null)login.clear();
             log("Обновите список и проверьте разрешение");
             scan();
             return;
         }
         log(id(d)+" · "+task.title);
-        CableRun.Mode mode=task==Task.SESSION?CableRun.Mode.SESSION:
+        CableRun.Mode mode=task==Task.ONLINE?CableRun.Mode.ONLINE:
+                task==Task.SESSION?CableRun.Mode.SESSION:
                 task==Task.PPPOE?CableRun.Mode.PPPOE:
                 task==Task.STATIC?CableRun.Mode.STATIC:
                 task==Task.LINE?CableRun.Mode.GATEWAY:
@@ -602,6 +616,7 @@ public final class MainActivity extends Activity {
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
                 displayStage(stage);
         }),profile,service);
+        if(run!=null)run.login=login;
         activeRun=run;
         busy = true;
         scan();
@@ -612,6 +627,7 @@ public final class MainActivity extends Activity {
             StringBuilder link=new StringBuilder();
             try { inspect(d,task,out,verdict,run,link,token); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
+            finally {if(login!=null)login.clear();}
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
                 busy = false;
@@ -620,6 +636,7 @@ public final class MainActivity extends Activity {
                 else {
                     if(link.length()>0)updateLink(d.getDeviceName(),link.toString());
                     else links.remove(d.getDeviceName());
+                    if(task!=Task.INFO)lastPppDevice=task==Task.ONLINE?d.getDeviceName():null;
                     String detail=out.toString();
                     if(task!=Task.INFO || verdict.length()==0 || detail.contains("Ошибка")){
                         stale.remove(d.getDeviceName());
@@ -749,7 +766,7 @@ public final class MainActivity extends Activity {
             if(run.cancelled())return "Проверка остановлена.";
             byte[] mac=EcmAddress.read(raw,(index,lang,b)->c.controlTransfer(0x80,6,0x0300|index,lang,b,b.length,650));
             out.append(mac!=null?"MAC из ECM\n":"Временный MAC\n");
-            test=(run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
+            test=(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
                 run.mode==CableRun.Mode.STATIC?run.profile.check(source,sink,run,mac):new Dhcp(source,sink,run,mac,System::nanoTime);
         } else if(task==Task.PC) test=new LanMarker(source,sink);
         return EcmTrial.run(new EcmTrial.Port(){

@@ -122,6 +122,13 @@ final class PppoeTrial {
                     if(run.cancelled()){info="Проверка остановлена.";break;}
                     lcp.receive(b,got,clock.getAsLong());
                     info=lcp.report();
+                    if(lcp.done() && run.mode==CableRun.Mode.ONLINE){
+                        PppSession session=new PppSession(run,input,output,clock,r,sid);
+                        info+="\n"+session.connect(b,lcp.method());
+                        remote=session.remote;
+                        if(remote)return info;
+                        break;
+                    }
                     if(lcp.done() || lcp.failure!=null)break;
                 }
             }

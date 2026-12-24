@@ -44,6 +44,7 @@ final class Lcp {
         retryAt=now+1500000000L;
         send(1,id,options());
     }
+    String method(){return method;}
     boolean done(){return localAck && remoteAck && failure==null;}
     String report(){
         String status=done()?"LCP согласован · MRU "+mru+" Б":

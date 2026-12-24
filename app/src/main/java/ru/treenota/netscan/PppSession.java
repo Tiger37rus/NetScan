@@ -1,0 +1,134 @@
+package ru.treenota.netscan;
+
+import java.util.Arrays;
+import java.util.function.LongSupplier;
+import static ru.treenota.netscan.Dhcp.*;
+
+final class PppSession {
+    private static final int PAP=0xc023,CHAP=0xc223,IPCP=0x8021,LCP=0xc021;
+    private static final long SECOND=1000000000L;
+    final CableRun run;
+    final EcmTrial.Input input;
+    final LanMarker.Output output;
+    final LongSupplier clock;
+    final byte[] peer;
+    final int sid;
+    final Ipcp ip=new Ipcp();
+    boolean remote;
+    PppSession(CableRun run,EcmTrial.Input input,LanMarker.Output output,LongSupplier clock,byte[] peer,int sid){
+        this.run=run;this.input=input;this.output=output;this.clock=clock;this.peer=peer;this.sid=sid;
+    }
+    void send(int protocol,int code,int id,byte[] data){
+        if(run.cancelled())return;
+        byte[] frame=new byte[Math.max(60,26+data.length)];
+        System.arraycopy(peer,0,frame,0,12);
+        put(frame,12,0x8864);frame[14]=0x11;put(frame,16,sid);
+        put(frame,18,6+data.length);put(frame,20,protocol);
+        frame[22]=(byte)code;frame[23]=(byte)id;put(frame,24,4+data.length);
+        System.arraycopy(data,0,frame,26,data.length);
+        try{
+            if(output.send(frame)!=frame.length)throw new IllegalStateException();
+        }finally{
+            if(protocol==PAP || protocol==CHAP){Arrays.fill(frame,(byte)0);Arrays.fill(data,(byte)0);}
+        }
+    }
+    private String status(){return "PPPoE · подключено в NetScan\n"+ip.report();}
+    String connect(byte[] b,String method){
+        boolean pap="PAP".equals(method);
+        if(run.login==null)return "Выберите профиль PPPoE.";
+        if(!pap && !"CHAP-MD5".equals(method))return "Для входа нужен PAP или CHAP-MD5.";
+        if(pap && !run.login.papAllowed)return "Провайдер требует PAP. Передача пароля не разрешена.";
+        run.stage("Авторизация · "+method);
+        long now=clock.getAsLong(),deadline=now+10*SECOND,retry=now,echoAt=0;
+        int identifier=-1,tries=0,errors=0,echoId=0,misses=0;
+        boolean authorized=false,online=false;
+        PppPing ping=null;
+        String lastPing="";
+        if(pap){identifier=1;send(PAP,1,identifier,run.login.pap());}
+        try{
+            while(!run.cancelled()){
+                now=clock.getAsLong();
+                if(!online && now>=deadline)return authorized?"Нет подтверждения IPCP.":"Нет ответа на авторизацию.";
+                if(authorized && !ip.ours && now>=retry && tries<4){
+                    send(IPCP,1,ip.id,ip.request());retry=now+2*SECOND;tries++;
+                }
+                if(online && now>=echoAt){
+                    if(misses>=3)return "Узел PPP перестал отвечать на LCP Echo.";
+                    echoId=(echoId+1)&255;
+                    send(LCP,9,echoId,new byte[4]);misses++;echoAt=now+15*SECOND;
+                }
+                if(online && ping==null && run.takePing() && Ipcp.valid(ip.remote)){
+                    run.ready=false;
+                    run.stage(status()+"\nПроверяем узел PPP…");
+                    ping=new PppPing(peer,sid,ip);
+                }
+                if(ping!=null && ping.tick(now,output)){
+                    lastPing="\n"+ping.report();
+                    run.ready=true;run.stage(status()+lastPing);ping=null;
+                }
+                int n=input.read(b,200);
+                if(run.cancelled())break;
+                if(n<=0 && clock.getAsLong()-now<5000000L){
+                    if(++errors>=6)return "Ошибка чтения USB.";
+                }else errors=0;
+                if(!PppoeTrial.peer(b,n,peer) || word(b,16)!=sid)continue;
+                if(word(b,12)==0x8863 && (b[15]&255)==0xa7){
+                    remote=true;return "Провайдер завершил сеанс PPPoE.";
+                }
+                if(word(b,12)!=0x8864 || b[15]!=0 || word(b,18)<6)continue;
+                if(word(b,20)==0x21){
+                    if(ping!=null)ping.receive(b,n,clock.getAsLong());
+                    continue;
+                }
+                int proto=word(b,20),code=b[22]&255,id=b[23]&255,end=22+word(b,24);
+                if(end<26 || end>20+word(b,18))continue;
+                byte[] data=Arrays.copyOfRange(b,26,end);
+                if(proto==LCP){
+                    if(code==5){send(LCP,6,id,new byte[0]);return "Провайдер завершил PPP.";}
+                    if(code==1)return "Провайдер запросил новое согласование LCP.";
+                    if(code==9 && data.length>=4){
+                        Arrays.fill(data,0,4,(byte)0);send(LCP,10,id,data);misses=0;
+                    }
+                    if(code==10 && id==echoId && data.length>=4)misses=0;
+                    continue;
+                }
+                if(!authorized){
+                    if(!pap && proto==CHAP && code==1 && identifier<0){
+                        if(data.length<2 || (data[0]&255)==0 || (data[0]&255)>=data.length)continue;
+                        identifier=id;
+                        send(CHAP,2,id,run.login.chap(id,Arrays.copyOfRange(data,1,1+(data[0]&255))));
+                        continue;
+                    }
+                    if(id!=identifier || proto!=(pap?PAP:CHAP))continue;
+                    if(pap && (data.length==0 || (data[0]&255)!=data.length-1))continue;
+                    if(code==(pap?3:4))return "Провайдер отклонил авторизацию. Повторного входа не было.";
+                    if(code!=(pap?2:3))continue;
+                    authorized=true;
+                    run.login.clear();
+                    run.stage("Авторизация успешна · получаем IPv4 и DNS");
+                    deadline=clock.getAsLong()+12*SECOND;
+                    continue;
+                }
+                if(proto==CHAP && code==1)return "Запрошена повторная авторизация. Подключитесь заново.";
+                if(proto!=IPCP)continue;
+                if(code==5){send(IPCP,6,id,new byte[0]);return "Провайдер закрыл IPv4.";}
+                if(code==1){
+                    int answer=ip.peer(data);
+                    if(answer!=0)send(IPCP,answer,id,ip.response);
+                    if(online && answer==4)return "Изменились параметры IPCP.";
+                }else{
+                    int previous=ip.id;
+                    ip.reply(code,id,data);
+                    if(ip.failure!=null)return ip.failure;
+                    if(previous!=ip.id){tries=0;retry=now;}
+                }
+                if(!online && ip.open()){
+                    online=true;echoAt=clock.getAsLong()+15*SECOND;
+                    run.ready=Ipcp.valid(ip.remote) && !Arrays.equals(ip.remote,ip.local);
+                    run.stage(status()+"\nИнтернет Android не переключён.");
+                }
+            }
+            return online?"Сеанс завершён.\n"+ip.report()+lastPing:"Подключение отменено.";
+        }finally{run.ready=false;run.login.clear();}
+    }
+}
