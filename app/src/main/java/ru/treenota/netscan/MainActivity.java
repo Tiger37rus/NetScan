@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     private UsbDevice pending;
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
-        CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии");
+        STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -159,6 +159,7 @@ public final class MainActivity extends Activity {
         operator=button(net,"Определить оператора",v -> new AlertDialog.Builder(this)
                 .setTitle("Оператор Ethernet").setMessage(monitor.operatorInfo())
                 .setPositiveButton("Закрыть",null).show());
+        button(net,"Профили IPv4",v->new ProfileDialog(this,null).show());
         root.addView(devices);
         LinearLayout tools=card(root,surface);
         Button toggle=button(tools,"Журнал диагностики  ▾",null);
@@ -345,9 +346,13 @@ public final class MainActivity extends Activity {
 
     private void connection(UsbDevice device){
         new AlertDialog.Builder(this).setTitle("Подключение")
-            .setMessage("DHCP · автоматически\n\nNetScan получит адрес и будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.\n\nСтатический IP и PPPoE пока недоступны.")
-            .setNegativeButton("Отмена",null)
-            .setPositiveButton("Подключить DHCP",(dialog,n)->read(device,Task.CONNECT)).show();
+            .setItems(new String[]{"DHCP · автоматически","Статический IP · проверка шлюза"},(dialog,n)->{
+                if(n==1)new ProfileDialog(this,p->read(device,Task.STATIC,p)).show();
+                else new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
+                    .setMessage("NetScan будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.")
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Подключить",(v,i)->read(device,Task.CONNECT)).show();
+            }).setNegativeButton("Отмена",null).show();
     }
 
     private void showProgress(){
@@ -539,14 +544,17 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void read(UsbDevice d, Task task) {
+    private void read(UsbDevice d, Task task) { read(d,task,null); }
+
+    private void read(UsbDevice d, Task task, StaticProfile profile) {
         if (busy || !present(d) || !usb.hasPermission(d)) {
             log("Обновите список и проверьте разрешение");
             scan();
             return;
         }
         log(id(d)+" · "+task.title);
-        CableRun.Mode mode=task==Task.LINE?CableRun.Mode.GATEWAY:
+        CableRun.Mode mode=task==Task.STATIC?CableRun.Mode.STATIC:
+                task==Task.LINE?CableRun.Mode.GATEWAY:
                 task==Task.CONNECT?CableRun.Mode.CONNECT:
                 task==Task.OPERATOR?CableRun.Mode.OPERATOR:
                 task==Task.OFFER?CableRun.Mode.OFFER:null;
@@ -554,7 +562,7 @@ public final class MainActivity extends Activity {
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
                 progressText.setText(stage);
-        }));
+        }),profile);
         activeRun=run;
         busy = true;
         scan();
@@ -702,7 +710,7 @@ public final class MainActivity extends Activity {
             if(run.cancelled())return "Проверка остановлена.";
             byte[] mac=EcmAddress.read(raw,(index,lang,b)->c.controlTransfer(0x80,6,0x0300|index,lang,b,b.length,650));
             out.append(mac!=null?"MAC из ECM\n":"Временный MAC\n");
-            test=new Dhcp(source,sink,run,mac,System::nanoTime);
+            test=run.mode==CableRun.Mode.STATIC?run.profile.check(source,sink,run,mac):new Dhcp(source,sink,run,mac,System::nanoTime);
         } else if(task==Task.PC) test=new LanMarker(source,sink);
         return EcmTrial.run(new EcmTrial.Port(){
             public boolean claim(){return c.claimInterface(idle,false);}

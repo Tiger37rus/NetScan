@@ -1,0 +1,85 @@
+package ru.treenota.netscan;
+
+import android.app.*;
+import android.content.*;
+import android.widget.*;
+import java.util.*;
+import java.util.function.Consumer;
+
+final class ProfileDialog {
+    private final Activity host;
+    private final SharedPreferences store;
+    private final Consumer<StaticProfile> check;
+    ProfileDialog(Activity host,Consumer<StaticProfile> check){
+        this.host=host;
+        this.check=check;
+        store=host.getSharedPreferences("ipv4_profiles",Context.MODE_PRIVATE);
+    }
+    void show(){
+        List<String> names=new ArrayList<>(store.getAll().keySet());
+        Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
+        names.add(0,"＋  Новый профиль");
+        new AlertDialog.Builder(host).setTitle("Статический IPv4")
+            .setItems(names.toArray(new String[0]),(d,i)->edit(i==0?null:names.get(i)))
+            .setNegativeButton("Закрыть",null).show();
+    }
+    private void edit(String old){
+        ScrollView scroll=new ScrollView(host);
+        LinearLayout form=new LinearLayout(host);
+        scroll.addView(form);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int pad=(int)(20*host.getResources().getDisplayMetrics().density);
+        form.setPadding(pad,pad/2,pad,0);
+        TextView note=new TextView(host);
+        note.setText(check==null?"Здесь можно подготовить профиль. Сетью управляет Android.":
+            "Укажите выделенный вам свободный адрес. Проверка конфликта и Ping шлюза выполняются один раз. DNS сохраняется только в профиле.");
+        form.addView(note);
+        String[] captions={"Название","IPv4","Маска подсети","Шлюз","DNS 1 (необязательно)","DNS 2 (необязательно)"};
+        String[] data=(old==null?";255.255.255.0;;;":store.getString(old,"")).split(";",-1);
+        EditText[] fields=new EditText[6];
+        for(int i=0;i<6;i++){
+            TextView label=new TextView(host);
+            label.setText(captions[i]);
+            form.addView(label);
+            EditText field=fields[i]=new EditText(host);
+            field.setSingleLine();
+            if(i>0)field.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789."));
+            field.setText(i==0?old:data.length==5?data[i-1]:"");
+            form.addView(field);
+        }
+        TextView error=new TextView(host);
+        form.addView(error);
+        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle("Профиль IPv4")
+            .setView(scroll).setPositiveButton("Сохранить",null).setNegativeButton("Назад",(d,i)->show());
+        if(check!=null)builder.setNeutralButton("Проверить",null);
+        if(old!=null){
+            Button delete=new Button(host);
+            delete.setText("Удалить профиль");
+            form.addView(delete);
+        }
+        AlertDialog dialog=builder.show();
+        if(old!=null)form.getChildAt(form.getChildCount()-1).setOnClickListener(v->
+            new AlertDialog.Builder(host).setTitle("Удалить «"+old+"»?")
+                .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,i)->{
+                    store.edit().remove(old).apply();dialog.dismiss();show();
+                }).show());
+        for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEUTRAL}){
+            if(which==AlertDialog.BUTTON_NEUTRAL && check==null)continue;
+            dialog.getButton(which).setOnClickListener(v->{
+                String[] values=new String[5];
+                for(int i=0;i<5;i++)values[i]=fields[i+1].getText().toString().trim();
+                try{
+                    StaticProfile p=new StaticProfile(fields[0].getText().toString(),String.join(";",values));
+                    if(which==AlertDialog.BUTTON_NEUTRAL){dialog.dismiss();check.accept(p);return;}
+                    if(!p.name.equals(old) && store.contains(p.name))throw new IllegalArgumentException("Название уже занято");
+                    SharedPreferences.Editor editor=store.edit();
+                    if(old!=null && !old.equals(p.name))editor.remove(old);
+                    editor.putString(p.name,p.encoded).apply();
+                    dialog.dismiss();show();
+                }catch(IllegalArgumentException ex){
+                    error.setText(ex.getMessage());scroll.post(()->scroll.smoothScrollTo(0,form.getHeight()));
+                }
+            });
+        }
+    }
+}
