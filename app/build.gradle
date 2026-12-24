@@ -19,7 +19,6 @@ android {
         }
     }
     buildTypes {
-        debug { applicationIdSuffix '.debug' }
         release { if (ready) signingConfig signingConfigs.netScan }
     }
     namespace 'ru.treenota.netscan'

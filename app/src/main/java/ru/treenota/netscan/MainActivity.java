@@ -171,7 +171,7 @@ public final class MainActivity extends Activity {
         button(details,"Очистить",v -> { history.clear(); journal.setText(history.report()); });
         journal = label(details,"",13);
         label(details,"NetScan " + BuildConfig.VERSION_NAME + "  ·  Сборка " + BuildConfig.VERSION_CODE,13);
-        if(!BuildConfig.DEBUG)button(tools,"Проверить обновления",v -> Updates.check(this,(Button)v));
+        button(tools,"Проверить обновления",v -> Updates.check(this,(Button)v));
         journal.setTypeface(Typeface.MONOSPACE);
         journal.setTextIsSelectable(true);
         history = new UsbJournal(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
@@ -226,7 +226,7 @@ public final class MainActivity extends Activity {
         scan();
         polling=true;
         devices.post(poll);
-        if(!BuildConfig.DEBUG)InstallPrompt.resume(this);
+        InstallPrompt.resume(this);
     }
     @Override protected void onPause() { polling=false; devices.removeCallbacks(poll); InstallPrompt.pause(this); super.onPause(); }
     protected void onDestroy() {
