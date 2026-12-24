@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
     private UsbDevice pending;
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
-        OFFER("предложение DHCP"), LEASE("тест аренды"), LINE("проверка линии");
+        OFFER("предложение DHCP"), LINE("проверка линии");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -322,14 +322,6 @@ public final class MainActivity extends Activity {
             }
         }
     };
-    private void dhcpDialog(UsbDevice d){
-        new AlertDialog.Builder(this).setTitle("Тест DHCP")
-            .setMessage("В своей сети можно получить только предложение или проверить аренду. После аренды NetScan попробует вернуть адрес роутеру.")
-            .setNegativeButton("Отмена",null)
-            .setNeutralButton("Предложение",(dialog,n)->read(d,Task.OFFER))
-            .setPositiveButton("Аренда",(dialog,n)->read(d,Task.LEASE)).show();
-    }
-
     private void lineDialog(UsbDevice d){
         new AlertDialog.Builder(this).setTitle("Проверить линию?")
             .setMessage("Подключите кабель своего роутера. NetScan запросит временный адрес, проверит шлюз по ARP и отправит три Ping. Используется MAC адаптера, если он доступен.\n\nОбычно это занимает 10–30 секунд. В конце приложение попробует вернуть адрес. При обрыве аренда может остаться до истечения срока.")
@@ -448,18 +440,11 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams row=new LinearLayout.LayoutParams(-1,-2);
             row.topMargin=dp(14);
             box.addView(actions,row);
-            Button action=button(actions,rtl?"Проверить линию":granted?"Каналы данных":"Разрешить доступ",v -> {
+            Button action=button(actions,rtl?"Проверить DHCP":granted?"Каналы данных":"Разрешить доступ",v -> {
                 if(!granted){request(d);return;}
-                if(rtl)lineDialog(d);else confirmChannels(d);
+                if(rtl)read(d,Task.OFFER);else confirmChannels(d);
             });
             action.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.55f));
-            if(rtl){
-                Button dhcp=button(actions,"DHCP",v -> dhcpDialog(d));
-                dhcp.setPadding(dp(4),dp(8),dp(4),dp(8));
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,0.75f);
-                lp.leftMargin=dp(8);
-                dhcp.setLayoutParams(lp);
-            }
             action.setPadding(dp(6),dp(8),dp(6),dp(8));
             action.setTextColor(Color.WHITE);
             action.setBackground(new android.graphics.drawable.RippleDrawable(
@@ -479,6 +464,7 @@ public final class MainActivity extends Activity {
             });
             label(extra,"USB  /  "+id(d),13);
             if(rtl){
+                button(extra,"Проверить линию с арендой",v -> lineDialog(d));
                 button(extra,"Обновить линк",v -> read(d,Task.INFO));
                 button(extra,"Проверить каналы данных",v -> confirmChannels(d));
                 button(extra,"Проверить обмен с ПК",v -> new AlertDialog.Builder(this)
@@ -530,7 +516,7 @@ public final class MainActivity extends Activity {
             return;
         }
         log(id(d)+" · "+task.title);
-        CableRun.Mode mode=task==Task.LINE?CableRun.Mode.GATEWAY:task==Task.LEASE?CableRun.Mode.LEASE:
+        CableRun.Mode mode=task==Task.LINE?CableRun.Mode.GATEWAY:
                 task==Task.OFFER?CableRun.Mode.OFFER:null;
         int token=generation;
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{

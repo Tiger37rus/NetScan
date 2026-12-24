@@ -89,4 +89,19 @@ public class DhcpTest {
     @Test public void rejection(){assertTrue(lease(6).contains("DHCPNAK"));}
     @Test public void wrongAddress(){assertTrue(lease(7).contains("Подтверждения аренды нет"));}
     @Test public void wrongServer(){assertTrue(lease(8).contains("Подтверждения аренды нет"));}
+
+    @Test public void offerOnlyNeverRequestsLease(){
+        java.util.List<byte[]> packets=new java.util.ArrayList<>();
+        Dhcp check=new Dhcp((buf,t)->{
+            byte[] frame=reply(packets.get(0));
+            frame[6]=2;
+            System.arraycopy(frame,0,buf,0,frame.length);
+            return frame.length;
+        },q->{packets.add(q);return q.length;},
+            new CableRun(CableRun.Mode.OFFER,stage->{}),null,System::nanoTime);
+        assertTrue(check.read(new byte[2048],5000)>0);
+        assertTrue(check.summary().contains("10.0.0.88"));
+        assertEquals(1,packets.size());
+        assertEquals(1,packets.get(0)[284]);
+    }
 }
