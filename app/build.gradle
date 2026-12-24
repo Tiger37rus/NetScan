@@ -28,8 +28,8 @@ android {
         applicationId 'ru.treenota.netscan'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.0.4 Alpha'
+        versionCode 5
+        versionName '0.0.5 Alpha'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -59,10 +59,17 @@ tasks.register('netScanCheckKey') {
     }
 }
 tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn 'netScanCheckKey' }
+tasks.register('netScanCheckReleaseNotes', Exec) {
+    group = 'netscan'
+    dependsOn 'assembleRelease'
+    commandLine new File(System.getProperty('java.home'), System.getProperty('os.name').startsWith('Windows') ? 'bin/java.exe' : 'bin/java').absolutePath,
+        rootProject.file('tools/CheckReleaseNotes.java').absolutePath,
+        apk.get().asFile.absolutePath, file('src/main/assets/CHANGELOG_USER.txt').absolutePath
+}
 tasks.register('netScanRelease') {
     group = 'netscan'
     description = 'Test, sign and export NetScan to Desktop/Project/NetScan/Releases'
-    dependsOn 'netScanCheckKey', 'testReleaseUnitTest', 'assembleRelease'
+    dependsOn 'netScanCheckKey', 'testReleaseUnitTest', 'netScanCheckReleaseNotes'
     doLast {
         def source = apk.get().asFile
         if (!ready || !source.isFile()) throw new GradleException('Signed APK missing')
