@@ -17,6 +17,7 @@ public final class MainActivity extends Activity {
     private UsbManager usb;
     private LinearLayout devices;
     private TextView journal;
+    private UsbJournal history;
     private UsbDevice pending;
     private boolean busy;
     private boolean registered;
@@ -30,9 +31,9 @@ public final class MainActivity extends Activity {
                 pending = null;
                 if (d != null) {
                     if (present(d) && usb.hasPermission(d)) {
-                        log("Разрешение получено");
+                        log(id(d) + " · разрешение получено");
                         read(d, false);
-                    } else log("Разрешение не получено или USB отключён");
+                    } else log(id(d) + " · разрешение не получено или USB отключён");
                 }
             } else {
                 generation++;
@@ -96,10 +97,16 @@ public final class MainActivity extends Activity {
                     ClipData.newPlainText("NetScan",journal.getText()));
             Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();
         });
-        button(root,"Очистить",v -> journal.setText(""));
+        button(root,"Очистить",v -> { history.clear(); journal.setText(history.report()); });
         journal = label(root,"",13);
         journal.setTypeface(Typeface.MONOSPACE);
         journal.setTextIsSelectable(true);
+        history = new UsbJournal(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+                Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT,
+                state == null ? null : state.getString("usbLog"));
+        journal.setText(history.report());
+        if (state != null && state.getBoolean("usbPending"))
+            log("Экран восстановлен во время проверки. Проверьте разрешение и повторите чтение USB.");
         usb = getSystemService(UsbManager.class);
         if (usb == null || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_USB_HOST)) {
             usb = null;
@@ -112,7 +119,12 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver,filter,RECEIVER_NOT_EXPORTED);
         else registerReceiver(receiver,filter);
         registered = true;
-        log("NetScan " + BuildConfig.VERSION_NAME + " build " + BuildConfig.VERSION_CODE + " · Android API " + Build.VERSION.SDK_INT + " · USB Host");
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("usbLog", history.snapshot());
+        state.putBoolean("usbPending", busy || pending != null);
     }
 
     protected void onActivityResult(int requestCode,int resultCode,Intent data) {
@@ -127,8 +139,8 @@ public final class MainActivity extends Activity {
     }
 
     private void log(String line) {
-        String s = journal.getText() + line + "\n";
-        journal.setText(s.substring(Math.max(0,s.length()-32000)));
+        history.add(line);
+        journal.setText(history.report());
     }
 
     private static String id(UsbDevice d) {
@@ -186,6 +198,7 @@ public final class MainActivity extends Activity {
             scan();
             return;
         }
+        log(id(d) + (claim ? " · проверка прямого доступа" : " · чтение дескрипторов"));
         busy = true;
         scan();
         int token = generation;
@@ -195,7 +208,7 @@ public final class MainActivity extends Activity {
             try { inspect(d,claim,out); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             runOnUiThread(() -> {
-                if (isDestroyed()) return;
+                if (isDestroyed() || isFinishing()) return;
                 busy = false;
                 if (token != generation || !present(d)) log("USB изменился, повторите проверку");
                 else log(out.toString());
