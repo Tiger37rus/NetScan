@@ -78,7 +78,7 @@ final class Dhcp implements EcmTrial.Input {
 
     private static class Reply {
         int type;
-        long duration;
+        long duration,t1,t2;
         byte[] address,server,mac,mask,router;
         boolean direct;
         String text,relay;
@@ -129,6 +129,9 @@ final class Dhcp implements EcmTrial.Input {
             }else if(tag==51){
                 if(len!=4 || r.duration!=0 || (word(b,i)==0 && word(b,i+2)==0))return null;
                 r.duration=((long)word(b,i)<<16)+word(b,i+2);
+            }else if((tag==58 || tag==59) && len==4){
+                long seconds=((long)word(b,i)<<16)+word(b,i+2);
+                if(tag==58)r.t1=seconds;else r.t2=seconds;
             }else if(tag==54){
                 if(server!=null || len!=4 || b[i]==0 || b[i]==127 || (b[i]&255)>=224)return null;
                 server=ip(b,i);
@@ -162,6 +165,7 @@ final class Dhcp implements EcmTrial.Input {
             System.arraycopy(r.address,0,q,26,4);
             System.arraycopy(r.server,0,q,30,4);
             System.arraycopy(r.address,0,q,54,4);
+            put(q,50,0);
             put(q,52,0);
             put(q,24,0);
             put(q,24,~sum(q,14,20,0));
@@ -183,6 +187,86 @@ final class Dhcp implements EcmTrial.Input {
         if (ack.duration < 30) return "Аренда короче 30 с. Ping пропущен.";
         GatewayFrames frames=new GatewayFrames(client,ack.address,ack.router);
         return new GatewayCheck(input,output,run,frames,clock).test(buffer);
+    }
+
+    // Renew with ciaddr and a fresh transaction ID, without options 50 and 54.
+    private static byte[] renew(byte[] original,Reply ack,boolean broadcast){
+        byte[] q=message(original,ack,true);
+        q[284]=3;
+        System.arraycopy(original,285,q,285,6);
+        for(int i=49;i>=46;i--)if(++q[i]!=0)break;
+        if(broadcast){
+            Arrays.fill(q,0,6,(byte)-1);
+            Arrays.fill(q,30,34,(byte)-1);
+            put(q,24,0);
+            put(q,24,~sum(q,14,20,0));
+        }
+        return q;
+    }
+
+    private void hold(byte[] buffer,byte[] original,Reply ack,long start){
+        boolean release=true;
+        int renewals=0, fastErrors=0;
+        try {
+            while(true){
+                long lifetime=ack.duration==0xffffffffL?Long.MAX_VALUE:ack.duration*1000;
+                long t2=ack.t2>0 && ack.t2<ack.duration?ack.t2*1000:lifetime/8*7;
+                long t1=ack.t1>0 && ack.t1*1000<t2?ack.t1*1000:(lifetime/2<t2?lifetime/2:t2/2);
+                if(lifetime==Long.MAX_VALUE)t1=t2=lifetime;
+                long next=t1;
+                byte[] pending=null;
+                boolean broadcast=false;
+                result=ack.text+"\nПродлений "+renewals;
+                run.stage("DHCP · адрес получен\n"+result+"\nСрок аренды "+
+                        (lifetime==Long.MAX_VALUE?"без ограничения":ack.duration+" с"));
+                while(true){
+                    long elapsed=(clock.getAsLong()-start)/1000000;
+                    if(elapsed>=lifetime){
+                        release=false;
+                        result="Срок аренды истёк. Продление не подтверждено.";
+                        return;
+                    }
+                    if(run.cancelled()){result="Сеанс завершён.\nПоследний IP "+ip(ack.address,0)+"\nПродлений "+renewals;return;}
+                    if(elapsed>=next){
+                        boolean rebind=elapsed>=t2;
+                        if(pending==null || rebind!=broadcast){
+                            broadcast=rebind;
+                            pending=renew(original,ack,broadcast);
+                            run.stage("Продлеваем аренду · "+ip(ack.address,0));
+                        }
+                        if(output.send(pending)!=pending.length){result="Не удалось отправить запрос продления.";return;}
+                        long limit=broadcast?lifetime:t2;
+                        next=Math.min(limit,elapsed+Math.max(60000,(limit-elapsed)/2));
+                    }
+                    int wait=(int)Math.min(300,next-elapsed);
+                    long before=clock.getAsLong();
+                    int n=input.read(buffer,wait);
+                    if(n<=0 && wait>=50 && clock.getAsLong()-before<5000000L){
+                        if(++fastErrors>=8){result="USB не отвечает. Сеанс завершён.";return;}
+                    }else fastErrors=0;
+                    if(n<=0 || pending==null)continue;
+                    Reply r=parse(buffer,n,pending);
+                    if(r==null || !r.direct || (!broadcast && (!Arrays.equals(ack.server,r.server)
+                            || !Arrays.equals(ack.mac,r.mac))))continue;
+                    if(r.type==6){release=false;result="Продление отклонено (DHCPNAK).";return;}
+                    if(r.type!=5 || r.duration==0 || !Arrays.equals(ack.address,r.address))continue;
+                    original=pending;
+                    ack=r;
+                    start=clock.getAsLong();
+                    renewals++;
+                    break;
+                }
+            }
+        } catch(RuntimeException e){
+            result="Сеанс DHCP прерван при обмене по USB.";
+        } finally {
+            if(release){
+                byte[] frame=message(original,ack,true);
+                boolean sent=false;
+                try {sent=output.send(frame)==frame.length;}catch(RuntimeException ignored){}
+                result+=sent?"\nDHCPRELEASE передан в USB.":"\nНе удалось отправить DHCPRELEASE.";
+            }
+        }
     }
 
     private void confirmed(byte[] buffer, byte[] request, Reply ack){
@@ -207,7 +291,7 @@ final class Dhcp implements EcmTrial.Input {
         if(run.cancelled()){result="Проверка остановлена.";return 0;}
         byte[] request=discover();
         boolean operator=run.mode==Mode.OPERATOR;
-        if((operator || run.mode==Mode.GATEWAY) && EcmAddress.unicast(adapter)){
+        if(EcmAddress.unicast(adapter)){
             System.arraycopy(adapter,0,request,6,6);
             System.arraycopy(adapter,0,request,70,6);
         }
@@ -217,7 +301,8 @@ final class Dhcp implements EcmTrial.Input {
         Reply selected=null;
         long start=clock.getAsLong();
         result="Предложение DHCP не получено. Проверьте кабель и настройки роутера.";
-        boolean retry=operator;
+        long first=start;
+        boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT;
         if(operator)result="Оператор не определён. Нет подходящего предложения DHCP.";
         for(int k=0;k<1024;k++){
             // After REQUEST wait for the ACK even on cancellation so we can release it.
@@ -240,8 +325,9 @@ final class Dhcp implements EcmTrial.Input {
             if(r==null)continue;
             if(selected==null){
                 if(r.type!=2)continue;
-                if(operator){result=r.operatorSummary();return n;}
-                result=r.text;
+                String timing="\nОтвет DHCP за "+((clock.getAsLong()-first)/1000000)+" мс";
+                if(operator){result=r.operatorSummary()+timing;return n;}
+                result=r.text+timing;
                 if(run.mode==Mode.OFFER || run.cancelled())return n;
                 if(!r.direct){result+="\nДля аренды нужен прямой ответ роутера.";return n;}
                 selected=r;
@@ -257,7 +343,8 @@ final class Dhcp implements EcmTrial.Input {
             if(!Arrays.equals(selected.server,r.server) || !r.direct || !Arrays.equals(selected.mac,r.mac))continue;
             if(r.type==6){result="Сервер отклонил запрос аренды (DHCPNAK).";return n;}
             if(r.type!=5 || !Arrays.equals(selected.address,r.address) || r.duration==0)continue;
-            confirmed(b,request,r);
+            if(run.mode==Mode.CONNECT)hold(b,request,r,start);
+            else confirmed(b,request,r);
             return n;
         }
         if(selected!=null)result+=" Не удалось проверить освобождение адреса.";

@@ -137,4 +137,64 @@ public class DhcpTest {
         assertEquals(2,count[0]);
         assertTrue(probe.summary().contains("не определён"));
     }
+
+    private String session(int scenario){
+        long[] time={0};
+        java.util.List<byte[]> packets=new java.util.ArrayList<>();
+        CableRun run=new CableRun(CableRun.Mode.CONNECT,s->{});
+        Dhcp check=new Dhcp((buf,t)->{
+            assertTrue(t>0 && t<=300);
+            time[0]+=t*1000000L;
+            assertTrue(time[0]<30000000000L);
+            int count=packets.size();
+            if(count==2 && time[0]>600000000L){
+                if(scenario==0)run.cancel();
+                return -1;
+            }
+            if(count==3 && (scenario==2 || scenario==3))return -1;
+            if(count==4 && scenario==2)return -1;
+            byte[] frame=reply(packets.get(count-1));
+            frame[6]=2;
+            if(count>=2){
+                frame[284]=(byte)(count==3 && scenario==1?6:5);
+                frame[309]=51;frame[310]=4;frame[314]=8;frame[315]=-1;
+                if(count>=3 && scenario!=1)run.cancel();
+            }
+            System.arraycopy(frame,0,buf,0,frame.length);
+            return frame.length;
+        },q->{
+            if(packets.size()>=2 && q[284]==3){
+                assertEquals(88,q[57]);
+                assertEquals(55,q[285]);
+                assertEquals(65535,Dhcp.sum(q,14,20,0));
+                assertEquals(packets.size()==2?1:-1,q[33]);
+            }
+            packets.add(q.clone());return q.length;
+        },run,new byte[]{2,1,2,3,4,5},()->time[0]);
+        check.read(new byte[2048],5000);
+        assertEquals(scenario==1 || scenario==2?3:7,packets.get(packets.size()-1)[284]);
+        return check.summary();
+    }
+    @Test public void disconnectReleases(){assertTrue(session(0).contains("DHCPRELEASE"));}
+    @Test public void renewalRejected(){assertTrue(session(1).contains("DHCPNAK"));}
+    @Test public void expiryStops(){assertTrue(session(2).contains("истёк"));}
+    @Test public void broadcastRebind(){assertTrue(session(3).contains("Продлений 1"));}
+    @Test public void unicastRenew(){assertTrue(session(4).contains("Продлений 1"));}
+
+    @Test public void sameMacAndTiming(){
+        for(CableRun.Mode mode:new CableRun.Mode[]{CableRun.Mode.OFFER,CableRun.Mode.OPERATOR}){
+            byte[] mac={2,1,2,3,4,5};
+            byte[][] sent=new byte[1][];
+            long[] clock={0};
+            Dhcp probe=new Dhcp((buf,t)->{
+                clock[0]+=42000000;
+                byte[] b=reply(sent[0]);
+                System.arraycopy(b,0,buf,0,b.length);
+                return b.length;
+            },q->{sent[0]=q;return q.length;},new CableRun(mode,s->{}),mac,()->clock[0]);
+            probe.read(new byte[2048],5000);
+            assertArrayEquals(mac,java.util.Arrays.copyOfRange(sent[0],6,12));
+            assertTrue(probe.summary().contains("42 мс"));
+        }
+    }
 }

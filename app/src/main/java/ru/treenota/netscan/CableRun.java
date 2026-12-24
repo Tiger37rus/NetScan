@@ -4,7 +4,7 @@ import java.util.function.Consumer;
 
 /** A single foreground test. Only the cancellation flag crosses threads. */
 final class CableRun {
-    enum Mode { OPERATOR, OFFER, LEASE, GATEWAY }
+    enum Mode { CONNECT, OPERATOR, OFFER, LEASE, GATEWAY }
 
     final Mode mode;
     private final Consumer<String> progress;
