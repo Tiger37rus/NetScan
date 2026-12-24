@@ -57,4 +57,36 @@ public class DhcpTest {
         Dhcp probe=new Dhcp((b,t)->{throw new AssertionError();},q->q.length-1);
         assertEquals(-1,probe.read(new byte[2048],5000));
     }
+    private String lease(int kind){
+        java.util.List<byte[]> frames=new java.util.ArrayList<>();
+        Dhcp probe=new Dhcp((buf,t)->{
+            byte[] b=reply(frames.get(0));
+            b[6]=2;
+            if(frames.size()>1){
+                b[284]=(byte)(kind==6?6:5);
+                if(kind==7)b[61]=89;
+                if(kind==8)b[290]=2;
+                b[309]=51; b[310]=4; b[314]=60; b[315]=-1;
+                if(kind==6)b[58]=b[61]=0;
+            }
+            System.arraycopy(b,0,buf,0,b.length);
+            return b.length;
+        },q->{frames.add(q);return q.length;},true);
+        probe.read(new byte[2048],200);
+        assertEquals(kind==5?3:2,frames.size());
+        assertEquals(3,frames.get(1)[284]);
+        assertEquals(88,frames.get(1)[296]);
+        if(kind==5){
+            byte[] release=frames.get(2);
+            assertEquals(7,release[284]);
+            assertEquals(88,release[57]);
+            assertEquals(1,release[33]);
+            assertEquals(65535,Dhcp.sum(release,14,20,0));
+        }
+        return probe.summary();
+    }
+    @Test public void leaseAndRelease(){assertTrue(lease(5).contains("60 с"));}
+    @Test public void rejection(){assertTrue(lease(6).contains("DHCPNAK"));}
+    @Test public void wrongAddress(){assertTrue(lease(7).contains("Подтверждения аренды нет"));}
+    @Test public void wrongServer(){assertTrue(lease(8).contains("Подтверждения аренды нет"));}
 }

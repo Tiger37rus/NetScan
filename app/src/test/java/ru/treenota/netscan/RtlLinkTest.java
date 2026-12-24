@@ -17,12 +17,16 @@ public class RtlLinkTest {
         },new StringBuilder());
     }
     @Test public void negotiated(){
+        assertEquals("1000 Мбит/с · Full Duplex",read(0xf3,4));
+        assertEquals("100 Мбит/с · Full Duplex",read(0x8b,4));
         assertEquals("1000 Мбит/с · Full Duplex",read(0x73,4));
         assertEquals("100 Мбит/с · Full Duplex",read(11,4));
         assertEquals("100 Мбит/с · Half Duplex",read(10,4));
         assertEquals("10 Мбит/с · Half Duplex",read(6,4));
     }
     @Test public void noCarrier(){
+        assertEquals("Линк не установлен",read(0x90,4));
+        assertEquals("Линк не установлен",read(0x84,4));
         assertEquals("Линк не установлен",read(0,4));
         assertEquals("Линк не установлен",read(16,4));
     }

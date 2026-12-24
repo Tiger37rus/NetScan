@@ -121,19 +121,13 @@ public final class MainActivity extends Activity {
             return i;
         });
         label(root,"NetScan",29);
-        LinearLayout net=card(root,0xff103351);
-        label(net,"ETHERNET",13).setTextColor(0xff83e3d1);
-        ethernet = label(net,"Получаем данные…",18);
-        ethernet.setTextColor(Color.WHITE);
-        ethernet.setTextIsSelectable(true);
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
         root.addView(devices);
-        button(root,"Обновить список USB",v -> {
-            pending = null;
-            scan();
-            log("Список обновлён");
-        });
+        LinearLayout net=card(root,surface);
+        label(net,"Сеть Android",15).setTextColor(accent);
+        ethernet=label(net,"Получаем данные…",14);
+        ethernet.setTextIsSelectable(true);
         LinearLayout tools=card(root,surface);
         Button toggle=button(tools,"Журнал диагностики  ▾",null);
         LinearLayout details=new LinearLayout(this);
@@ -145,6 +139,7 @@ public final class MainActivity extends Activity {
             details.setVisibility(open?View.VISIBLE:View.GONE);
             toggle.setText(open?"Скрыть журнал  ▴":"Журнал диагностики  ▾");
         });
+        button(details,"Обновить список USB",v -> scan());
         button(details,"Копировать журнал",v -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(
                     ClipData.newPlainText("NetScan",history.report() + "При копировании: " + monitor.currentStatus()));
@@ -190,7 +185,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         monitor = new EthernetMonitor(getSystemService(android.net.ConnectivityManager.class),
-                value -> ethernet.setText(value), this::log);
+                value -> ethernet.setText(value.startsWith("Android пока")?"Системного подключения нет":value), this::log);
         monitor.start();
     }
 
@@ -199,8 +194,8 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
 
-    protected void onResume() { super.onResume(); scan(); InstallPrompt.resume(this); }
-    @Override protected void onPause() { InstallPrompt.pause(this); super.onPause(); }
+    protected void onResume() { super.onResume(); scan(); polling=true; devices.post(poll); InstallPrompt.resume(this); }
+    @Override protected void onPause() { polling=false; devices.removeCallbacks(poll); InstallPrompt.pause(this); super.onPause(); }
     protected void onDestroy() {
         if (registered) unregisterReceiver(receiver);
         super.onDestroy();
@@ -220,48 +215,126 @@ public final class MainActivity extends Activity {
         return now != null && id(now).equals(id(d));
     }
 
+    private final java.util.Map<String,TextView[]> indicators=new java.util.HashMap<>();
+    private boolean polling,readingLink;
+    private void showLink(String key){
+        TextView[] views=indicators.get(key);
+        if(views==null)return;
+        String status=links.getOrDefault(key,"Проверяем линк…");
+        String[] parts=status.split(" · ",2);
+        boolean up=parts[0].contains("Мбит");
+        views[0].setText(parts[0].trim());
+        views[0].setTextColor(up?(dark?0xff65e3c5:0xff00755c):ink);
+        views[1].setText(parts.length>1?parts[1].trim():"");
+    }
+    private final Runnable poll=new Runnable(){
+        public void run(){
+            if(!polling)return;
+            devices.postDelayed(this,2500);
+            if(usb==null || busy || readingLink || pending!=null)return;
+            for(UsbDevice d:usb.getDeviceList().values()){
+                String key=d.getDeviceName();
+                if(!indicators.containsKey(key) || !usb.hasPermission(d))continue;
+                int token=generation;
+                readingLink=true;
+                IO.execute(()->{
+                    StringBuilder link=new StringBuilder();
+                    try { UsbDeviceConnection c=usb.openDevice(d);
+                        if(c!=null)try{
+                            byte[] raw=c.getRawDescriptors();
+                            if("3100".equals(Probe.revision(raw,d.getVendorId(),d.getProductId()))
+                                    && queryByte(c,0x80,8,0)==2 && EcmTrial.union(raw))
+                                link.append(RtlLink.check((t,r,v,i,b,m)->c.controlTransfer(t,r,v,i,b,b.length,m),new StringBuilder()));
+                        }finally{c.close();}
+                    }catch(RuntimeException ignored){}
+                    runOnUiThread(()->{
+                        readingLink=false;
+                        if(!polling || busy || generation!=token || !present(d))return;
+                        links.put(key,link.length()==0?"Скорость недоступна":link.toString());
+                        showLink(key);
+                    });
+                });
+                break;
+            }
+        }
+    };
+    private void dhcpDialog(UsbDevice d){
+        new AlertDialog.Builder(this).setTitle("Проверка DHCP")
+            .setMessage("Только в своей сети. Можно узнать предложенный адрес или запросить тестовую аренду. После подтверждения NetScan попробует сразу освободить адрес. При сбое аренда может остаться до истечения срока.")
+            .setNegativeButton("Отмена",null)
+            .setNeutralButton("Только предложение",(dialog,n)->read(d,true,true,true,true))
+            .setPositiveButton("Аренда",(dialog,n)->read(d,true,true,false,true)).show();
+    }
+
     private void scan() {
+        indicators.clear();
         devices.removeAllViews();
         if (usb == null) { label(devices,"USB Host недоступен",16); return; }
         if (busy || pending != null) {
-            label(devices,busy ? "Чтение USB…" : "Ожидается разрешение…",17);
+            label(devices,busy ? "Идёт проверка…" : "Ожидается разрешение…",17);
             return;
         }
         for (UsbDevice d : usb.getDeviceList().values()) {
             String name = Probe.family(d.getVendorId(),d.getProductId());
             LinearLayout box=card(devices,surface);
-            label(box,"USB   /   "+id(d),13).setTextColor(accent);
+
             label(box,name==null?"Неизвестный адаптер":name.replace(" (образец B)",""),20);
             if (name == null) { label(box,"Устройство пока не поддерживается",15); continue; }
             boolean granted = usb.hasPermission(d);
             boolean rtl=granted && id(d).equals("0BDA:8153");
-            if(rtl && links.containsKey(d.getDeviceName()))
-                label(box,links.get(d.getDeviceName()),18).setTextColor(accent);
-            label(box,granted?results.getOrDefault(d.getDeviceName(),"Доступ к USB разрешён"):"Нужно разрешение на доступ к USB",15);
-            Button action=button(box,rtl?"Проверить линк":granted?"Проверить каналы данных":"Разрешить доступ",v -> {
+            if(rtl){
+                TextView speed=label(box,"Проверяем линк…",26);
+                TextView mode=label(box,"",14);
+                indicators.put(d.getDeviceName(),new TextView[]{speed,mode});
+                showLink(d.getDeviceName());
+            }
+            String info=results.get(d.getDeviceName());
+            if(!granted)label(box,"Разрешите доступ к адаптеру",15);
+            else if(info!=null && !info.endsWith("Сведения получены.")){
+                info=info.replaceFirst("^Конфигурация USB [0-9]+[.] ","").replace(" Режим 0 восстановлен.","");
+                if(info.contains("IP "))label(box,"Последняя проверка DHCP",13).setTextColor(accent);
+                for(String line:info.split("\n"))label(box,line,line.startsWith("IP ")?20:15);
+            }
+            LinearLayout actions=new LinearLayout(this);
+            box.addView(actions);
+            Button action=button(actions,rtl?"Проверить DHCP":granted?"Каналы данных":"Разрешить доступ",v -> {
                 if(!granted){ request(d); return; }
-                if(rtl){read(d,false);return;}
+                if(rtl){dhcpDialog(d);return;}
                 confirmChannels(d);
             });
-            if(rtl)button(box,"Проверить каналы данных",v -> confirmChannels(d));
+            action.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.25f));
+            if(rtl){
+                Button refresh=button(actions,"Линк",v -> read(d,false));
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,0.75f);
+                lp.leftMargin=dp(8);
+                refresh.setLayoutParams(lp);
+            }
             action.setTextColor(Color.WHITE);
             action.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
-            if(granted && id(d).equals("0BDA:8153"))
-            {
-                button(box,"Проверить DHCP",v -> new AlertDialog.Builder(this)
-                    .setTitle("Запросить предложение адреса?")
-                    .setMessage("Подключите Realtek к своему роутеру. NetScan отправит один запрос и подождёт до 5 секунд. Адрес не будет назначен. При сбое переподключите адаптер.")
-                    .setNegativeButton("Отмена",null)
-                    .setPositiveButton("Проверить",(dialog,n)->read(d,true,true,true,true)).show());
-                button(box,"Проверить обмен с ПК",v -> new AlertDialog.Builder(this)
+            if(!granted)continue;
+            Button expand=button(box,"Диагностика USB  ▾",null);
+            expand.setBackgroundColor(Color.TRANSPARENT);
+            LinearLayout extra=new LinearLayout(this);
+            extra.setOrientation(LinearLayout.VERTICAL);
+            box.addView(extra);
+            extra.setVisibility(View.GONE);
+            expand.setOnClickListener(v->{
+                boolean open=extra.getVisibility()==View.GONE;
+                extra.setVisibility(open?View.VISIBLE:View.GONE);
+                expand.setText(open?"Диагностика USB  ▴":"Диагностика USB  ▾");
+            });
+            label(extra,"USB  /  "+id(d),13);
+            if(rtl){
+                button(extra,"Проверить каналы данных",v -> confirmChannels(d));
+                button(extra,"Проверить обмен с ПК",v -> new AlertDialog.Builder(this)
                     .setTitle("Проверить переключение USB?")
                     .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
                     .setNeutralButton("Только режим",(dialog,n)->read(d,true,true,false))
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Проверить",(dialog,n)->read(d,true,true,true)).show());
             }
-            if(granted)button(box,"Считать сведения об адаптере",v -> request(d));
+            button(extra,"Считать сведения об адаптере",v -> request(d));
         }
         if (devices.getChildCount()==0) label(devices,"USB-устройства не найдены",17);
     }
@@ -321,7 +394,7 @@ public final class MainActivity extends Activity {
                     if(link.length()>0)links.put(d.getDeviceName(),link.toString());
                     else links.remove(d.getDeviceName());
                     String detail=out.toString();
-                    results.put(d.getDeviceName(), verdict.length()==0 || detail.contains("Ошибка") ? UsbOutcome.describe(detail,claim) : verdict.toString());
+                    if(claim || !results.containsKey(d.getDeviceName()) || detail.contains("Ошибка"))results.put(d.getDeviceName(), verdict.length()==0 || detail.contains("Ошибка") ? UsbOutcome.describe(detail,claim) : verdict.toString());
                     log(detail);
                 }
                 scan();
@@ -439,7 +512,7 @@ public final class MainActivity extends Activity {
             public int current(){return queryByte(c,0x81,10,1);}
             public boolean select(int alt){return c.setInterface(alt==0?idle:data);}
             public boolean release(){return c.releaseInterface(idle);}
-        },out,dhcp ? new Dhcp(source,sink) : receive ? new LanMarker(source,sink) : null);
+        },out,dhcp ? new Dhcp(source,sink,!receive) : receive ? new LanMarker(source,sink) : null);
     }
 }
 

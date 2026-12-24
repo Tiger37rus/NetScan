@@ -13,7 +13,7 @@ final class RtlLink {
         if(n==4){
             int v=raw[0]&255;
             log.append(" · status=0x").append(Probe.hex(v,2));
-            if(v!=255 && (v&128)==0){
+            if(v!=255){
                 if((v&2)==0)status="Линк не установлен";
                 else {
                     int bits=v&28;

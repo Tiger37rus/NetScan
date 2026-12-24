@@ -7,7 +7,12 @@ final class Dhcp implements EcmTrial.Input {
     private final EcmTrial.Input input;
     private final LanMarker.Output output;
     private String result;
+    private final boolean lease;
     Dhcp(EcmTrial.Input input,LanMarker.Output output){
+        this(input,output,false);
+    }
+    Dhcp(EcmTrial.Input input,LanMarker.Output output,boolean lease){
+        this.lease=lease;
         this.input=input;
         this.output=output;
     }
@@ -57,14 +62,26 @@ final class Dhcp implements EcmTrial.Input {
     }
 
     static String offer(byte[] b,int n,byte[] request){
+        Reply r=parse(b,n,request);
+        return r!=null && r.type==2?r.text:null;
+    }
+
+    private static class Reply {
+        int type;
+        long duration;
+        byte[] address,server,mac;
+        boolean direct;
+        String text;
+    }
+    private static Reply parse(byte[] b,int n,byte[] request){
+        Reply r=new Reply();
         if(n<286 || n>b.length || word(b,12)!=0x0800 || (b[14]&240)!=64)return null;
         int h=(b[14]&15)*4, u=14+h, p=u+8, end=14+word(b,16);
         if(h<20 || end>n || end<p+244 || b[23]!=17 || (word(b,20)&0xbfff)!=0 ||
            sum(b,14,h,0)!=65535 || word(b,u)!=67 || word(b,u+2)!=68 ||
            word(b,u+4)!=end-u)return null;
         if(word(b,u+6)!=0 && sum(b,u,end-u,sum(b,26,8,17+end-u))!=65535)return null;
-        if(b[p]!=2 || b[p+1]!=1 || b[p+2]!=6 || (b[p+16]&255)>=224 ||
-           b[p+16]==0 || b[p+16]==127)return null;
+        if(b[p]!=2 || b[p+1]!=1 || b[p+2]!=6)return null;
         for(int i=0;i<4;i++)
             if(b[p+4+i]!=request[46+i] || b[p+236+i]!=request[278+i])return null;
         for(int i=0;i<6;i++)if(b[p+28+i]!=request[6+i])return null;
@@ -73,18 +90,31 @@ final class Dhcp implements EcmTrial.Input {
         for(int i=p+240;i<end;){
             int tag=b[i++]&255;
             if(tag==0)continue;
-            if(tag==255)return type && server!=null ?
-                "DHCP ответил. Адрес предложен, аренда не запрошена.\nIP "+ip(b,p+16)+
-                "\nМаска "+mask+"\nШлюз "+gateway+"\nDNS "+dns+"\nСервер "+server+"." : null;
+            if(tag==255){
+                if(!type || server==null)return null;
+                if(r.type!=6 && ((b[p+16]&255)>=224 || b[p+16]==0 || b[p+16]==127))return null;
+                r.address=Arrays.copyOfRange(b,p+16,p+20);
+                r.mac=Arrays.copyOfRange(b,6,12);
+                r.direct=server.equals(ip(b,26)) && ip(b,p+24).equals("0.0.0.0")
+                    && (b[6]&1)==0 && !Arrays.equals(r.mac,new byte[6]);
+                r.text=(r.type==2?"Адрес предложен. Аренда не запрошена.":"Аренда подтверждена.")
+                    +"\nIP "+ip(b,p+16)+"\nМаска "+mask+"\nШлюз "+gateway+"\nDNS "+dns+"\nСервер "+server;
+                return r;
+            }
             if(i>=end)return null;
             int len=b[i++]&255;
             if(i+len>end)return null;
             if(tag==53){
-                if(type || len!=1 || b[i]!=2)return null;
+                if(type || len!=1 || (b[i]!=2 && b[i]!=5 && b[i]!=6))return null;
                 type=true;
+                r.type=b[i];
+            }else if(tag==51){
+                if(len!=4 || r.duration!=0)return null;
+                r.duration=((long)word(b,i)<<16)+word(b,i+2);
             }else if(tag==54){
                 if(server!=null || len!=4 || b[i]==0 || (b[i]&255)>=224)return null;
                 server=ip(b,i);
+                r.server=Arrays.copyOfRange(b,i,i+4);
             }else if(tag==1){
                 if(len!=4)return null;
                 mask=ip(b,i);
@@ -98,10 +128,34 @@ final class Dhcp implements EcmTrial.Input {
         return null;
     }
 
+    private static byte[] message(byte[] original,Reply r,boolean release){
+        byte[] q=original.clone();
+        Arrays.fill(q,285,q.length,(byte)0);
+        q[284]=(byte)(release?7:3);
+        q[285]=54; q[286]=4;
+        System.arraycopy(r.server,0,q,287,4);
+        if(release){
+            System.arraycopy(r.mac,0,q,0,6);
+            System.arraycopy(r.address,0,q,26,4);
+            System.arraycopy(r.server,0,q,30,4);
+            System.arraycopy(r.address,0,q,54,4);
+            put(q,52,0);
+            put(q,24,0);
+            put(q,24,~sum(q,14,20,0));
+            q[291]=-1;
+        }else{
+            q[291]=50; q[292]=4;
+            System.arraycopy(r.address,0,q,293,4);
+            System.arraycopy(original,285,q,297,6);
+        }
+        return q;
+    }
+
     public int read(byte[] b,int timeout){
         byte[] request=discover();
         result="Не удалось отправить запрос по USB.";
         if(output.send(request)!=request.length)return -1;
+        Reply selected=null;
         long start=System.nanoTime();
         result="Предложение DHCP не получено. Возможна ошибка чтения USB.";
         for(int k=0;k<1024;k++){
@@ -109,8 +163,33 @@ final class Dhcp implements EcmTrial.Input {
             if(left<=0)break;
             int n=input.read(b,Math.min(left,500));
             if(n<=0)continue;
-            String answer=offer(b,n,request);
-            if(answer!=null){result=answer;return n;}
+            Reply r=parse(b,n,request);
+            if(r==null)continue;
+            if(selected==null){
+                if(r.type!=2)continue;
+                result=r.text;
+                if(!lease)return n;
+                if(!r.direct){result+="\nДля аренды нужен прямой ответ роутера.";return n;}
+                selected=r;
+                byte[] select=message(request,r,false);
+                result="Не удалось передать DHCPREQUEST.";
+                if(output.send(select)!=select.length)return -1;
+                result="Предложение получено. Подтверждения аренды нет.";
+                start=System.nanoTime();
+                k=-1;
+                continue;
+            }
+            if(!Arrays.equals(selected.server,r.server))continue;
+            if(r.type==6){result="Сервер отклонил запрос аренды (DHCPNAK).";return n;}
+            if(r.type!=5 || !Arrays.equals(selected.address,r.address) || r.duration==0)continue;
+            result=r.text+"\nСрок аренды "+(r.duration==0xffffffffL?"без ограничения":r.duration+" с");
+            boolean sent=false;
+            if(r.direct && Arrays.equals(selected.mac,r.mac)){
+                byte[] release=message(request,r,true);
+                try { sent=output.send(release)==release.length; } catch(RuntimeException ignored){}
+            }
+            result+=sent?"\nDHCPRELEASE передан в USB.":"\nНе удалось отправить DHCPRELEASE.";
+            return n;
         }
         return 0;
     }
