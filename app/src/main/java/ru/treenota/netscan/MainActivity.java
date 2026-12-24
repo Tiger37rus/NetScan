@@ -23,6 +23,7 @@ public final class MainActivity extends Activity {
     private boolean busy;
     private boolean registered;
     private int generation;
+    private final java.util.Map<String,String> links = new java.util.HashMap<>();
     private final java.util.Map<String,String> results = new java.util.HashMap<>();
     private boolean dark;
     private int ink, accent, surface;
@@ -59,7 +60,7 @@ public final class MainActivity extends Activity {
                 }
             } else {
                 generation++;
-                results.clear();
+                results.clear(); links.clear();
                 pending = null;
                 log(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
                         ? "USB отключён" : "USB подключён");
@@ -233,14 +234,16 @@ public final class MainActivity extends Activity {
             label(box,name==null?"Неизвестный адаптер":name.replace(" (образец B)",""),20);
             if (name == null) { label(box,"Устройство пока не поддерживается",15); continue; }
             boolean granted = usb.hasPermission(d);
+            boolean rtl=granted && id(d).equals("0BDA:8153");
+            if(rtl && links.containsKey(d.getDeviceName()))
+                label(box,links.get(d.getDeviceName()),18).setTextColor(accent);
             label(box,granted?results.getOrDefault(d.getDeviceName(),"Доступ к USB разрешён"):"Нужно разрешение на доступ к USB",15);
-            Button action=button(box,granted?"Проверить каналы данных":"Разрешить доступ",v -> {
+            Button action=button(box,rtl?"Проверить линк":granted?"Проверить каналы данных":"Разрешить доступ",v -> {
                 if(!granted){ request(d); return; }
-                new AlertDialog.Builder(this).setTitle(id(d))
-                    .setMessage("NetScan проверит доступ к интерфейсу данных без переключения режима и отправки пакетов.")
-                    .setNegativeButton("Отмена",null)
-                    .setPositiveButton("Проверить",(dialog,n) -> read(d,true)).show();
+                if(rtl){read(d,false);return;}
+                confirmChannels(d);
             });
+            if(rtl)button(box,"Проверить каналы данных",v -> confirmChannels(d));
             action.setTextColor(Color.WHITE);
             action.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
@@ -261,6 +264,13 @@ public final class MainActivity extends Activity {
             if(granted)button(box,"Считать сведения об адаптере",v -> request(d));
         }
         if (devices.getChildCount()==0) label(devices,"USB-устройства не найдены",17);
+    }
+
+    private void confirmChannels(UsbDevice d) {
+                new AlertDialog.Builder(this).setTitle(id(d))
+                    .setMessage("NetScan проверит доступ к интерфейсу данных без переключения режима и отправки пакетов.")
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Проверить",(dialog,n) -> read(d,true)).show();
     }
 
     private void request(UsbDevice d) {
@@ -300,13 +310,16 @@ public final class MainActivity extends Activity {
             StringBuilder out = new StringBuilder(id(d)).append(" · ")
                     .append(Probe.family(d.getVendorId(),d.getProductId())).append("\n");
             StringBuilder verdict = new StringBuilder();
-            try { inspect(d,claim,out,verdict,trial,receive,dhcp); }
+            StringBuilder link=new StringBuilder();
+            try { inspect(d,claim,out,verdict,trial,receive,dhcp,link); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
                 busy = false;
                 if (token != generation || !present(d)) log("USB изменился, повторите проверку");
                 else {
+                    if(link.length()>0)links.put(d.getDeviceName(),link.toString());
+                    else links.remove(d.getDeviceName());
                     String detail=out.toString();
                     results.put(d.getDeviceName(), verdict.length()==0 || detail.contains("Ошибка") ? UsbOutcome.describe(detail,claim) : verdict.toString());
                     log(detail);
@@ -321,7 +334,7 @@ public final class MainActivity extends Activity {
         return c.controlTransfer(type,request,0,index,value,1,1200)==1 ? value[0]&255 : -1;
     }
 
-    private void inspect(UsbDevice d, boolean claim, StringBuilder out, StringBuilder verdict, boolean trial, boolean receive, boolean dhcp) {
+    private void inspect(UsbDevice d, boolean claim, StringBuilder out, StringBuilder verdict, boolean trial, boolean receive, boolean dhcp, StringBuilder link) {
         out.append("openDevice ");
         UsbDeviceConnection c = usb.openDevice(d);
         if (c == null) { out.append("FAIL"); return; }
@@ -365,6 +378,12 @@ public final class MainActivity extends Activity {
                 verdict.append(active==0 ? "Адаптер не настроен системой." : "Не удалось прочитать активную конфигурацию USB.");
                 return;
             }
+            if(id(d).equals("0BDA:8153") && "3100".equals(rev) && active==2 && EcmTrial.union(raw)){
+                String status=RtlLink.check((type,req,val,idx,buf,ms)->
+                    c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
+                link.append(status).append("  ·  ").append(
+                    new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.ROOT).format(new java.util.Date()));
+            }else if(id(d).equals("0BDA:8153"))link.append("Скорость недоступна в этом режиме");
             verdict.append("Конфигурация USB ").append(active).append(". ");
             if (!claim) { verdict.append("Сведения получены."); return; }
             if (!present(d) || queryByte(c,0x80,8,0)!=active) {
@@ -423,3 +442,4 @@ public final class MainActivity extends Activity {
         },out,dhcp ? new Dhcp(source,sink) : receive ? new LanMarker(source,sink) : null);
     }
 }
+
