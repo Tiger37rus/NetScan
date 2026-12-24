@@ -65,6 +65,7 @@ final class GatewayFrames {
         return b;
     }
 
+    void resetPeer(){peer=null;}
     byte[] probe() { return arp(ZERO_IP, local, false); }
     byte[] lookup() { return arp(local, router, false); }
     byte[] answer() { return arp(local, router, true); }

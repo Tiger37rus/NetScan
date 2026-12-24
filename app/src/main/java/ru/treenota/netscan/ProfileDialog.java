@@ -20,7 +20,20 @@ final class ProfileDialog {
         Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
         names.add(0,"＋  Новый профиль");
         new AlertDialog.Builder(host).setTitle("Статический IPv4")
-            .setItems(names.toArray(new String[0]),(d,i)->edit(i==0?null:names.get(i)))
+            .setItems(names.toArray(new String[0]),(d,i)->{
+                if(i==0 || check==null){edit(i==0?null:names.get(i));return;}
+                String name=names.get(i);
+                StaticProfile p;
+                try {p=new StaticProfile(name,store.getString(name,""));}
+                catch(IllegalArgumentException ex){edit(name);return;}
+                String[] fields=p.encoded.split(";",-1);
+                new AlertDialog.Builder(host).setTitle(name)
+                    .setMessage("IPv4  "+fields[0]+"\nМаска  "+fields[1]+"\nШлюз  "+fields[2]
+                        +"\n\nИспользуйте только выделенный вам адрес. Сеанс действует, пока открыт NetScan.")
+                    .setPositiveButton("Подключить",(dialog,n)->check.accept(p))
+                    .setNeutralButton("Изменить",(dialog,n)->edit(name))
+                    .setNegativeButton("Назад",(dialog,n)->show()).show();
+            })
             .setNegativeButton("Закрыть",null).show();
     }
     private void edit(String old){
@@ -32,7 +45,7 @@ final class ProfileDialog {
         form.setPadding(pad,pad/2,pad,0);
         TextView note=new TextView(host);
         note.setText(check==null?"Здесь можно подготовить профиль. Сетью управляет Android.":
-            "Укажите выделенный вам свободный адрес. Проверка конфликта и Ping шлюза выполняются один раз. DNS сохраняется только в профиле.");
+            "Укажите выделенный вам свободный адрес. После проверки адреса сеанс действует до отключения или сворачивания NetScan. DNS сохраняется только в профиле. Системная сеть Android не меняется.");
         form.addView(note);
         String[] captions={"Название","IPv4","Маска подсети","Шлюз","DNS 1 (необязательно)","DNS 2 (необязательно)"};
         String[] data=(old==null?";255.255.255.0;;;":store.getString(old,"")).split(";",-1);
@@ -51,7 +64,7 @@ final class ProfileDialog {
         form.addView(error);
         AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle("Профиль IPv4")
             .setView(scroll).setPositiveButton("Сохранить",null).setNegativeButton("Назад",(d,i)->show());
-        if(check!=null)builder.setNeutralButton("Проверить",null);
+        if(check!=null)builder.setNeutralButton("Подключить",null);
         if(old!=null){
             Button delete=new Button(host);
             delete.setText("Удалить профиль");

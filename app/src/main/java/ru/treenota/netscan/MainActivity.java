@@ -34,6 +34,13 @@ public final class MainActivity extends Activity {
     }
     private CableRun activeRun;
     private TextView progressText;
+    private Button repeatPing;
+    private void displayStage(String stage){
+        progressText.setText(stage);
+        if(repeatPing!=null && activeRun!=null){
+            repeatPing.setEnabled(activeRun.ready && !activeRun.cancelled());
+        }
+    }
     private final java.util.Map<String,String> checkedAt=new java.util.HashMap<>();
     private final java.util.Set<String> stale=new java.util.HashSet<>();
     private final java.util.Map<String,TextView> resultLabels=new java.util.HashMap<>();
@@ -346,7 +353,7 @@ public final class MainActivity extends Activity {
 
     private void connection(UsbDevice device){
         new AlertDialog.Builder(this).setTitle("Подключение")
-            .setItems(new String[]{"DHCP · автоматически","Статический IP · проверка шлюза"},(dialog,n)->{
+            .setItems(new String[]{"DHCP · автоматически","Статический IP"},(dialog,n)->{
                 if(n==1)new ProfileDialog(this,p->read(device,Task.STATIC,p)).show();
                 else new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
                     .setMessage("NetScan будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.")
@@ -357,16 +364,34 @@ public final class MainActivity extends Activity {
 
     private void showProgress(){
         LinearLayout box=card(devices,surface);
-        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        bar.setIndeterminate(true);
-        box.addView(bar,new LinearLayout.LayoutParams(-1,dp(8)));
+        repeatPing=null;
+        if(activeRun!=null && activeRun.profile!=null){
+            StaticProfile p=activeRun.profile;
+            label(box,p.name,22).setTypeface(Typeface.DEFAULT_BOLD);
+            String[] fields=p.encoded.split(";",-1);
+            resultRow(box,"IPv4",fields[0]);
+            resultRow(box,"Маска",fields[1]);
+            resultRow(box,"Шлюз",fields[2]);
+        }else{
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setIndeterminate(true);
+            box.addView(bar,new LinearLayout.LayoutParams(-1,dp(8)));
+        }
         progressText=label(box,busy?"Подключаемся к адаптеру…":"Разрешите доступ к USB",17);
         progressText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if(activeRun!=null){
-            button(box,activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
+            if(activeRun.profile!=null){
+                repeatPing=button(box,"Повторить Ping шлюза",v->{
+                    v.setEnabled(false);
+                    if(activeRun!=null)activeRun.requestPing();
+                });
+                repeatPing.setEnabled(false);
+            }
+            if(!activeRun.lastStage.isEmpty())displayStage(activeRun.lastStage);
+            button(box,activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
                 if(activeRun!=null)activeRun.cancel();
                 v.setEnabled(false);
-                progressText.setText("Завершаем проверку и освобождаем адаптер…");
+                displayStage("Завершаем проверку и освобождаем адаптер…");
             });
         }
     }
@@ -561,7 +586,7 @@ public final class MainActivity extends Activity {
         int token=generation;
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
-                progressText.setText(stage);
+                displayStage(stage);
         }),profile);
         activeRun=run;
         busy = true;

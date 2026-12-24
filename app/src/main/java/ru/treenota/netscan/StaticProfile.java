@@ -39,7 +39,7 @@ final class StaticProfile {
             public int read(byte[] b,int timeout){
                 if(!EcmAddress.unicast(mac)){result="Не удалось прочитать MAC адаптера. Проверка пропущена.";return 0;}
                 GatewayFrames frames=new GatewayFrames(mac,local,gateway);
-                result="Статический IPv4\\nIP "+encoded.split(";")[0]+"\\nШлюз "+encoded.split(";")[2]+"\\n"
+                result="Статический IPv4\nIP "+encoded.split(";")[0]+"\nШлюз "+encoded.split(";")[2]+"\n"
                     +new GatewayCheck(input,output,run,frames,System::nanoTime).test(b);
                 return 0;
             }

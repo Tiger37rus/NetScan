@@ -109,7 +109,7 @@ public class GatewayTest {
                 assertEquals(65535,sum(q,34,q.length-34,0));
                 assertArrayEquals(IP,Arrays.copyOfRange(q,30,34));
                 assertArrayEquals(ROUTER,Arrays.copyOfRange(q,0,6));
-                assertEquals(++pings,word(q,40));
+                assertEquals(1+(pings++ % 3),word(q,40));
                 if(crash)throw new IllegalStateException();
                 if(partial)return q.length-1;
                 if(stopOnPing)run.cancel();
@@ -228,4 +228,38 @@ public class GatewayTest {
         r[36]^=1;
         assertFalse(frames.isEchoReply(r,r.length,q));
     }
+
+    private String session(Wire wire,int scenario){
+        CableRun run=new CableRun(CableRun.Mode.STATIC,wire.events::add,
+            new StaticProfile("Дом","10.0.0.88;255.255.255.0;10.0.0.1;;"));
+        int[] idle={0};
+        EcmTrial.Input input=(buffer,timeout)->{
+            if(run.ready){
+                assertTrue(++idle[0]<10);
+                if(scenario==1)wire.queued.add(arp(2,LOCAL,IP));
+                else if(scenario==2)return -1;
+                else if(idle[0]==1){
+                    wire.queued.add(arp(1,IP,LOCAL));
+                    run.requestPing();
+                }else if(wire.pings==6)run.cancel();
+            }
+            return wire.read(buffer,timeout);
+        };
+        String result=new GatewayCheck(input,wire,run,new GatewayFrames(CLIENT,LOCAL,IP),
+            ()->wire.time).test(new byte[2048]);
+        assertFalse(run.ready);
+        assertEquals(0,wire.released);
+        return result;
+    }
+
+    @Test public void repeatWithoutReopening(){
+        Wire w=new Wire();w.replyBits=63;
+        assertTrue(session(w,0).contains("Сеанс завершён"));
+        assertEquals(3,w.probes);
+        assertEquals(2,w.lookups);
+        assertEquals(6,w.pings);
+        assertEquals(2,w.replies);
+    }
+    @Test public void conflictWhileIdle(){assertTrue(session(new Wire(),1).contains("конфликт"));}
+    @Test public void usbFailureWhileIdle(){assertTrue(session(new Wire(),2).contains("USB"));}
 }

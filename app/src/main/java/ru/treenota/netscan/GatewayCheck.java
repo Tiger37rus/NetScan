@@ -14,7 +14,7 @@ final class GatewayCheck {
     private final SecureRandom random = new SecureRandom();
     private String error;
     private long received;
-    private int answers;
+    private int answers,fastErrors;
 
     GatewayCheck(EcmTrial.Input input, LanMarker.Output output, CableRun run,
                  GatewayFrames frames, LongSupplier clock) {
@@ -37,10 +37,10 @@ final class GatewayCheck {
         return false;
     }
 
-    enum Phase { PROBE, LOOKUP, PING }
+    enum Phase { PROBE, LOOKUP, PING, IDLE }
 
     private boolean waitFor(byte[] buffer, Phase phase, byte[] echo, long start, int ms) {
-        int immediateErrors = 0;
+
         for (int count=0; count<4096 && !stopped(); count++) {
             long before = clock.getAsLong();
             long left = ms * 1_000_000L - (before - start);
@@ -49,9 +49,9 @@ final class GatewayCheck {
             int n = input.read(buffer, timeout);
             received = clock.getAsLong();
             if (stopped()) return false;
-            if (n <= 0 && received - before < timeout * 500000L) immediateErrors++;
-            else immediateErrors = 0;
-            if (n > buffer.length || immediateErrors >= 4) {
+            if (n <= 0 && received - before < timeout * 500000L) fastErrors++;
+            else fastErrors = 0;
+            if (n > buffer.length || fastErrors >= 4) {
                 error = "Чтение USB прервалось. Проверьте адаптер.";
                 return false;
             }
@@ -62,6 +62,9 @@ final class GatewayCheck {
                 return false;
             }
             if (phase == Phase.LOOKUP && arp == GatewayFrames.Arp.RESOLVED) return true;
+            if (phase==Phase.IDLE && arp==GatewayFrames.Arp.REQUEST && answers++<3){
+                if(!send(frames.answer()))return false;
+            }
             if (phase == Phase.PING) {
                 if (arp == GatewayFrames.Arp.REQUEST && answers < 3) {
                     answers++;
@@ -78,13 +81,35 @@ final class GatewayCheck {
     String test(byte[] buffer) {
         if (stopped()) return error;
         run.stage("Проверяем, свободен ли адрес");
-        // RFC 5227 probing window. Only probe the single address from this ACK.
+        // RFC 5227 probing window. Probe only the selected local address.
         waitFor(buffer, Phase.PROBE, null, clock.getAsLong(), random.nextInt(1001));
         for (int i=0; i<3; i++) {
             if (!send(frames.probe())) return error;
             waitFor(buffer, Phase.PROBE, null, clock.getAsLong(), i==2 ? 2000 : 1000 + random.nextInt(1001));
         }
         if (stopped()) return error;
+        if(run.mode!=CableRun.Mode.STATIC)return ping(buffer);
+        String last="";
+        try{
+            while(!stopped()){
+                run.ready=false;
+                frames.resetPeer();
+                answers=0;
+                String report=ping(buffer);
+                if(stopped())return report;
+                last=report;
+                run.ready=true;
+                run.stage("Сеанс NetScan · статический IPv4\n"+last);
+                while(!stopped() && !run.takePing()){
+                    answers=0;
+                    waitFor(buffer,Phase.IDLE,null,clock.getAsLong(),250);
+                }
+            }
+            return (run.cancelled()?"Сеанс завершён.":error)+"\nПоследняя проверка\n"+last;
+        }finally{run.ready=false;}
+    }
+
+    private String ping(byte[] buffer){
         run.stage("Ищем шлюз по ARP");
         boolean resolved = false;
         for (int i=0; i<2 && !resolved; i++) {
