@@ -127,9 +127,81 @@ public final class MainActivity extends Activity {
         return b;
     }
 
+    private static final String[] TABS={"Главная","Сеть","Проверки","Настройки"};
+    private final Button[] tabs=new Button[4];
+    private int section;
+    private ScrollView scroll;
+    private TextView heading;
+    private LinearLayout tools,profiles,net;
+    private boolean wide;
+    private NavIcon icon(int kind,int color,int size){
+        NavIcon d=new NavIcon(kind,color);d.setBounds(0,0,dp(size),dp(size));return d;
+    }
+    private void navigation(LinearLayout shell,int background){
+        wide=getResources().getConfiguration().screenWidthDp>=640;
+        shell.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        shell.setBackgroundColor(background);
+        LinearLayout bar=new LinearLayout(this);
+        bar.setOrientation(wide?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(surface);
+        bar.setPadding(dp(4),dp(6),dp(4),dp(6));
+        for(int i=0;i<tabs.length;i++){
+            int index=i;
+            Button b=tabs[i]=new Button(this);
+            b.setAllCaps(false);b.setText(TABS[i]);b.setTextSize(wide?13:11);
+            b.setTypeface(Typeface.DEFAULT_BOLD);b.setMinWidth(0);b.setMinimumWidth(0);
+            b.setPadding(0,dp(7),0,dp(7));b.setCompoundDrawablePadding(dp(4));
+            b.setStateListAnimator(null);b.setGravity(Gravity.CENTER);
+            b.setOnClickListener(v->select(index));
+            bar.addView(b,wide?new LinearLayout.LayoutParams(-1,dp(82)):new LinearLayout.LayoutParams(0,-2,1));
+        }
+        if(wide)bar.setGravity(Gravity.CENTER_VERTICAL);
+        if(wide)shell.addView(bar,new LinearLayout.LayoutParams(dp(114),-1));
+        shell.addView(scroll,wide?new LinearLayout.LayoutParams(0,-1,1):new LinearLayout.LayoutParams(-1,0,1));
+        if(!wide)shell.addView(bar,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void select(int target){
+        section=target;
+        for(int i=0;i<tabs.length;i++){
+            boolean active=section==i;
+            int color=active?accent:dark?0xffb0bfd0:0xff506277;
+            Button b=tabs[i];b.setSelected(active);b.setTextColor(color);
+            b.setCompoundDrawables(null,icon(i,color,22),null,null);
+            b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x22478cf0),
+                panel(active?(dark?0xff203e55:0xffe6f1ff):Color.TRANSPARENT,16),null));
+        }
+        heading.setText(section==0?"NetScan":section==1?"Подключение":TABS[section]);
+        net.setVisibility(section==1?View.VISIBLE:View.GONE);
+        tools.setVisibility(section==3?View.VISIBLE:View.GONE);
+        profiles.setVisibility(section==1?View.VISIBLE:View.GONE);
+        devices.setVisibility(section==3?View.GONE:View.VISIBLE);
+        scan();
+        scroll.scrollTo(0,0);
+    }
+    private void action(LinearLayout parent,String text,boolean enabled,View.OnClickListener click){
+        Button b=button(parent,text,click);
+        b.setEnabled(enabled);
+        b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        b.setPadding(dp(12),dp(10),dp(10),dp(10));
+        b.setTextColor(enabled?ink:dark?0xff98aabc:0xff66788c);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x22478cf0),
+            panel(dark?0xff1d3143:0xfff3f7fc,12),null));
+        if(enabled)b.setCompoundDrawables(null,null,icon(5,accent,16),null);
+    }
+    private Button primary(LinearLayout parent,String title,View.OnClickListener click){
+        Button b=button(parent,title,click);
+        b.setTextColor(Color.WHITE);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff175ec2,14),null));
+        return b;
+    }
+
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18),dp(12),dp(18),dp(24));
@@ -145,21 +217,27 @@ public final class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         scroll.setFillViewport(true);
         scroll.addView(root);
-        setContentView(scroll);
-        scroll.setOnApplyWindowInsetsListener((v,i) -> {
+        LinearLayout shell=new LinearLayout(this);
+        navigation(shell,background);
+        if(wide){
+            int margin=Math.max(dp(28),(getResources().getDisplayMetrics().widthPixels-dp(820))/2);
+            root.setPadding(margin,dp(22),margin,dp(32));
+        }
+        setContentView(shell);
+        shell.setOnApplyWindowInsetsListener((v,i) -> {
             v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),
                     i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
             return i;
         });
-        LinearLayout heading=new LinearLayout(this);
+        heading=label(root,"NetScan",27);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(heading);
-        label(heading,getTitle().toString(),26).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        label(heading,BuildConfig.VERSION_NAME,13).setTextColor(accent);
+        heading.setCompoundDrawablePadding(dp(10));
+        heading.setCompoundDrawables(icon(4,accent,28),null,null,null);
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout net=card(root,surface);
+        root.addView(devices);
+        net=card(root,surface);
         net.setVisibility(View.GONE);
         label(net,"Сеть Android",15).setTextColor(accent);
         ethernet=label(net,"Получаем данные…",14);
@@ -167,10 +245,15 @@ public final class MainActivity extends Activity {
         operator=button(net,"Определить оператора",v -> new AlertDialog.Builder(this)
                 .setTitle("Оператор Ethernet").setMessage(monitor.operatorInfo())
                 .setPositiveButton("Закрыть",null).show());
-        button(net,"Профили IPv4",v->new ProfileDialog(this,null).show());
-        root.addView(devices);
-        LinearLayout tools=card(root,surface);
-        button(tools,"Профили PPPoE",v->new PppoeProfiles(this,null).show());
+        profiles=card(root,surface);
+        label(profiles,"Профили",19);
+        action(profiles,"Статический IPv4",true,v->new ProfileDialog(this,null).show());
+        action(profiles,"PPPoE",true,v->new PppoeProfiles(this,null).show());
+        tools=card(root,surface);
+        label(tools,"NetScan",20);
+        label(tools,BuildConfig.VERSION_NAME+"  ·  Сборка "+BuildConfig.VERSION_CODE,14).setTextColor(accent);
+        action(tools,"Проверить обновления",true,v -> Updates.check(this,(Button)v));
+        action(tools,"Обновить список адаптеров",true,v->{select(0);});
         Button toggle=button(tools,"Журнал диагностики  ▾",null);
         toggle.setBackgroundColor(Color.TRANSPARENT);
         LinearLayout details=new LinearLayout(this);
@@ -190,8 +273,6 @@ public final class MainActivity extends Activity {
         });
         button(details,"Очистить",v -> { history.clear(); journal.setText(history.report()); });
         journal = label(details,"",13);
-        label(details,"NetScan " + BuildConfig.VERSION_NAME + "  ·  Сборка " + BuildConfig.VERSION_CODE,13);
-        button(tools,"Проверить обновления",v -> Updates.check(this,(Button)v));
         journal.setTypeface(Typeface.MONOSPACE);
         journal.setTextIsSelectable(true);
         history = new UsbJournal(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
@@ -201,6 +282,7 @@ public final class MainActivity extends Activity {
         if (state != null && state.getBoolean("usbPending"))
             log("Экран восстановлен во время проверки. Проверьте разрешение и повторите чтение USB.");
         usb = getSystemService(UsbManager.class);
+        select(state==null?0:state.getInt("section",0));
         if (usb == null || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_USB_HOST)) {
             usb = null;
             log("USB Host не заявлен системой");
@@ -216,6 +298,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        state.putInt("section",section);
         state.putString("usbLog", history.snapshot());
         state.putBoolean("usbPending", busy || pending != null);
     }
@@ -231,7 +314,7 @@ public final class MainActivity extends Activity {
                 value -> {
                     ethernet.setText(value);
                     operator.setVisibility(monitor.connected()?View.VISIBLE:View.GONE);
-                    ((View)ethernet.getParent()).setVisibility(monitor.hasConnectionOrError() ? View.VISIBLE : View.GONE);
+                    if(!busy && pending==null && section!=3)scan();
                 }, this::log);
         monitor.start();
     }
@@ -317,7 +400,8 @@ public final class MainActivity extends Activity {
                 nextDevice=(nextDevice+1)%list.size();
                 UsbDevice d=list.get(nextDevice);
                 String key=d.getDeviceName();
-                if(!indicators.containsKey(key) || !usb.hasPermission(d))continue;
+                if(!usb.hasPermission(d) || Probe.family(d.getVendorId(),d.getProductId())==null
+                        || (!indicators.containsKey(key) && configs.containsKey(key)))continue;
                 int token=generation;
                 readingLink=true;
                 IO.execute(()->{
@@ -366,15 +450,10 @@ public final class MainActivity extends Activity {
     }
 
     private void connection(UsbDevice device){
-        new AlertDialog.Builder(this).setTitle("Подключение")
-            .setItems(new String[]{"DHCP · автоматически","Статический IP","PPPoE · линия и профили"},(dialog,n)->{
-                if(n==2)openPppoe(device);
-                else if(n==1)new ProfileDialog(this,p->read(device,Task.STATIC,p)).show();
-                else new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
-                    .setMessage("NetScan будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.")
-                    .setNegativeButton("Отмена",null)
-                    .setPositiveButton("Подключить",(v,i)->read(device,Task.CONNECT)).show();
-            }).setNegativeButton("Отмена",null).show();
+        new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
+            .setMessage("NetScan будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.")
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Подключить",(v,i)->read(device,Task.CONNECT)).show();
     }
 
     private void showProgress(){
@@ -482,10 +561,13 @@ public final class MainActivity extends Activity {
                 continue;
             }
             boolean granted=usb.hasPermission(d);
-            boolean rtl=granted && id(d).equals("0BDA:8153");
+            boolean rtl=granted && id(d).equals("0BDA:8153") && configs.getOrDefault(key,0)==2;
             boolean nativeMode=granted && configs.getOrDefault(key,0)==1;
-            if(granted){
+            name=name.replace(" (образец B)","");
+            if(granted && section==0){
                 LinearLayout hero=card(box,0xff123752);
+                ((LinearLayout.LayoutParams)hero.getLayoutParams()).topMargin=dp(4);
+                hero.setPadding(dp(16),dp(14),dp(16),dp(15));
                 hero.setBackground(new android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
                     new int[]{0xff173f63,0xff0b3440}));
@@ -504,60 +586,58 @@ public final class MainActivity extends Activity {
                 indicators.put(key,new TextView[]{speed,mode,lamp});
                 showLink(key);
             }else label(box,name.replace(" (образец B)",""),20);
-            if(nativeMode){
-                label(box,"Конфигурация 1 · прямой DHCP для этой конфигурации пока недоступен. Если Android подключит Ethernet, параметры появятся в разделе «Сеть Android».",15);
-                button(box,"Обновить линк",v -> read(d,Task.INFO));
-                button(box,"Проверить каналы данных",v -> confirmChannels(d));
+            if(!granted)primary(box,"Разрешить доступ по USB",v->request(d));
+            boolean system=monitor!=null && monitor.connected();
+            String reason=!granted?"Разрешите доступ к адаптеру.":nativeMode?
+                (system?"Сетью управляет Android. Параметры доступны в разделе «Сеть».":"Android пока не сообщил о сети Ethernet."):
+                "Для прямого доступа нужен совместимый режим адаптера.";
+            if(section==0){
+                if(!rtl)label(box,reason,14);
+                if(rtl)primary(box,"Подключиться",v->select(1));
+                else primary(box,"Открыть подключение",v->select(1));
+                action(box,"Определить оператора",rtl||system,v->{
+                    if(rtl)read(d,Task.OPERATOR);else operator.performClick();
+                });
+                action(box,"Проверить DHCP",rtl,v->read(d,Task.OFFER));
+                showResult(box,key);
                 continue;
             }
-            if(!granted)label(box,"Для проверки нужен доступ по USB.",15);
-            LinearLayout actions=new LinearLayout(this);
-            LinearLayout.LayoutParams row=new LinearLayout.LayoutParams(-1,-2);
-            row.topMargin=dp(14);
-            box.addView(actions,row);
-            Button action=button(actions,rtl?"Проверить DHCP":granted?"Каналы данных":"Разрешить доступ",v -> {
-                if(!granted){request(d);return;}
-                if(rtl)read(d,Task.OFFER);else confirmChannels(d);
-            });
-            action.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.55f));
-            action.setPadding(dp(6),dp(8),dp(6),dp(8));
-            action.setTextColor(Color.WHITE);
-            action.setBackground(new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
-            if(!granted)continue;
-            if(rtl)button(box,"Подключиться",v -> connection(d));
-            if(rtl)button(box,"Определить оператора",v -> read(d,Task.OPERATOR));
-            showResult(box,key);
-            if(rtl && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));
-            Button expand=button(box,"Диагностика USB  ▾",null);
-            expand.setBackgroundColor(Color.TRANSPARENT);
-            LinearLayout extra=new LinearLayout(this);
-            extra.setOrientation(LinearLayout.VERTICAL);
-            box.addView(extra);
-            extra.setVisibility(View.GONE);
-            expand.setOnClickListener(v->{
-                boolean open=extra.getVisibility()==View.GONE;
-                extra.setVisibility(open?View.VISIBLE:View.GONE);
-                expand.setText(open?"Диагностика USB  ▴":"Диагностика USB  ▾");
-            });
-            label(extra,"USB  /  "+id(d),13);
-            if(rtl){
-                button(extra,"Проверить линию с арендой",v -> lineDialog(d));
-                button(extra,"Обновить линк",v -> read(d,Task.INFO));
-                button(extra,"Проверить каналы данных",v -> confirmChannels(d));
-                button(extra,"Проверить обмен с ПК",v -> new AlertDialog.Builder(this)
+            if(section==1){
+                if(!rtl)label(box,system?"Ethernet подключён через Android. Прямые проверки требуют совместимого режима USB.":reason,14);
+                action(box,"DHCP автоматически",rtl,v->connection(d));
+                action(box,"Статический IP",rtl,v->new ProfileDialog(this,p->read(d,Task.STATIC,p)).show());
+                action(box,"PPPoE",rtl,v->openPppoe(d));
+                if(rtl && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));
+                showResult(box,key);
+                continue;
+            }
+            LinearLayout extra=box;
+            if(!rtl)label(box,reason+" Прямые тесты недоступны.",14);
+            action(extra,"Проверить линию с арендой",rtl,v -> lineDialog(d));
+            action(extra,"Проверить PPPoE",rtl,v->pppoeTest(d,""));
+            action(extra,"Обновить линк",granted,v -> read(d,Task.INFO));
+            action(extra,"Проверить каналы данных",granted,v -> confirmChannels(d));
+            {
+                action(extra,"Проверить обмен с ПК",rtl,v -> new AlertDialog.Builder(this)
                     .setTitle("Проверить переключение USB?")
                     .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
                     .setNeutralButton("Только режим",(dialog,n)->read(d,Task.MODE))
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Проверить",(dialog,n)->read(d,Task.PC)).show());
             }
-            button(extra,"Считать сведения об адаптере",v -> request(d));
+            action(extra,"Сведения об адаптере",true,v->request(d));
+            label(extra,"USB  /  "+id(d),13);
+            showResult(box,key);
         }
         if (devices.getChildCount()==0) {
             LinearLayout empty=card(devices,surface);
+            if(monitor!=null && monitor.connected()){
+                label(empty,"Ethernet подключён",21);
+                if(section!=1)primary(empty,"Параметры сети",v->select(1));
+                return;
+            }
             label(empty,"Подключите адаптер",21);
-            label(empty,"Вставьте USB-адаптер Ethernet в телефон и подключите сетевой кабель.",15);
+            label(empty,"Вставьте USB-адаптер Ethernet в устройство и подключите сетевой кабель.",15);
             button(empty,"Обновить список",v->scan());
         }
     }
