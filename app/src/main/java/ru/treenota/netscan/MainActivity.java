@@ -18,6 +18,12 @@ public final class MainActivity extends Activity {
     private LinearLayout devices;
     private TextView journal, ethernet;
     private EthernetMonitor monitor;
+    private Button operator;
+    private final java.util.Map<String,Integer> configs=new java.util.HashMap<>();
+    private void configuration(String key,int config){
+        Integer old=configs.put(key,config);
+        if(!Integer.valueOf(config).equals(old))scan();
+    }
     private UsbJournal history;
     private UsbDevice pending;
     private enum Task {
@@ -71,7 +77,7 @@ public final class MainActivity extends Activity {
                 }
             } else {
                 generation++;
-                results.clear(); links.clear(); checkedAt.clear(); stale.clear();
+                configs.clear(); results.clear(); links.clear(); checkedAt.clear(); stale.clear();
                 if(activeRun!=null)activeRun.cancel();
                 pending = null;
                 log(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
@@ -144,12 +150,16 @@ public final class MainActivity extends Activity {
         label(heading,BuildConfig.VERSION_NAME,13).setTextColor(accent);
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
-        root.addView(devices);
+
         LinearLayout net=card(root,surface);
         net.setVisibility(View.GONE);
         label(net,"Сеть Android",15).setTextColor(accent);
         ethernet=label(net,"Получаем данные…",14);
         ethernet.setTextIsSelectable(true);
+        operator=button(net,"Определить оператора",v -> new AlertDialog.Builder(this)
+                .setTitle("Оператор Ethernet").setMessage(monitor.operatorInfo())
+                .setPositiveButton("Закрыть",null).show());
+        root.addView(devices);
         LinearLayout tools=card(root,surface);
         Button toggle=button(tools,"Журнал диагностики  ▾",null);
         toggle.setBackgroundColor(Color.TRANSPARENT);
@@ -210,6 +220,7 @@ public final class MainActivity extends Activity {
         monitor = new EthernetMonitor(getSystemService(android.net.ConnectivityManager.class),
                 value -> {
                     ethernet.setText(value);
+                    operator.setVisibility(monitor.connected()?View.VISIBLE:View.GONE);
                     ((View)ethernet.getParent()).setVisibility(monitor.hasConnectionOrError() ? View.VISIBLE : View.GONE);
                 }, this::log);
         monitor.start();
@@ -301,17 +312,20 @@ public final class MainActivity extends Activity {
                 readingLink=true;
                 IO.execute(()->{
                     StringBuilder link=new StringBuilder();
+                    int[] config={-1};
                     try { UsbDeviceConnection c=usb.openDevice(d);
                         if(c!=null)try{
                             byte[] raw=c.getRawDescriptors();
-                            if("3100".equals(Probe.revision(raw,d.getVendorId(),d.getProductId()))
-                                    && queryByte(c,0x80,8,0)==2 && EcmTrial.union(raw))
-                                link.append(RtlLink.check((t,r,v,i,b,m)->c.controlTransfer(t,r,v,i,b,b.length,m),new StringBuilder()));
+                            config[0]=queryByte(c,0x80,8,0);
+                            link.append(AdapterLink.read(id(d),Probe.revision(raw,d.getVendorId(),d.getProductId()),
+                                    config[0],config[0]==2 && EcmTrial.union(raw),
+                                    (t,r,v,i,b,m)->c.controlTransfer(t,r,v,i,b,b.length,m),new StringBuilder()));
                         }finally{c.close();}
                     }catch(RuntimeException ignored){}
                     runOnUiThread(()->{
                         readingLink=false;
                         if(!polling || busy || generation!=token || !present(d))return;
+                        if(config[0]>0)configuration(key,config[0]);
                         String current=link.length()==0?"Скорость недоступна":link.toString();
                         String previous=links.get(key);
                         if(!current.equals(previous))log(id(d)+" · "+current);
@@ -422,7 +436,8 @@ public final class MainActivity extends Activity {
             }
             boolean granted=usb.hasPermission(d);
             boolean rtl=granted && id(d).equals("0BDA:8153");
-            if(rtl){
+            boolean nativeMode=granted && configs.getOrDefault(key,0)==1;
+            if(granted){
                 LinearLayout hero=card(box,0xff123752);
                 hero.setBackground(new android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
@@ -442,6 +457,12 @@ public final class MainActivity extends Activity {
                 indicators.put(key,new TextView[]{speed,mode,lamp});
                 showLink(key);
             }else label(box,name.replace(" (образец B)",""),20);
+            if(nativeMode){
+                label(box,"Конфигурация 1 · прямой DHCP для этой конфигурации пока недоступен. Если Android подключит Ethernet, параметры появятся в разделе «Сеть Android».",15);
+                button(box,"Обновить линк",v -> read(d,Task.INFO));
+                button(box,"Проверить каналы данных",v -> confirmChannels(d));
+                continue;
+            }
             if(!granted)label(box,"Для проверки нужен доступ по USB.",15);
             LinearLayout actions=new LinearLayout(this);
             LinearLayout.LayoutParams row=new LinearLayout.LayoutParams(-1,-2);
@@ -542,7 +563,7 @@ public final class MainActivity extends Activity {
                     .append(Probe.family(d.getVendorId(),d.getProductId())).append("\n");
             StringBuilder verdict = new StringBuilder();
             StringBuilder link=new StringBuilder();
-            try { inspect(d,task,out,verdict,run,link); }
+            try { inspect(d,task,out,verdict,run,link,token); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
@@ -571,7 +592,7 @@ public final class MainActivity extends Activity {
         return c.controlTransfer(type,request,0,index,value,1,1200)==1 ? value[0]&255 : -1;
     }
 
-    private void inspect(UsbDevice d, Task task, StringBuilder out, StringBuilder verdict, CableRun run, StringBuilder link) {
+    private void inspect(UsbDevice d, Task task, StringBuilder out, StringBuilder verdict, CableRun run, StringBuilder link,int token) {
         out.append("openDevice ");
         UsbDeviceConnection c = usb.openDevice(d);
         if (c == null) { out.append("FAIL"); return; }
@@ -615,16 +636,17 @@ public final class MainActivity extends Activity {
                 verdict.append(active==0 ? "Адаптер не настроен системой." : "Не удалось прочитать активную конфигурацию USB.");
                 return;
             }
-            if(id(d).equals("0BDA:8153") && "3100".equals(rev) && active==2 && EcmTrial.union(raw)){
-                String status=RtlLink.check((type,req,val,idx,buf,ms)->
-                    c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
-                link.append(status);
-                if(run!=null && status.equals(RtlLink.DOWN)){
-                    verdict.append("Нет линка. Подключите кабель и дождитесь согласования скорости.");
-                    out.append(verdict);
-                    return;
-                }
-            }else if(id(d).equals("0BDA:8153"))link.append("Скорость недоступна в этом режиме");
+            runOnUiThread(()->{
+                if(!isDestroyed() && token==generation && present(d))configuration(d.getDeviceName(),active);
+            });
+            String status=AdapterLink.read(id(d),rev,active,active==2 && EcmTrial.union(raw),
+                    (type,req,val,idx,buf,ms)->c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
+            link.append(status);
+            if(run!=null && status.equals(RtlLink.DOWN)){
+                verdict.append("Нет линка. Подключите кабель и дождитесь согласования скорости.");
+                out.append(verdict);
+                return;
+            }
             verdict.append("Конфигурация USB ").append(active).append(". ");
             if (task==Task.INFO) { verdict.append("Сведения получены."); return; }
             if (!present(d) || queryByte(c,0x80,8,0)!=active) {

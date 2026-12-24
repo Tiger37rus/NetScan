@@ -83,10 +83,7 @@ final class Dhcp implements EcmTrial.Input {
         boolean direct;
         String text,relay;
         String operatorSummary(){
-            boolean match=address[0]==100 && address[1]==85 && (address[2]&255)<128
-                    && Arrays.equals(mask,new byte[]{-1,-1,-128,0});
-            String hint=match?"Возможно, МТС · Иваново\nНизкая уверенность. Совпали подсеть и маска одного замера."
-                    :"Оператор не определён. Нет совпадения в базе.";
+            String hint=EthernetState.hint(address,Arrays.equals(mask,new byte[]{-1,-1,-128,0})?17:-1);
             return hint+"\n"+text+("0.0.0.0".equals(relay)?"":"\nРетранслятор "+relay);
         }
     }
