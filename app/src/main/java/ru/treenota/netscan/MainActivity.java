@@ -23,6 +23,27 @@ public final class MainActivity extends Activity {
     private boolean busy;
     private boolean registered;
     private int generation;
+    private final java.util.Map<String,String> results = new java.util.HashMap<>();
+    private boolean dark;
+    private int ink, accent, surface;
+
+    private android.graphics.drawable.GradientDrawable panel(int color,int radius) {
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+
+    private LinearLayout card(LinearLayout parent,int color) {
+        LinearLayout box=new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16),dp(10),dp(16),dp(14));
+        box.setBackground(panel(color,20));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.topMargin=dp(12);
+        parent.addView(box,lp);
+        return box;
+    }
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         public void onReceive(Context context, Intent intent) {
@@ -38,6 +59,7 @@ public final class MainActivity extends Activity {
                 }
             } else {
                 generation++;
+                results.clear();
                 pending = null;
                 log(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
                         ? "USB отключён" : "USB подключён");
@@ -52,18 +74,30 @@ public final class MainActivity extends Activity {
         TextView v = new TextView(this);
         v.setText(title);
         v.setTextSize(size);
-        v.setTextColor(Color.rgb(17,48,68));
+        v.setTextColor(ink);
         v.setPadding(0,dp(9),0,dp(7));
+        if(size>=18)v.setTypeface(Typeface.DEFAULT_BOLD);
         parent.addView(v);
         return v;
     }
 
-    private void button(LinearLayout parent, String title, View.OnClickListener click) {
+    private Button button(LinearLayout parent, String title, View.OnClickListener click) {
         Button b = new Button(this);
         b.setAllCaps(false);
         b.setText(title);
         b.setOnClickListener(click);
-        parent.addView(b);
+        b.setTextSize(15);
+        b.setMinHeight(dp(48));
+        b.setElevation(0);
+        b.setStateListAnimator(null);
+        b.setTextColor(accent);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x22478CF0),
+            panel(dark?0xff20374a:0xffeaf3ff,13),null));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.topMargin=dp(8);
+        parent.addView(b,lp);
+        return b;
     }
 
     protected void onCreate(Bundle state) {
@@ -72,7 +106,12 @@ public final class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18),dp(12),dp(18),dp(24));
-        root.setBackgroundColor(Color.rgb(242,247,249));
+        dark=(getResources().getConfiguration().uiMode & 48)==32;
+        ink=dark?0xffedf5ff:0xff142942;
+        surface=dark?0xff162534:Color.WHITE;
+        accent=dark?0xff9ecbff:0xff1357aa;
+        scroll.setBackgroundColor(dark?0xff0c1622:0xfff1f5fa);
+        scroll.setFillViewport(true);
         scroll.addView(root);
         setContentView(scroll);
         scroll.setOnApplyWindowInsetsListener((v,i) -> {
@@ -80,30 +119,40 @@ public final class MainActivity extends Activity {
                     i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
             return i;
         });
-        label(root,"NetScan",30).setTypeface(Typeface.DEFAULT_BOLD);
-        label(root,"" + BuildConfig.VERSION_NAME + "  ·  build " + BuildConfig.VERSION_CODE + "     /     USB Host",15);
-        label(root,"Подключите адаптер. Проверка доступа не отправляет кадры и не отключает драйвер принудительно.",16);
-        button(root,"Скачать обновление",v -> Updates.check(this,(Button)v));
-        label(root,"Ethernet в Android",19);
-        ethernet = label(root,"Получаем данные…",15);
+        label(root,"NetScan",29);
+        LinearLayout net=card(root,0xff103351);
+        label(net,"ETHERNET",13).setTextColor(0xff83e3d1);
+        ethernet = label(net,"Получаем данные…",18);
+        ethernet.setTextColor(Color.WHITE);
         ethernet.setTextIsSelectable(true);
-        label(root,"USB-адаптеры",19);
         devices = new LinearLayout(this);
         devices.setOrientation(LinearLayout.VERTICAL);
         root.addView(devices);
-        button(root,"Обновить список",v -> {
+        button(root,"Обновить список USB",v -> {
             pending = null;
             scan();
             log("Список обновлён");
         });
-        label(root,"Журнал",21);
-        button(root,"Копировать журнал",v -> {
+        LinearLayout tools=card(root,surface);
+        Button toggle=button(tools,"Журнал диагностики  ▾",null);
+        LinearLayout details=new LinearLayout(this);
+        details.setOrientation(LinearLayout.VERTICAL);
+        details.setVisibility(View.GONE);
+        tools.addView(details);
+        toggle.setOnClickListener(v->{
+            boolean open=details.getVisibility()!=View.VISIBLE;
+            details.setVisibility(open?View.VISIBLE:View.GONE);
+            toggle.setText(open?"Скрыть журнал  ▴":"Журнал диагностики  ▾");
+        });
+        button(details,"Копировать журнал",v -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(
                     ClipData.newPlainText("NetScan",history.report() + "При копировании: " + monitor.currentStatus()));
             Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();
         });
-        button(root,"Очистить",v -> { history.clear(); journal.setText(history.report()); });
-        journal = label(root,"",13);
+        button(details,"Очистить",v -> { history.clear(); journal.setText(history.report()); });
+        journal = label(details,"",13);
+        label(tools,"NetScan " + BuildConfig.VERSION_NAME + "  ·  Сборка " + BuildConfig.VERSION_CODE,13);
+        button(tools,"Проверить обновления",v -> Updates.check(this,(Button)v));
         journal.setTypeface(Typeface.MONOSPACE);
         journal.setTextIsSelectable(true);
         history = new UsbJournal(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
@@ -171,22 +220,30 @@ public final class MainActivity extends Activity {
 
     private void scan() {
         devices.removeAllViews();
-        if (usb == null) return;
+        if (usb == null) { label(devices,"USB Host недоступен",16); return; }
         if (busy || pending != null) {
             label(devices,busy ? "Чтение USB…" : "Ожидается разрешение…",17);
             return;
         }
         for (UsbDevice d : usb.getDeviceList().values()) {
             String name = Probe.family(d.getVendorId(),d.getProductId());
-            label(devices,id(d) + " · " + (name == null ? "Не поддерживается" : name),17);
-            if (name == null) continue;
+            LinearLayout box=card(devices,surface);
+            label(box,"USB   /   "+id(d),13).setTextColor(accent);
+            label(box,name==null?"Неизвестный адаптер":name.replace(" (образец B)",""),20);
+            if (name == null) { label(box,"Устройство пока не поддерживается",15); continue; }
             boolean granted = usb.hasPermission(d);
-            button(devices,granted ? "Прочитать дескрипторы" : "Разрешить и прочитать",v -> request(d));
-            if (granted) button(devices,"Проверить прямой доступ",v ->
+            label(box,granted?results.getOrDefault(d.getDeviceName(),"Доступ к USB разрешён"):"Нужно разрешение на доступ к USB",15);
+            Button action=button(box,granted?"Проверить прямой доступ":"Разрешить доступ",v -> {
+                if(!granted){ request(d); return; }
                 new AlertDialog.Builder(this).setTitle(id(d))
-                    .setMessage("Попробовать захватить интерфейс 0 без force и сразу освободить? Занятый интерфейс может отказать.")
+                    .setMessage("NetScan ненадолго запросит доступ к адаптеру и сразу освободит его. Проверка не отправляет данные в сеть.")
                     .setNegativeButton("Отмена",null)
-                    .setPositiveButton("Проверить",(dialog,n) -> read(d,true)).show());
+                    .setPositiveButton("Проверить",(dialog,n) -> read(d,true)).show();
+            });
+            action.setTextColor(Color.WHITE);
+            action.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
+            if(granted)button(box,"Считать сведения об адаптере",v -> request(d));
         }
         if (devices.getChildCount()==0) label(devices,"USB-устройства не найдены",17);
     }
@@ -228,7 +285,11 @@ public final class MainActivity extends Activity {
                 if (isDestroyed() || isFinishing()) return;
                 busy = false;
                 if (token != generation || !present(d)) log("USB изменился, повторите проверку");
-                else log(out.toString());
+                else {
+                    String detail=out.toString();
+                    results.put(d.getDeviceName(), UsbOutcome.describe(detail,claim));
+                    log(detail);
+                }
                 scan();
             });
         });

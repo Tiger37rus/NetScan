@@ -72,7 +72,7 @@ final class Updates {
     }
 
     private static void reset(Activity a,Button b) {
-        a.runOnUiThread(()->{ b.setEnabled(true); b.setText("Скачать обновление"); });
+        a.runOnUiThread(()->{ b.setEnabled(true); b.setText("Проверить обновления"); });
     }
 
     @SuppressWarnings("deprecation")
@@ -95,6 +95,15 @@ final class Updates {
                    apk.signatures==null || apk.signatures.length!=1 ||
                    !Arrays.equals(apk.signatures,pm.getPackageInfo(a.getPackageName(),PackageManager.GET_SIGNATURES).signatures))
                     throw new IOException();
+                if(android.os.Build.VERSION.SDK_INT>=29) {
+                    try {
+                        publishDownload(a,file,version);
+                        report(a,"Обновление в папке «Загрузки». Откройте APK для установки.");
+                    } catch(Exception e) {
+                        report(a,"Не удалось сохранить APK в «Загрузки». Проверьте свободное место.");
+                    } finally { file.delete(); }
+                    return;
+                }
                 a.runOnUiThread(()->{
                     if(a.isDestroyed()||a.isFinishing()) return;
                     try {
@@ -110,6 +119,34 @@ final class Updates {
                     "Загрузка или проверка APK не удалась. Файл не сохранён.");
             } finally { reset(a,b); }
         });
+    }
+
+    @android.annotation.TargetApi(29)
+    private static void publishDownload(Activity a,File file,int version) throws IOException {
+        ContentResolver resolver=a.getContentResolver();
+        ContentValues meta=new ContentValues();
+        meta.put("_display_name","NetScan-build"+version+".apk");
+        meta.put("mime_type","application/vnd.android.package-archive");
+        meta.put("relative_path",android.os.Environment.DIRECTORY_DOWNLOADS+"/");
+        meta.put("is_pending",1);
+        Uri uri=resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,meta);
+        if(uri==null)throw new IOException();
+        boolean published=false;
+        try {
+            try(InputStream in=new FileInputStream(file);
+                OutputStream out=resolver.openOutputStream(uri,"w")) {
+                if(out==null)throw new IOException();
+                byte[] buffer=new byte[32768];
+                int n;
+                while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
+            }
+            meta.clear();
+            meta.put("is_pending",0);
+            if(resolver.update(uri,meta,null,null)!=1)throw new IOException();
+            published=true;
+        } finally {
+            if(!published)resolver.delete(uri,null,null);
+        }
     }
 
     static void save(Activity a,Uri uri) {
