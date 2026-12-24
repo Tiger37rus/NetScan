@@ -81,7 +81,14 @@ final class Dhcp implements EcmTrial.Input {
         long duration;
         byte[] address,server,mac,mask,router;
         boolean direct;
-        String text;
+        String text,relay;
+        String operatorSummary(){
+            boolean match=address[0]==100 && address[1]==85 && (address[2]&255)<128
+                    && Arrays.equals(mask,new byte[]{-1,-1,-128,0});
+            String hint=match?"Возможно, МТС · Иваново\nНизкая уверенность. Совпали подсеть и маска одного замера."
+                    :"Оператор не определён. Нет совпадения в базе.";
+            return hint+"\n"+text+("0.0.0.0".equals(relay)?"":"\nРетранслятор "+relay);
+        }
     }
     private static Reply parse(byte[] b,int n,byte[] request){
         Reply r=new Reply();
@@ -105,6 +112,7 @@ final class Dhcp implements EcmTrial.Input {
                 if(r.type!=6 && ((b[p+16]&255)>=224 || b[p+16]==0 || b[p+16]==127))return null;
                 r.address=Arrays.copyOfRange(b,p+16,p+20);
                 r.mac=Arrays.copyOfRange(b,6,12);
+                r.relay=ip(b,p+24);
                 r.direct=server.equals(ip(b,26)) && ip(b,p+24).equals("0.0.0.0")
                     && (b[6]&1)==0 && !Arrays.equals(r.mac,new byte[6]);
                 r.text=(r.type==2?"Адрес предложен. Аренда не запрошена.":"Аренда подтверждена.")
@@ -198,7 +206,8 @@ final class Dhcp implements EcmTrial.Input {
     public int read(byte[] b,int timeout){
         if(run.cancelled()){result="Проверка остановлена.";return 0;}
         byte[] request=discover();
-        if(run.mode==Mode.GATEWAY && EcmAddress.unicast(adapter)){
+        boolean operator=run.mode==Mode.OPERATOR;
+        if((operator || run.mode==Mode.GATEWAY) && EcmAddress.unicast(adapter)){
             System.arraycopy(adapter,0,request,6,6);
             System.arraycopy(adapter,0,request,70,6);
         }
@@ -208,17 +217,30 @@ final class Dhcp implements EcmTrial.Input {
         Reply selected=null;
         long start=clock.getAsLong();
         result="Предложение DHCP не получено. Проверьте кабель и настройки роутера.";
+        boolean retry=operator;
+        if(operator)result="Оператор не определён. Нет подходящего предложения DHCP.";
         for(int k=0;k<1024;k++){
             // After REQUEST wait for the ACK even on cancellation so we can release it.
             if(selected==null && run.cancelled()){result="Проверка остановлена.";return 0;}
             int left=timeout-(int)((clock.getAsLong()-start)/1000000);
-            if(left<=0)break;
+            if(left<=0){
+                if(!retry)break;
+                retry=false;
+                run.stage("Повторный запрос DHCP");
+                if(run.cancelled()){result="Проверка остановлена.";return 0;}
+                put(request,50,timeout/1000);
+                if(output.send(request)!=request.length){result="Ошибка повторной отправки по USB.";return -1;}
+                start=clock.getAsLong();
+                k=-1;
+                continue;
+            }
             int n=input.read(b,Math.min(left,300));
             if(n<=0)continue;
             Reply r=parse(b,n,request);
             if(r==null)continue;
             if(selected==null){
                 if(r.type!=2)continue;
+                if(operator){result=r.operatorSummary();return n;}
                 result=r.text;
                 if(run.mode==Mode.OFFER || run.cancelled())return n;
                 if(!r.direct){result+="\nДля аренды нужен прямой ответ роутера.";return n;}

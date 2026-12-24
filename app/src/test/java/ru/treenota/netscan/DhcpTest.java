@@ -104,4 +104,37 @@ public class DhcpTest {
         assertEquals(1,packets.size());
         assertEquals(1,packets.get(0)[284]);
     }
+
+    @Test public void operatorOfferOnly(){
+        for(int third:new int[]{80,128}){
+            byte[][] sent=new byte[1][];
+            byte[] mac={2,1,2,3,4,5};
+            Dhcp probe=new Dhcp((buf,t)->{
+                byte[] b=reply(sent[0]);
+                b[58]=100;b[59]=85;b[60]=(byte)third;b[61]=4;
+                b[295]=-128;
+                b[66]=10;b[69]=1;
+                b[299]=b[302]=0;
+                System.arraycopy(b,0,buf,0,b.length);
+                return b.length;
+            },q->{assertNull(sent[0]);sent[0]=q;assertEquals(1,q[284]);
+                assertArrayEquals(mac,java.util.Arrays.copyOfRange(q,70,76));return q.length;},
+                new CableRun(CableRun.Mode.OPERATOR,s->{}),mac,System::nanoTime);
+            assertTrue(probe.read(new byte[1500],5000)>0);
+            assertEquals(third==80,probe.summary().contains("МТС"));
+            assertTrue(probe.summary().contains("Шлюз 0.0.0.0"));
+            assertTrue(probe.summary().contains("Ретранслятор 10.0.0.1"));
+        }
+    }
+
+    @Test public void operatorRetriesOnce(){
+        long[] time={0};
+        int[] count={0};
+        Dhcp probe=new Dhcp((b,t)->{time[0]+=t*1000000L;return -1;},
+            q->{assertEquals(1,q[284]);count[0]++;return q.length;},
+            new CableRun(CableRun.Mode.OPERATOR,s->{}),null,()->time[0]);
+        assertEquals(0,probe.read(new byte[1500],5000));
+        assertEquals(2,count[0]);
+        assertTrue(probe.summary().contains("не определён"));
+    }
 }

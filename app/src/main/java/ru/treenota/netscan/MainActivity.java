@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
     private UsbDevice pending;
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
-        OFFER("предложение DHCP"), LINE("проверка линии");
+        OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -450,6 +450,7 @@ public final class MainActivity extends Activity {
             action.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
             if(!granted)continue;
+            if(rtl)button(box,"Определить оператора",v -> read(d,Task.OPERATOR));
             showResult(box,key);
             Button expand=button(box,"Диагностика USB  ▾",null);
             expand.setBackgroundColor(Color.TRANSPARENT);
@@ -517,6 +518,7 @@ public final class MainActivity extends Activity {
         }
         log(id(d)+" · "+task.title);
         CableRun.Mode mode=task==Task.LINE?CableRun.Mode.GATEWAY:
+                task==Task.OPERATOR?CableRun.Mode.OPERATOR:
                 task==Task.OFFER?CableRun.Mode.OFFER:null;
         int token=generation;
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{
@@ -668,7 +670,7 @@ public final class MainActivity extends Activity {
         if (run!=null) {
             if(run.cancelled())return "Проверка остановлена.";
             byte[] mac=null;
-            if(run.mode==CableRun.Mode.GATEWAY){
+            if(run.mode==CableRun.Mode.GATEWAY || run.mode==CableRun.Mode.OPERATOR){
                 mac=EcmAddress.read(raw,(index,lang,b)->c.controlTransfer(0x80,6,0x0300|index,lang,b,b.length,650));
                 out.append(mac!=null?"MAC из ECM\n":"Временный MAC\n");
             }
