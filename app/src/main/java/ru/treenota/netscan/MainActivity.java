@@ -169,6 +169,7 @@ public final class MainActivity extends Activity {
         button(net,"Профили IPv4",v->new ProfileDialog(this,null).show());
         root.addView(devices);
         LinearLayout tools=card(root,surface);
+        button(tools,"Профили PPPoE",v->new PppoeProfiles(this,null).show());
         Button toggle=button(tools,"Журнал диагностики  ▾",null);
         toggle.setBackgroundColor(Color.TRANSPARENT);
         LinearLayout details=new LinearLayout(this);
@@ -353,8 +354,8 @@ public final class MainActivity extends Activity {
 
     private void connection(UsbDevice device){
         new AlertDialog.Builder(this).setTitle("Подключение")
-            .setItems(new String[]{"DHCP · автоматически","Статический IP","PPPoE · проверить линию"},(dialog,n)->{
-                if(n==2)read(device,Task.PPPOE);
+            .setItems(new String[]{"DHCP · автоматически","Статический IP","PPPoE · линия и профили"},(dialog,n)->{
+                if(n==2)new PppoeProfiles(this,service->read(device,Task.PPPOE,null,service)).show();
                 else if(n==1)new ProfileDialog(this,p->read(device,Task.STATIC,p)).show();
                 else new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
                     .setMessage("NetScan будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.")
@@ -572,7 +573,9 @@ public final class MainActivity extends Activity {
 
     private void read(UsbDevice d, Task task) { read(d,task,null); }
 
-    private void read(UsbDevice d, Task task, StaticProfile profile) {
+    private void read(UsbDevice d, Task task, StaticProfile profile) {read(d,task,profile,"");}
+
+    private void read(UsbDevice d, Task task, StaticProfile profile,String service) {
         if (busy || !present(d) || !usb.hasPermission(d)) {
             log("Обновите список и проверьте разрешение");
             scan();
@@ -589,7 +592,7 @@ public final class MainActivity extends Activity {
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
                 displayStage(stage);
-        }),profile);
+        }),profile,service);
         activeRun=run;
         busy = true;
         scan();

@@ -7,6 +7,7 @@ final class CableRun {
     enum Mode { PPPOE, STATIC, CONNECT, OPERATOR, OFFER, LEASE, GATEWAY }
 
     final Mode mode;
+    final String service;
     final StaticProfile profile;
     private final Consumer<String> progress;
     private volatile boolean cancelled;
@@ -21,6 +22,10 @@ final class CableRun {
     }
 
     CableRun(Mode mode, Consumer<String> progress, StaticProfile profile) {
+        this(mode,progress,profile,"");
+    }
+    CableRun(Mode mode, Consumer<String> progress, StaticProfile profile,String service) {
+        this.service=service;
         this.profile=profile;
         this.mode = mode;
         this.progress = progress;

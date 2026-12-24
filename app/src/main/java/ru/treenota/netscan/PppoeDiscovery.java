@@ -20,18 +20,27 @@ final class PppoeDiscovery implements EcmTrial.Input {
     }
 
     static byte[] request(byte[] mac){
-        byte[] frame=new byte[60];
+        return request(mac,"");
+    }
+
+    static byte[] request(byte[] mac,String service){
+        byte[] value=service.getBytes(StandardCharsets.UTF_8);
+        if(value.length>255)throw new IllegalArgumentException();
+        int tag=24+value.length;
+        byte[] frame=new byte[Math.max(60,tag+12)];
         Arrays.fill(frame,0,6,(byte)255);
         System.arraycopy(mac,0,frame,6,6);
         put(frame,12,0x8863);
         frame[14]=0x11;frame[15]=9;
-        put(frame,18,16);
+        put(frame,18,16+value.length);
         put(frame,20,0x101);
-        put(frame,24,0x103);
-        put(frame,26,8);
+        put(frame,22,value.length);
+        System.arraycopy(value,0,frame,24,value.length);
+        put(frame,tag,0x103);
+        put(frame,tag+2,8);
         byte[] token=new byte[8];
         new SecureRandom().nextBytes(token);
-        System.arraycopy(token,0,frame,28,8);
+        System.arraycopy(token,0,frame,tag+4,8);
         return frame;
     }
 
@@ -48,7 +57,8 @@ final class PppoeDiscovery implements EcmTrial.Input {
         int end=20+word(b,18);
         if(end>n || end>1514)return null;
         String name=null,service="";
-        boolean token=false,wildcard=false;
+        int size=word(q,22);
+        boolean token=false,matched=false;
         for(int i=20;i<end;){
             if(end-i<4)return null;
             int type=word(b,i),len=word(b,i+2);
@@ -57,25 +67,27 @@ final class PppoeDiscovery implements EcmTrial.Input {
             if(type==0){if(len!=0)return null;break;}
             if(type==0x103){
                 if(token || len!=8)return null;
-                for(int j=0;j<8;j++)if(b[i+j]!=q[28+j])return null;
+                for(int j=0;j<8;j++)if(b[i+j]!=q[28+size+j])return null;
                 token=true;
             }else if(type==0x102){
                 if(name!=null)return null;
                 name=label(b,i,len);
             }else if(type==0x101){
-                if(len==0)wildcard=true;
-                else if(service.isEmpty())service=label(b,i,len);
+                boolean same=len==size;
+                for(int j=0;same && j<len;j++)same=b[i+j]==q[24+j];
+                if(same)matched=true;
+                if(len>0 && (same || service.isEmpty()))service=label(b,i,len);
             }else if(type>=0x201 && type<=0x203)return null;
             i+=len;
         }
-        if(!token || !wildcard || name==null)return null;
+        if(!token || !matched || name==null)return null;
         return "Получен ответ PPPoE (PADO)\nКонцентратор · "+(name.isEmpty()?"имя не указано":name)
             +(service.isEmpty()?"":"\nСервис · "+service);
     }
 
     public int read(byte[] b,int timeout){
         if(!EcmAddress.unicast(mac)){result="Для проверки PPPoE нужен MAC адаптера.";return 0;}
-        byte[] q=request(mac);
+        byte[] q=request(mac,run.service);
         long start=clock.getAsLong();
         int errors=0;
         for(int attempt=0;attempt<2 && !run.cancelled();attempt++){
