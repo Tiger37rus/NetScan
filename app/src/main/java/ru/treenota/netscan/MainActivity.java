@@ -244,6 +244,12 @@ public final class MainActivity extends Activity {
             action.setTextColor(Color.WHITE);
             action.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1863c6,13),null));
+            if(granted && id(d).equals("0BDA:8153"))
+                button(box,"Проверить режим Realtek",v -> new AlertDialog.Builder(this)
+                    .setTitle("Проверить переключение USB?")
+                    .setMessage("Только на тестовом подключении. Связь может прерваться. NetScan попробует включить режим данных и вернуть прежний режим без отправки пакетов. При сбое переподключите адаптер.")
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Проверить",(dialog,n)->read(d,true,true)).show());
             if(granted)button(box,"Считать сведения об адаптере",v -> request(d));
         }
         if (devices.getChildCount()==0) label(devices,"USB-устройства не найдены",17);
@@ -267,7 +273,9 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void read(UsbDevice d, boolean claim) {
+    private void read(UsbDevice d, boolean claim) { read(d,claim,false); }
+
+    private void read(UsbDevice d, boolean claim, boolean trial) {
         if (busy || !present(d) || !usb.hasPermission(d)) {
             log("Обновите список и проверьте разрешение");
             scan();
@@ -281,7 +289,7 @@ public final class MainActivity extends Activity {
             StringBuilder out = new StringBuilder(id(d)).append(" · ")
                     .append(Probe.family(d.getVendorId(),d.getProductId())).append("\n");
             StringBuilder verdict = new StringBuilder();
-            try { inspect(d,claim,out,verdict); }
+            try { inspect(d,claim,out,verdict,trial); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
@@ -302,7 +310,7 @@ public final class MainActivity extends Activity {
         return c.controlTransfer(type,request,0,index,value,1,1200)==1 ? value[0]&255 : -1;
     }
 
-    private void inspect(UsbDevice d, boolean claim, StringBuilder out, StringBuilder verdict) {
+    private void inspect(UsbDevice d, boolean claim, StringBuilder out, StringBuilder verdict, boolean trial) {
         out.append("openDevice ");
         UsbDeviceConnection c = usb.openDevice(d);
         if (c == null) { out.append("FAIL"); return; }
@@ -352,6 +360,11 @@ public final class MainActivity extends Activity {
                 verdict.append("Устройство изменилось. Повторите проверку.");
                 return;
             }
+            if(trial) {
+                verdict.append(trial(d,c,active,rev,raw,out));
+                out.append("\n").append(verdict);
+                return;
+            }
             verdict.append(data.run(new DataProbe.Access<UsbInterface>() {
                 public boolean claim(UsbInterface target) { return c.claimInterface(target,false); }
                 public int alternate(int id) { return queryByte(c,0x81,10,id); }
@@ -362,5 +375,36 @@ public final class MainActivity extends Activity {
             c.close();
             out.append("\nСоединение закрыто");
         }
+    }
+
+    private String trial(UsbDevice d,UsbDeviceConnection c,int active,String rev,byte[] raw,StringBuilder out) {
+        String skip="Профиль Realtek не подтверждён. Переключение пропущено.";
+        if(!id(d).equals("0BDA:8153") || !"3100".equals(rev) || active!=2 || !EcmTrial.union(raw))return skip;
+        UsbInterface zero=null,one=null;
+        for(int k=0;k<d.getConfigurationCount();k++) {
+            UsbConfiguration cfg=d.getConfiguration(k);
+            if(cfg.getId()!=2)continue;
+            for(int j=0;j<cfg.getInterfaceCount();j++) {
+                UsbInterface i=cfg.getInterface(j);
+                if(i.getId()!=1 || i.getInterfaceClass()!=10)continue;
+                if(i.getAlternateSetting()==0 && i.getEndpointCount()==0)zero=i;
+                if(i.getAlternateSetting()==1 && i.getEndpointCount()==2) {
+                    int mask=0;
+                    for(int e=0;e<2;e++) {
+                        UsbEndpoint ep=i.getEndpoint(e);
+                        if(ep.getType()==2)mask|=ep.getAddress()==129?1:ep.getAddress()==2?2:0;
+                    }
+                    if(mask==3)one=i;
+                }
+            }
+        }
+        if(zero==null || one==null)return skip;
+        UsbInterface idle=zero, data=one;
+        return EcmTrial.run(new EcmTrial.Port(){
+            public boolean claim(){return c.claimInterface(idle,false);}
+            public int current(){return queryByte(c,0x81,10,1);}
+            public boolean select(int alt){return c.setInterface(alt==0?idle:data);}
+            public boolean release(){return c.releaseInterface(idle);}
+        },out);
     }
 }
