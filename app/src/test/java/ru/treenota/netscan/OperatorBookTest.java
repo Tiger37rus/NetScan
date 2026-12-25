@@ -35,4 +35,10 @@ public class OperatorBookTest {
         assertEquals(-1,OperatorBook.prefix(new byte[]{-1,0,-1,0}));
         assertFalse(new OperatorBook(1).ip(new byte[]{100,85,80,4},17).contains("МТС"));
     }
+    @Test public void builtinAcNames(){
+        assertTrue(OperatorBook.current.ac("RDP").contains("МТС"));
+        assertTrue(OperatorBook.current.ac("BRAS-37-000-2").contains("МТС"));
+        assertTrue(OperatorBook.sharedAddress(new byte[]{100,85,29,(byte)196}));
+        assertFalse(OperatorBook.sharedAddress(new byte[]{80,70,105,(byte)179}));
+    }
 }

@@ -2,18 +2,32 @@ package ru.treenota.netscan;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.LongSupplier;
 import static ru.treenota.netscan.Dhcp.*;
 
 // RFC 2516 sections 5.1–5.2. No session or credentials.
 final class PppoeDiscovery implements EcmTrial.Input {
+    static final class Seen {
+        final String name,rawName,service,mac;
+        int count;
+        final long firstMs;
+        Seen(String name,String rawName,String service,String mac,long firstMs){
+            this.name=name;this.rawName=rawName;this.service=service;this.mac=mac;this.firstMs=firstMs;this.count=1;
+        }
+    }
+
     private final EcmTrial.Input input;
     private final LanMarker.Output output;
     private final CableRun run;
     private final byte[] mac;
     private final LongSupplier clock;
     private String result;
+    private final List<Seen> found=new ArrayList<>();
 
     PppoeDiscovery(EcmTrial.Input input,LanMarker.Output output,CableRun run,byte[] mac,LongSupplier clock){
         this.input=input; this.output=output; this.run=run; this.mac=mac; this.clock=clock;
@@ -49,7 +63,16 @@ final class PppoeDiscovery implements EcmTrial.Input {
             .replaceAll("[^\\p{L}\\p{N} ._:/@-]","?").trim();
     }
 
-    static String offer(byte[] b,int n,byte[] q){
+    static String macText(byte[] mac){
+        StringBuilder s=new StringBuilder();
+        for(int i=0;i<6;i++){
+            if(i>0)s.append(':');
+            s.append(String.format("%02x",mac[i]&255));
+        }
+        return s.toString();
+    }
+
+    static Seen parse(byte[] b,int n,byte[] q,long firstMs){
         if(n<20 || n>b.length || word(b,12)!=0x8863 || word(b,14)!=0x1107 || word(b,16)!=0)return null;
         for(int i=0;i<6;i++)if(b[i]!=q[i+6])return null;
         byte[] src=Arrays.copyOfRange(b,6,12);
@@ -82,21 +105,64 @@ final class PppoeDiscovery implements EcmTrial.Input {
             i+=len;
         }
         if(!token || !matched || name==null)return null;
-        return "Получен ответ PPPoE (PADO)\nКонцентратор · "+(name.isEmpty()?"имя не указано":name)
-            +(rawName.isEmpty()?"":"\n"+OperatorBook.current.ac(rawName))
-            +(service.isEmpty()?"":"\nСервис · "+service);
+        return new Seen(name,rawName,service,macText(src),firstMs);
+    }
+
+    static String offer(byte[] b,int n,byte[] q){
+        Seen seen=parse(b,n,q,0);
+        if(seen==null)return null;
+        return "Получен ответ PPPoE (PADO)\nКонцентратор · "+(seen.name.isEmpty()?"имя не указано":seen.name)
+            +(seen.rawName.isEmpty()?"":"\n"+OperatorBook.current.ac(seen.rawName))
+            +(seen.service.isEmpty()?"":"\nСервис · "+seen.service);
+    }
+
+    List<Seen> concentrators(){return found;}
+
+    private boolean collect(){
+        return run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.OPERATOR;
+    }
+
+    private void remember(Seen seen){
+        for(Seen old:found){
+            if(old.mac.equals(seen.mac)){old.count++;return;}
+        }
+        found.add(seen);
+    }
+
+    private String describe(){
+        if(found.isEmpty())
+            return "За время проверки подходящий ответ PPPoE не получен. Проверьте подключение напрямую к линии провайдера.";
+        StringBuilder s=new StringBuilder("PPPoE · обнаружено концентраторов ").append(found.size());
+        int packets=0;
+        for(Seen seen:found){
+            packets+=seen.count;
+            String title=seen.name.isEmpty()?"имя не указано":seen.name;
+            s.append("\nPPPoE-концентратор · ").append(title)
+                .append(" · MAC ").append(seen.mac)
+                .append(" · ").append(seen.firstMs).append(" мс")
+                .append(" · ответов ").append(seen.count);
+            if(!seen.rawName.isEmpty()){
+                String hint=OperatorBook.current.ac(seen.rawName);
+                s.append('\n').append(hint.startsWith("Нет совпадения")?"Концентратор отсутствует в справочнике.":hint);
+            }
+            if(!seen.service.isEmpty())s.append("\nСервис · ").append(seen.service);
+        }
+        s.append("\nКадров PADO · ").append(packets);
+        s.append("\nСеанс не открывался.");
+        return s.toString();
     }
 
     public int read(byte[] b,int timeout){
         if(!EcmAddress.unicast(mac)){result="Для проверки PPPoE нужен MAC адаптера.";return 0;}
         byte[] q=request(mac,run.service);
         long start=clock.getAsLong();
-        int errors=0;
+        int errors=0,last=0;
+        boolean collecting=collect();
         for(int attempt=0;attempt<2 && !run.cancelled();attempt++){
-            run.stage("Ждём ответ PPPoE · "+(attempt+1)+" из 2");
+            run.stage(collecting?"Собираем ответы PPPoE · "+(attempt+1)+" из 2":"Ждём ответ PPPoE · "+(attempt+1)+" из 2");
             if(run.cancelled())break;
             if(output.send(q)!=q.length){result="Не удалось передать запрос PPPoE по USB.";return -1;}
-            long limit=start+(attempt==0?timeout/3:timeout)*1000000L;
+            long limit=start+(attempt==0?timeout/2:timeout)*1000000L;
             for(int count=0;count<8192 && !run.cancelled();count++){
                 long now=clock.getAsLong();
                 if(now>=limit)break;
@@ -106,17 +172,25 @@ final class PppoeDiscovery implements EcmTrial.Input {
                 if(n<=0 && clock.getAsLong()-now<wait*500000L){
                     if(++errors>=4){result="Ошибка чтения USB при проверке PPPoE.";return -1;}
                 }else errors=0;
-                String match=offer(b,n,q);
-                if(match!=null){
-                    result=match+"\nВремя ожидания · "+((clock.getAsLong()-start)/1000000)+" мс\n";
+                Seen seen=parse(b,n,q,(clock.getAsLong()-start)/1000000);
+                if(seen==null)continue;
+                last=n;
+                if(!collecting){
+                    result=offer(b,n,q)+"\nВремя ожидания · "+seen.firstMs+" мс\n";
                     result+=(run.mode==CableRun.Mode.SESSION || run.mode==CableRun.Mode.ONLINE)?
                         new PppoeTrial(input,output,run,clock).test(b,n,q):"Сеанс не открывался.";
                     return n;
                 }
+                remember(seen);
             }
         }
-        result=run.cancelled()?"Проверка остановлена.":"За время проверки подходящий ответ PPPoE не получен. Проверьте подключение напрямую к линии провайдера.";
-        return 0;
+        if(run.cancelled()){
+            result=found.isEmpty()?"Проверка остановлена.":describe()+"\nПроверка остановлена.";
+            return last;
+        }
+        result=collecting?describe():
+            "За время проверки подходящий ответ PPPoE не получен. Проверьте подключение напрямую к линии провайдера.";
+        return last;
     }
     public String summary(){return result;}
 }

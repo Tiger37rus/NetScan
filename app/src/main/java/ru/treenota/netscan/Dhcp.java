@@ -1,7 +1,9 @@
 package ru.treenota.netscan;
 
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.LongSupplier;
 import static ru.treenota.netscan.CableRun.Mode;
 
@@ -12,6 +14,7 @@ final class Dhcp implements EcmTrial.Input {
     private final CableRun run;
     private final byte[] adapter;
     private final LongSupplier clock;
+    private final List<Seen> offers=new ArrayList<>();
     Dhcp(EcmTrial.Input input,LanMarker.Output output){
         this(input,output,false);
     }
@@ -76,12 +79,81 @@ final class Dhcp implements EcmTrial.Input {
         return r!=null && r.type==2?r.text:null;
     }
 
+    static final class Seen {
+        final String ip,mask,server,gateway,dns,mac,relay;
+        final byte[] address,maskBytes,serverBytes;
+        int count;
+        final long firstMs;
+        Seen(Reply r,long firstMs){
+            this.ip=ip(r.address,0);
+            this.mask=r.mask==null?"—":ip(r.mask,0);
+            this.server=r.server==null?"—":ip(r.server,0);
+            this.gateway=r.router==null?"—":ip(r.router,0);
+            this.dns=r.dns;
+            this.mac=macText(r.mac);
+            this.relay=r.relay;
+            this.address=r.address;
+            this.maskBytes=r.mask;
+            this.serverBytes=r.server;
+            this.firstMs=firstMs;
+            this.count=1;
+        }
+        String key(){return server+"|"+ip+"|"+mac;}
+    }
+
+    static String macText(byte[] mac){
+        if(mac==null || mac.length!=6)return "—";
+        StringBuilder s=new StringBuilder();
+        for(int i=0;i<6;i++){
+            if(i>0)s.append(':');
+            s.append(String.format("%02x",mac[i]&255));
+        }
+        return s.toString();
+    }
+
+    List<Seen> collected(){return offers;}
+
+    private boolean collect(){
+        return run.mode==Mode.OFFER || run.mode==Mode.OPERATOR;
+    }
+
+    private void remember(Reply r,long firstMs){
+        Seen seen=new Seen(r,firstMs);
+        for(Seen old:offers){
+            if(old.key().equals(seen.key())){old.count++;return;}
+        }
+        offers.add(seen);
+    }
+
+    private String describeOffers(long elapsed){
+        if(offers.isEmpty())return "Подходящего предложения DHCP не получено.";
+        StringBuilder s=new StringBuilder("DHCP · обнаружено предложений ").append(offers.size());
+        int packets=0;
+        for(Seen seen:offers){
+            packets+=seen.count;
+            s.append("\nDHCP-предложение · ").append(seen.ip)
+                .append(" · маска ").append(seen.mask)
+                .append(" · сервер ").append(seen.server)
+                .append(" · шлюз ").append(seen.gateway)
+                .append(" · DNS ").append(seen.dns)
+                .append(" · MAC ").append(seen.mac)
+                .append(" · ").append(seen.firstMs).append(" мс")
+                .append(" · ответов ").append(seen.count);
+            if(seen.relay!=null && !"0.0.0.0".equals(seen.relay))
+                s.append("\nРетранслятор ").append(seen.relay);
+        }
+        s.append("\nКадров DHCPOFFER · ").append(packets);
+        s.append("\nАренда не запрошена.");
+        if(elapsed>=0)s.append("\nОкно проверки · ").append(elapsed).append(" мс");
+        return s.toString();
+    }
+
     private static class Reply {
         int type;
         long duration,t1,t2;
         byte[] address,server,mac,mask,router;
         boolean direct;
-        String text,relay;
+        String text,relay,dns="—";
         String operatorSummary(){
             String hint=EthernetState.hint(address,OperatorBook.prefix(mask));
             return hint+"\n"+text+("0.0.0.0".equals(relay)?"":"\nРетранслятор "+relay);
@@ -112,6 +184,7 @@ final class Dhcp implements EcmTrial.Input {
                 r.relay=ip(b,p+24);
                 r.direct=server.equals(ip(b,26)) && ip(b,p+24).equals("0.0.0.0")
                     && (b[6]&1)==0 && !Arrays.equals(r.mac,new byte[6]);
+                r.dns=dns;
                 r.text=(r.type==2?"Адрес предложен. Аренда не запрошена.":"Аренда подтверждена.")
                     +"\nIP "+ip(b,p+16)+"\nМаска "+mask+"\nШлюз "+gateway+"\nDNS "+dns+"\nСервер "+server;
                 return r;
@@ -144,7 +217,10 @@ final class Dhcp implements EcmTrial.Input {
                     r.router=Arrays.copyOfRange(b,i,i+4);
                     gateway=ip(b,i);
                 }
-                else dns=ip(b,i)+(len>=8?", "+ip(b,i+4):"");
+                else {
+                    dns=ip(b,i)+(len>=8?", "+ip(b,i+4):"");
+                    r.dns=dns;
+                }
             }
             i+=len;
         }
@@ -292,7 +368,7 @@ final class Dhcp implements EcmTrial.Input {
             System.arraycopy(adapter,0,request,6,6);
             System.arraycopy(adapter,0,request,70,6);
         }
-        run.stage("Ждём предложение DHCP");
+        run.stage(collect()?"Собираем предложения DHCP":"Ждём предложение DHCP");
         result="Не удалось отправить запрос по USB.";
         if(output.send(request)!=request.length)return -1;
         Reply selected=null;
@@ -301,15 +377,20 @@ final class Dhcp implements EcmTrial.Input {
         long first=start;
         boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT;
         if(operator)result="Оператор не определён. Нет подходящего предложения DHCP.";
-        for(int k=0;k<1024;k++){
+        int last=0;
+        for(int k=0;k<2048;k++){
             // After REQUEST wait for the ACK even on cancellation so we can release it.
-            if(selected==null && run.cancelled()){result="Проверка остановлена.";return 0;}
+            if(selected==null && run.cancelled()){
+                result=collect() && !offers.isEmpty()?describeOffers((clock.getAsLong()-first)/1000000)+"\nПроверка остановлена.":"Проверка остановлена.";
+                return last;
+            }
             int left=timeout-(int)((clock.getAsLong()-start)/1000000);
             if(left<=0){
+                if(collect() && !offers.isEmpty())break;
                 if(!retry)break;
                 retry=false;
                 run.stage("Повторный запрос DHCP");
-                if(run.cancelled()){result="Проверка остановлена.";return 0;}
+                if(run.cancelled()){result="Проверка остановлена.";return last;}
                 put(request,50,timeout/1000);
                 if(output.send(request)!=request.length){result="Ошибка повторной отправки по USB.";return -1;}
                 start=clock.getAsLong();
@@ -322,10 +403,14 @@ final class Dhcp implements EcmTrial.Input {
             if(r==null)continue;
             if(selected==null){
                 if(r.type!=2)continue;
+                last=n;
+                if(collect()){
+                    remember(r,(clock.getAsLong()-first)/1000000);
+                    continue;
+                }
                 String timing="\nОтвет DHCP за "+((clock.getAsLong()-first)/1000000)+" мс";
-                if(operator){result=r.operatorSummary()+timing;return n;}
                 result=r.text+timing;
-                if(run.mode==Mode.OFFER || run.cancelled())return n;
+                if(run.cancelled())return n;
                 if(!r.direct){result+="\nДля аренды нужен прямой ответ роутера.";return n;}
                 selected=r;
                 byte[] select=message(request,r,false);
@@ -343,6 +428,11 @@ final class Dhcp implements EcmTrial.Input {
             if(run.mode==Mode.CONNECT)hold(b,request,r,start);
             else confirmed(b,request,r);
             return n;
+        }
+        if(collect()){
+            result=describeOffers((clock.getAsLong()-first)/1000000);
+            if(run.cancelled())result+="\nПроверка остановлена.";
+            return last;
         }
         if(selected!=null)result+=" Не удалось проверить освобождение адреса.";
         return 0;

@@ -38,6 +38,18 @@ public class EcmTraceTest {
         assertEquals(60,both.read(new byte[64],5000));
         assertEquals("DHCP\nPADO",both.summary());
     }
+    @Test public void operatorScanKeepsGoingAfterEmptyDhcp(){
+        long[] time={0};
+        CableRun run=new CableRun(CableRun.Mode.OPERATOR,s->{});
+        run.link="1000 Мбит/с · Full Duplex";
+        Dhcp dhcp=new Dhcp((b,t)->{time[0]+=t*1000000L;return -1;},q->q.length,run,new byte[]{2,1,2,3,4,5},()->time[0]);
+        PppoeDiscovery ppp=new PppoeDiscovery((b,t)->{time[0]+=t*1000000L;return -1;},q->q.length,run,new byte[]{2,1,2,3,4,5},()->time[0]);
+        OperatorScan scan=new OperatorScan(dhcp,ppp,run);
+        scan.read(new byte[2048],400);
+        assertTrue(scan.summary().contains("Оператор не определён"));
+        assertTrue(scan.summary().contains("1000 Мбит/с"));
+        assertTrue(scan.summary().contains("Аренда не запрашивалась"));
+    }
     @Test public void stopBetweenChecks(){
         CableRun run=new CableRun(CableRun.Mode.OPERATOR,s->{});
         run.cancel();

@@ -15,6 +15,7 @@ final class CableRun {
     private final java.util.concurrent.atomic.AtomicBoolean ping=new java.util.concurrent.atomic.AtomicBoolean();
     volatile boolean ready;
     volatile String lastStage="";
+    volatile String link="";
     void requestPing(){if(ready && !cancelled)ping.set(true);}
     boolean takePing(){return ping.getAndSet(false);}
 

@@ -38,6 +38,36 @@ public class PppoeDiscoveryTest {
         },q->{assertEquals(9,q[15]);count[0]++;sent[0]=q;return q.length;},run,mac,()->time[0]);
         assertEquals(60,p.read(new byte[2048],5000));
         assertEquals(2,count[0]);assertTrue(p.summary().contains("AC1"));
+        assertTrue(p.summary().contains("Сеанс не открывался"));
+        assertEquals(1,p.concentrators().size());
+        assertTrue(p.concentrators().get(0).count>1);
+    }
+
+    @Test public void sameNameDifferentMac(){
+        long[] time={0};int[] n={0};byte[][] sent={null};
+        PppoeDiscovery p=new PppoeDiscovery((b,t)->{
+            time[0]+=t*1000000L;
+            if(sent[0]==null)return -1;
+            byte[] answer=answer(sent[0]);
+            answer[11]=(byte)(9+(n[0]++%2));
+            System.arraycopy(answer,0,b,0,60);return 60;
+        },q->{sent[0]=q;return q.length;},run,mac,()->time[0]);
+        p.read(new byte[2048],5000);
+        assertEquals(2,p.concentrators().size());
+        assertTrue(p.summary().contains("обнаружено концентраторов 2"));
+        assertNotEquals(p.concentrators().get(0).mac,p.concentrators().get(1).mac);
+    }
+
+    @Test public void unknownConcentratorKept(){
+        long[] time={0};byte[][] sent={null};
+        PppoeDiscovery p=new PppoeDiscovery((b,t)->{
+            time[0]+=t*1000000L;
+            if(sent[0]==null)return -1;
+            System.arraycopy(answer(sent[0]),0,b,0,60);return 60;
+        },q->{sent[0]=q;return q.length;},run,mac,()->time[0]);
+        p.read(new byte[2048],5000);
+        assertTrue(p.summary().contains("AC1"));
+        assertTrue(p.summary().contains("отсутствует в справочнике") || p.summary().contains("Нет совпадения"));
     }
     @Test public void timeout(){
         long[] time={0};int[] sends={0};

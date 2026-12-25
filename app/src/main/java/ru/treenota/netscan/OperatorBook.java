@@ -29,6 +29,8 @@ final class OperatorBook {
         OperatorBook b=new OperatorBook(-1);
         for(String cidr:new String[]{"100.85.0.0/17","100.85.128.0/17"})
             b.add("МТС","Иваново",cidr,"");
+        for(String ac:new String[]{"RDP","BRAS-37-000-2"})
+            b.add("МТС","Иваново","",ac);
         return b;
     }
     String status(){
@@ -76,14 +78,36 @@ final class OperatorBook {
         return "Возможно, "+hits.iterator().next()+" · по "+source;
     }
     String ip(byte[] ip,int prefix){
+        Set<String> hits=ipHits(ip,prefix);
         if(ip==null||ip.length!=4)return "Нет IPv4.";
+        if(hits.isEmpty())return "Нет совпадения по IP.";
         int n=bits(ip);
         for(int p=32;p>0;p--){
             if(revision<0 && prefix!=p)continue;
-            Set<String> hits=entries.get(p+":"+(n&(-1<<(32-p))));
-            if(hits!=null)return match(hits,"подсети /"+p);
+            if(entries.get(p+":"+(n&(-1<<(32-p))))!=null)return match(hits,"подсети /"+p);
         }
-        return "Нет совпадения по IP.";
+        return match(hits,"подсети");
     }
     String ac(String value){return match(entries.get("ac:"+value),"AC-Name");}
+    Set<String> ipHits(byte[] ip,int prefix){
+        if(ip==null||ip.length!=4)return Collections.emptySet();
+        int n=bits(ip);
+        for(int p=32;p>0;p--){
+            if(revision<0 && prefix>0 && prefix!=p)continue;
+            Set<String> hits=entries.get(p+":"+(n&(-1<<(32-p))));
+            if(hits!=null)return hits;
+        }
+        return Collections.emptySet();
+    }
+    Set<String> acHits(String value){
+        if(value==null||value.isEmpty())return Collections.emptySet();
+        Set<String> hits=entries.get("ac:"+value);
+        return hits==null?Collections.emptySet():hits;
+    }
+    static boolean sharedAddress(byte[] ip){
+        if(ip==null||ip.length!=4)return true;
+        int a=ip[0]&255,b=ip[1]&255;
+        return a==0||a==10||a==127||a==169&&b==254||a==192&&b==168
+            ||a==172&&b>=16&&b<=31||a==100&&b>=64&&b<=127;
+    }
 }

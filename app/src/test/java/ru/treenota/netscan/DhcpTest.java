@@ -36,11 +36,14 @@ public class DhcpTest {
 
     @Test public void roundTrip(){
         byte[][] sent=new byte[1][];
+        long[] time={0};
         Dhcp probe=new Dhcp((buf,t)->{
+            time[0]+=t*1000000L;
             byte[] b=reply(sent[0]);
             System.arraycopy(b,0,buf,0,b.length);
             return b.length;
-        },q->{sent[0]=q;return q.length;});
+        },q->{sent[0]=q;return q.length;},
+            new CableRun(CableRun.Mode.OFFER,stage->{}),null,()->time[0]);
         StringBuilder log=new StringBuilder();
         String result=EcmTrial.run(new EcmTrial.Port(){
             int alt;
@@ -92,15 +95,18 @@ public class DhcpTest {
 
     @Test public void offerOnlyNeverRequestsLease(){
         java.util.List<byte[]> packets=new java.util.ArrayList<>();
+        long[] time={0};
         Dhcp check=new Dhcp((buf,t)->{
+            time[0]+=t*1000000L;
             byte[] frame=reply(packets.get(0));
             frame[6]=2;
             System.arraycopy(frame,0,buf,0,frame.length);
             return frame.length;
         },q->{packets.add(q);return q.length;},
-            new CableRun(CableRun.Mode.OFFER,stage->{}),null,System::nanoTime);
+            new CableRun(CableRun.Mode.OFFER,stage->{}),null,()->time[0]);
         assertTrue(check.read(new byte[2048],5000)>0);
         assertTrue(check.summary().contains("10.0.0.88"));
+        assertTrue(check.summary().contains("Аренда не запрошена"));
         assertEquals(1,packets.size());
         assertEquals(1,packets.get(0)[284]);
     }
@@ -109,7 +115,9 @@ public class DhcpTest {
         for(int third:new int[]{80,128}){
             byte[][] sent=new byte[1][];
             byte[] mac={2,1,2,3,4,5};
+            long[] time={0};
             Dhcp probe=new Dhcp((buf,t)->{
+                time[0]+=t*1000000L;
                 byte[] b=reply(sent[0]);
                 b[58]=100;b[59]=85;b[60]=(byte)third;b[61]=4;
                 b[295]=-128;
@@ -119,12 +127,67 @@ public class DhcpTest {
                 return b.length;
             },q->{assertNull(sent[0]);sent[0]=q;assertEquals(1,q[284]);
                 assertArrayEquals(mac,java.util.Arrays.copyOfRange(q,70,76));return q.length;},
-                new CableRun(CableRun.Mode.OPERATOR,s->{}),mac,System::nanoTime);
+                new CableRun(CableRun.Mode.OPERATOR,s->{}),mac,()->time[0]);
             assertTrue(probe.read(new byte[1500],5000)>0);
-            assertTrue(probe.summary().contains("МТС"));
-            assertTrue(probe.summary().contains("Шлюз 0.0.0.0"));
+            assertTrue(probe.summary().contains("100.85."+third+".4"));
+            assertTrue(probe.summary().contains("шлюз 0.0.0.0"));
             assertTrue(probe.summary().contains("Ретранслятор 10.0.0.1"));
+            assertEquals(1,probe.collected().size());
         }
+    }
+
+    @Test public void collectsDistinctOffers(){
+        long[] time={0};
+        int[] n={0};
+        byte[][] sent=new byte[1][];
+        Dhcp probe=new Dhcp((buf,t)->{
+            time[0]+=t*1000000L;
+            if(n[0]>=3)return -1;
+            byte[] b=reply(sent[0]);
+            b[61]=(byte)(88+n[0]);
+            b[11]=(byte)(2+n[0]);
+            n[0]++;
+            System.arraycopy(b,0,buf,0,b.length);
+            return b.length;
+        },q->{sent[0]=q;return q.length;},
+            new CableRun(CableRun.Mode.OFFER,s->{}),null,()->time[0]);
+        probe.read(new byte[2048],5000);
+        assertEquals(3,probe.collected().size());
+        assertTrue(probe.summary().contains("10.0.0.88"));
+        assertTrue(probe.summary().contains("10.0.0.90"));
+        assertTrue(probe.summary().contains("обнаружено предложений 3"));
+    }
+
+    @Test public void duplicateOffersCountedOnce(){
+        long[] time={0};
+        byte[][] sent=new byte[1][];
+        Dhcp probe=new Dhcp((buf,t)->{
+            time[0]+=t*1000000L;
+            byte[] b=reply(sent[0]);
+            System.arraycopy(b,0,buf,0,b.length);
+            return b.length;
+        },q->{sent[0]=q;return q.length;},
+            new CableRun(CableRun.Mode.OFFER,s->{}),null,()->time[0]);
+        probe.read(new byte[2048],5000);
+        assertEquals(1,probe.collected().size());
+        assertTrue(probe.collected().get(0).count>1);
+        assertTrue(probe.summary().contains("обнаружено предложений 1"));
+    }
+
+    @Test public void ignoresForeignTransaction(){
+        long[] time={0};
+        byte[][] sent=new byte[1][];
+        Dhcp probe=new Dhcp((buf,t)->{
+            time[0]+=t*1000000L;
+            byte[] b=reply(sent[0]);
+            b[46]^=1;
+            System.arraycopy(b,0,buf,0,b.length);
+            return b.length;
+        },q->{sent[0]=q;return q.length;},
+            new CableRun(CableRun.Mode.OFFER,s->{}),null,()->time[0]);
+        assertEquals(0,probe.read(new byte[2048],5000));
+        assertTrue(probe.collected().isEmpty());
+        assertTrue(probe.summary().contains("не получено"));
     }
 
     @Test public void operatorRetriesOnce(){
@@ -135,7 +198,7 @@ public class DhcpTest {
             new CableRun(CableRun.Mode.OPERATOR,s->{}),null,()->time[0]);
         assertEquals(0,probe.read(new byte[1500],5000));
         assertEquals(2,count[0]);
-        assertTrue(probe.summary().contains("не определён"));
+        assertTrue(probe.summary().contains("не получено"));
     }
 
     private String session(int scenario){
@@ -195,6 +258,7 @@ public class DhcpTest {
             probe.read(new byte[2048],5000);
             assertArrayEquals(mac,java.util.Arrays.copyOfRange(sent[0],6,12));
             assertTrue(probe.summary().contains("42 мс"));
+            assertTrue(probe.summary().contains("Аренда не запрошена"));
         }
     }
 }

@@ -530,6 +530,10 @@ public final class MainActivity extends Activity {
         box.addView(line,lp);
         resultLabels.put(key,label(box,"",13));
         markResult(key);
+        if(info.contains("Оператор · ") || info.startsWith("DHCP · обнаружено") || info.startsWith("PPPoE · обнаружено")){
+            showScanResult(box,info);
+            return;
+        }
         for(String item:info.split("\n")){
             if(OperatorBadge.render(box,item,dark,false))continue;
             String[] pair=item.split(" ",2);
@@ -550,6 +554,78 @@ public final class MainActivity extends Activity {
             }
             else if(item.equals("DHCPRELEASE передан в USB."))label(box,"Запрос на возврат адреса отправлен через USB.",13);
             else label(box,item,15);
+        }
+    }
+
+    private void showScanResult(LinearLayout box,String info){
+        String title=null,confidence=null,reason=null,link=null;
+        java.util.List<String> dhcp=new java.util.ArrayList<>(),ppp=new java.util.ArrayList<>();
+        java.util.List<String> details=new java.util.ArrayList<>();
+        int dhcpCount=0,pppCount=0;
+        for(String item:info.split("\n")){
+            if(item.startsWith("Оператор · "))title=item.substring("Оператор · ".length());
+            else if(item.startsWith("Уверенность · "))confidence=item.substring("Уверенность · ".length());
+            else if(item.startsWith("Признаки · "))reason=item.substring("Признаки · ".length());
+            else if(item.startsWith("Физическое подключение · "))link=item.substring("Физическое подключение · ".length());
+            else if(item.startsWith("DHCP · обнаружено предложений ")){
+                try{dhcpCount=Integer.parseInt(item.substring("DHCP · обнаружено предложений ".length()).trim());}
+                catch(NumberFormatException ignored){}
+            }else if(item.startsWith("DHCP-предложение · ")){
+                String[] parts=item.split(" · ");
+                dhcp.add(parts.length>1?parts[1]:item);
+                details.add(item);
+            }else if(item.startsWith("PPPoE · обнаружено концентраторов ")){
+                try{pppCount=Integer.parseInt(item.substring("PPPoE · обнаружено концентраторов ".length()).trim());}
+                catch(NumberFormatException ignored){}
+            }else if(item.startsWith("PPPoE-концентратор · ")){
+                String[] parts=item.split(" · ");
+                ppp.add(parts.length>1?parts[1]:item);
+                details.add(item);
+            }else if(item.startsWith("Концентратор отсутствует") || item.startsWith("Возможно, ")
+                    || item.startsWith("Нет совпадения") || item.startsWith("Несколько совпадений")
+                    || item.startsWith("Кадров ") || item.startsWith("Ретранслятор ")
+                    || item.startsWith("Сервис · ") || item.startsWith("Окно проверки"))
+                details.add(item);
+            else if(!item.equals("Аренда не запрошена.") && !item.equals("Сеанс не открывался.")
+                    && !item.equals("Аренда не запрашивалась. Сеанс PPPoE не открывался.")
+                    && !item.startsWith("Подходящего предложения") && !item.startsWith("За время проверки")
+                    && !item.startsWith("DHCP · нет") && !item.startsWith("PPPoE · нет"))
+                details.add(item);
+        }
+        if(title!=null){
+            TextView name=label(box,title,20);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            if(confidence!=null)label(box,confidence.substring(0,1).toUpperCase()+confidence.substring(1)+" уверенность",14).setTextColor(accent);
+            if(reason!=null)label(box,reason,13);
+        }
+        if(dhcpCount>0 || info.contains("DHCP ·")){
+            label(box,dhcpCount>0?"DHCP — обнаружено "+dhcpCount+" "+(dhcpCount==1?"предложение":dhcpCount<5?"предложения":"предложений"):
+                "DHCP — ответа нет",16).setTypeface(Typeface.DEFAULT_BOLD);
+            if(dhcp.isEmpty())label(box,"Отсутствие ответа DHCP не означает неисправность линии.",13);
+            for(String ip:dhcp)label(box,"•  "+ip,15);
+        }
+        if(pppCount>0 || info.contains("PPPoE ·")){
+            label(box,pppCount>0?"PPPoE — обнаружены концентраторы":"PPPoE — ответа нет",16).setTypeface(Typeface.DEFAULT_BOLD);
+            if(ppp.isEmpty())label(box,"На этой линии могут отвечать не все концентраторы оператора.",13);
+            for(String ac:ppp)label(box,"•  "+ac,15);
+        }
+        if(link!=null){
+            label(box,"Физическое подключение",16).setTypeface(Typeface.DEFAULT_BOLD);
+            for(String part:link.split(" · "))label(box,"•  "+part,15);
+        }
+        if(!details.isEmpty()){
+            Button toggle=button(box,"Подробности  ▾",null);
+            toggle.setBackgroundColor(Color.TRANSPARENT);
+            LinearLayout extra=new LinearLayout(this);
+            extra.setOrientation(LinearLayout.VERTICAL);
+            extra.setVisibility(View.GONE);
+            box.addView(extra);
+            for(String line:details)label(extra,line,13);
+            toggle.setOnClickListener(v->{
+                boolean open=extra.getVisibility()!=View.VISIBLE;
+                extra.setVisibility(open?View.VISIBLE:View.GONE);
+                toggle.setText(open?"Скрыть подробности  ▴":"Подробности  ▾");
+            });
         }
     }
 
@@ -799,6 +875,7 @@ public final class MainActivity extends Activity {
             String status=AdapterLink.read(id(d),rev,active,active==2 && EcmTrial.union(raw),
                     (type,req,val,idx,buf,ms)->c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
             link.append(status);
+            if(run!=null)run.link=status;
             if(run!=null && status.equals(RtlLink.DOWN)){
                 verdict.append("Нет линка. Подключите кабель и дождитесь согласования скорости.");
                 out.append(verdict);
@@ -873,8 +950,10 @@ public final class MainActivity extends Activity {
             out.append(mac!=null?"MAC из ECM\n":"Временный MAC\n");
             test=(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
                 run.mode==CableRun.Mode.STATIC?run.profile.check(source,sink,run,mac):new Dhcp(source,sink,run,mac,System::nanoTime);
-            if(run.mode==CableRun.Mode.OPERATOR)
-                test=EcmTrace.combined(test,new PppoeDiscovery(source,sink,run,mac,System::nanoTime),run);
+            if(run.mode==CableRun.Mode.OPERATOR){
+                Dhcp dhcp=(Dhcp)test;
+                test=new OperatorScan(dhcp,new PppoeDiscovery(source,sink,run,mac,System::nanoTime),run);
+            }
         } else if(task==Task.PC) test=new LanMarker(source,sink);
         EcmTrial.Input selected=test;
         if(selected!=null && run!=null)test=new EcmTrial.Input(){
