@@ -115,6 +115,8 @@ public class PppSessionTest {
         String report=EcmTrial.run(port,new StringBuilder(),discovery);
         assertTrue(report,report.contains("10.0.0.9"));
         assertTrue(report.contains("3 из 3"));
+        assertTrue(report.contains("Концентратор · AC"));
+        assertTrue(report.contains("Длительность"));
         assertEquals(1,auth);assertEquals(1,closed[0]);assertEquals(0,port.alt);assertEquals(1,port.releases);
     }
 }

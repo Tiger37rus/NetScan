@@ -59,11 +59,47 @@ public class OperatorMatchTest {
             Arrays.asList(dhcp),
             Arrays.asList(ac("RDP",dhcp.mac,3)));
         assertEquals("высокая",v.confidence);
-        assertTrue(v.reason.contains("связанные")||v.reason.contains("одного узла"));
+        assertTrue(v.reason.contains("связанные признаки одного узла"));
+        assertFalse(v.reason.contains("связанные признаки 1"));
         assertTrue(v.reason.contains("не доказывает оператора"));
         String pairs=OperatorMatch.pairs(Arrays.asList(dhcp),Arrays.asList(ac("RDP",dhcp.mac,3)));
         assertTrue(pairs.contains(dhcp.mac));
         assertTrue(pairs.contains("RDP"));
+    }
+    @Test public void severalPairedNodesUseCount(){
+        Dhcp.Seen first=offer("100.85.29.196",196,1);
+        Dhcp.Seen second=offerFrom("100.85.128.10",10,2);
+        OperatorMatch.Verdict v=OperatorMatch.evaluate(book(),
+            Arrays.asList(first,second),
+            Arrays.asList(ac("RDP",first.mac,1),ac("BRAS-37-000-2",second.mac,1)));
+        assertNotEquals(first.mac,second.mac);
+        assertTrue(v.reason,v.reason.contains("связанные признаки 2 узлов"));
+        assertFalse(v.reason.contains("одного узла"));
+    }
+    private Dhcp.Seen offerFrom(String ip,int last,int macLast){
+        long[] time={0};
+        byte[][] sent=new byte[1][];
+        Dhcp collect=new Dhcp((buf,t)->{
+            time[0]+=t*1000000L;
+            byte[] b=sent[0].clone();
+            b[11]=(byte)macLast;b[29]=1;b[26]=10;
+            Dhcp.put(b,24,0);
+            Dhcp.put(b,24,~Dhcp.sum(b,14,20,0));
+            Dhcp.put(b,34,67);Dhcp.put(b,36,68);
+            b[42]=2;
+            String[] p=ip.split("\\.");
+            b[58]=(byte)Integer.parseInt(p[0]);
+            b[59]=(byte)Integer.parseInt(p[1]);
+            b[60]=(byte)Integer.parseInt(p[2]);
+            b[61]=(byte)last;
+            byte[] options={53,1,2,54,4,100,85,(byte)128,1,1,4,-1,-1,-128,0,3,4,10,0,0,1,6,4,1,1,1,1,-1};
+            System.arraycopy(options,0,b,282,options.length);
+            System.arraycopy(b,0,buf,0,b.length);
+            return b.length;
+        },req->{sent[0]=req;return req.length;},new CableRun(CableRun.Mode.OFFER,s->{}),null,()->time[0]);
+        collect.read(new byte[2048],300);
+        assertFalse(collect.collected().isEmpty());
+        return collect.collected().get(0);
     }
     @Test public void macAloneDoesNotAssignOperator(){
         OperatorMatch.Verdict v=OperatorMatch.evaluate(new OperatorBook(3),

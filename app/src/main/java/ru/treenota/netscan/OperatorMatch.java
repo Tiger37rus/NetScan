@@ -78,7 +78,7 @@ final class OperatorMatch {
         }else if(related || (dhcpFamily && acHit)){
             confidence="высокая";
             reason=related
-                ?"Совпали связанные признаки одного узла: "+String.join(", ",signs)+". Подсеть, DHCP-сервер и AC-Name этого узла не считаются независимыми."
+                ?"Совпали связанные признаки "+(paired.size()==1?"одного узла":paired.size()+" узлов")+": "+String.join(", ",signs)+". Подсеть, DHCP-сервер и AC-Name одного и того же узла не считаются независимыми."
                 :"Совпали DHCP и AC-Name: "+String.join(", ",signs)+".";
         }else if(acHit){
             confidence="средняя";

@@ -45,6 +45,7 @@ final class Lcp {
         send(1,id,options());
     }
     String method(){return method;}
+    int mru(){return mru;}
     boolean done(){return localAck && remoteAck && failure==null;}
     String report(){
         String status=done()?"LCP согласован · MRU "+mru+" Б":

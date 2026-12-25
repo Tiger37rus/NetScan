@@ -8,13 +8,16 @@ final class PppPing {
     private long started,total;
     private int count,replies;
     private boolean waiting;
-    PppPing(byte[] peer,int sid,Ipcp ip){
+    PppPing(byte[] peer,int sid,Ipcp ip){this(peer,sid,ip,ip.remote,"узла PPP");}
+    private final String title;
+    PppPing(byte[] peer,int sid,Ipcp ip,byte[] dest,String title){
+        this.title=title;
         System.arraycopy(peer,0,frame,0,12);
         put(frame,12,0x8864);frame[14]=0x11;put(frame,16,sid);
         put(frame,18,46);put(frame,20,0x0021);
         frame[22]=0x45;put(frame,24,44);frame[30]=1;frame[31]=1;
         System.arraycopy(ip.local,0,frame,34,4);
-        System.arraycopy(ip.remote,0,frame,38,4);
+        System.arraycopy(dest,0,frame,38,4);
         put(frame,32,~sum(frame,22,20,0));
         frame[42]=8;
         byte[] nonce=new byte[16];new SecureRandom().nextBytes(nonce);
@@ -39,7 +42,7 @@ final class PppPing {
         waiting=false;replies++;total+=now-started;
     }
     String report(){
-        return "Ping узла PPP · "+replies+" из 3"+(replies==0?" · ICMP может быть ограничен":
+        return "Ping "+title+" · "+replies+" из 3"+(replies==0?" · ICMP может быть ограничен":
             String.format(java.util.Locale.ROOT," · %.1f мс",total/(replies*1000000.0)));
     }
 }

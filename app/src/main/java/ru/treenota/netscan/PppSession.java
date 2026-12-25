@@ -15,6 +15,8 @@ final class PppSession {
     final int sid;
     final Ipcp ip=new Ipcp();
     boolean remote;
+    String concentrator="";
+    int mru=1492;
     PppSession(CableRun run,EcmTrial.Input input,LanMarker.Output output,LongSupplier clock,byte[] peer,int sid){
         this.run=run;this.input=input;this.output=output;this.clock=clock;this.peer=peer;this.sid=sid;
     }
@@ -32,7 +34,13 @@ final class PppSession {
             if(protocol==PAP || protocol==CHAP){Arrays.fill(frame,(byte)0);Arrays.fill(data,(byte)0);}
         }
     }
-    private String status(){return "PPPoE · подключено в NetScan\n"+ip.report();}
+    private String status(long seconds){
+        long min=seconds/60,sec=seconds%60;
+        String who=concentrator==null||concentrator.isEmpty()?"не указан":concentrator;
+        return "PPPoE · подключено в NetScan\nКонцентратор · "+who
+            +"\nДлительность · "+min+":"+(sec<10?"0":"")+sec
+            +"\n"+ip.report()+"\nMTU/MRU · "+mru+" Б\nИнтернет Android не переключён.";
+    }
     String connect(byte[] b,String method){
         boolean pap="PAP".equals(method);
         if(run.login==null)return "Выберите профиль PPPoE.";
@@ -43,7 +51,9 @@ final class PppSession {
         int identifier=-1,tries=0,errors=0,echoId=0,misses=0;
         boolean authorized=false,online=false;
         PppPing ping=null;
+        PppDns dns=null;
         String lastPing="";
+        long onlineAt=0,shown=-1;
         if(pap){identifier=1;send(PAP,1,identifier,run.login.pap());}
         try{
             while(!run.cancelled()){
@@ -57,14 +67,37 @@ final class PppSession {
                     echoId=(echoId+1)&255;
                     send(LCP,9,echoId,new byte[4]);misses++;echoAt=now+15*SECOND;
                 }
-                if(online && ping==null && run.takePing() && Ipcp.valid(ip.remote)){
-                    run.ready=false;
-                    run.stage(status()+"\nПроверяем узел PPP…");
-                    ping=new PppPing(peer,sid,ip);
+                if(online && ping==null && dns==null){
+                    CableRun.Probe ask=run.takeProbe();
+                    long elapsed=(now-onlineAt)/SECOND;
+                    if(ask==CableRun.Probe.HTTPS){
+                        lastPing="\nПроверка HTTPS внутри PPPoE пока недоступна: собственный TCP не реализован, а сокет Android мог бы уйти через Wi-Fi.";
+                        run.stage(status(elapsed)+lastPing);
+                    }else if(ask==CableRun.Probe.DNS){
+                        if(Ipcp.valid(ip.dns1)||Ipcp.valid(ip.dns2)){
+                            run.ready=false;run.stage(status(elapsed)+"\nПроверяем DNS через PPPoE…");
+                            dns=new PppDns(peer,sid,ip);
+                        }else{
+                            lastPing="\nDNS через PPPoE недоступен: провайдер не выдал адрес DNS.";
+                            run.stage(status(elapsed)+lastPing);
+                        }
+                    }else if((ask==CableRun.Probe.PEER && Ipcp.valid(ip.remote)) || ask==CableRun.Probe.EXTERNAL){
+                        run.ready=false;
+                        boolean external=ask==CableRun.Probe.EXTERNAL;
+                        run.stage(status(elapsed)+(external?"\nПроверяем внешний IP через PPPoE…":"\nПроверяем узел PPP…"));
+                        ping=external?new PppPing(peer,sid,ip,new byte[]{1,1,1,1},"внешнего IP 1.1.1.1"):new PppPing(peer,sid,ip);
+                    }else if(elapsed!=shown){
+                        shown=elapsed;
+                        run.stage(status(elapsed)+lastPing);
+                    }
+                }
+                if(dns!=null && dns.tick(now,output)){
+                    lastPing="\n"+dns.report();
+                    run.ready=true;run.stage(status((now-onlineAt)/SECOND)+lastPing);dns=null;
                 }
                 if(ping!=null && ping.tick(now,output)){
                     lastPing="\n"+ping.report();
-                    run.ready=true;run.stage(status()+lastPing);ping=null;
+                    run.ready=true;run.stage(status((now-onlineAt)/SECOND)+lastPing);ping=null;
                 }
                 int n=input.read(b,200);
                 if(run.cancelled())break;
@@ -78,6 +111,7 @@ final class PppSession {
                 if(word(b,12)!=0x8864 || b[15]!=0 || word(b,18)<6)continue;
                 if(word(b,20)==0x21){
                     if(ping!=null)ping.receive(b,n,clock.getAsLong());
+                    if(dns!=null)dns.receive(b,n);
                     continue;
                 }
                 int proto=word(b,20),code=b[22]&255,id=b[23]&255,end=22+word(b,24);
@@ -123,12 +157,12 @@ final class PppSession {
                     if(previous!=ip.id){tries=0;retry=now;}
                 }
                 if(!online && ip.open()){
-                    online=true;echoAt=clock.getAsLong()+15*SECOND;
+                    online=true;onlineAt=clock.getAsLong();echoAt=onlineAt+15*SECOND;
                     run.ready=Ipcp.valid(ip.remote) && !Arrays.equals(ip.remote,ip.local);
-                    run.stage(status()+"\nИнтернет Android не переключён.");
+                    run.stage(status(0));
                 }
             }
-            return online?"Сеанс завершён.\n"+ip.report()+lastPing:"Подключение отменено.";
+            return online?"Сеанс завершён.\n"+status((clock.getAsLong()-onlineAt)/SECOND)+lastPing:"Подключение отменено.";
         }finally{run.ready=false;run.login.clear();}
     }
 }

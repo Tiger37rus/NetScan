@@ -124,6 +124,9 @@ final class PppoeTrial {
                     info=lcp.report();
                     if(lcp.done() && run.mode==CableRun.Mode.ONLINE){
                         PppSession session=new PppSession(run,input,output,clock,r,sid);
+                        session.concentrator=run.chosenName==null||run.chosenName.isEmpty()?
+                            (run.target==null?"":run.target.ac):run.chosenName;
+                        session.mru=lcp.mru();
                         info+="\n"+session.connect(b,lcp.method());
                         remote=session.remote;
                         if(remote)return info;

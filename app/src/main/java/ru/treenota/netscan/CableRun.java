@@ -12,12 +12,18 @@ final class CableRun {
     final StaticProfile profile;
     private final Consumer<String> progress;
     private volatile boolean cancelled;
-    private final java.util.concurrent.atomic.AtomicBoolean ping=new java.util.concurrent.atomic.AtomicBoolean();
     volatile boolean ready;
     volatile String lastStage="";
     volatile String link="";
-    void requestPing(){if(ready && !cancelled)ping.set(true);}
-    boolean takePing(){return ping.getAndSet(false);}
+    PppTarget target;
+    String chosenName="";
+    java.util.List<PppoeDiscovery.Seen> discovered=java.util.List.of();
+    enum Probe { NONE, PEER, EXTERNAL, DNS, HTTPS }
+    private volatile Probe probe=Probe.NONE;
+    void requestPing(){request(Probe.PEER);}
+    void request(Probe next){if(ready && !cancelled && next!=null)probe=next;}
+    Probe takeProbe(){Probe next=probe;probe=Probe.NONE;return next;}
+    boolean takePing(){return takeProbe()==Probe.PEER;}
 
     CableRun(Mode mode, Consumer<String> progress) {
         this(mode,progress,null);

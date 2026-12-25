@@ -23,6 +23,7 @@ final class PppoeProfiles {
     }
     void show(){
         List<String> names=new ArrayList<>(prefs.getAll().keySet());
+        names.remove("preferred");
         Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
         List<String> rows=new ArrayList<>();
         if(probe!=null)rows.add("Проверить линию без профиля");
@@ -62,17 +63,19 @@ final class PppoeProfiles {
         form.setPadding(pad,pad/2,pad,0);
         form.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         scroll.addView(form);
-        String[] labels={"Название профиля","Логин","Пароль","Имя сервиса (необязательно)"};
-        EditText[] fields=new EditText[4];
+        String saved=prefs.getString("preferred","");
+        String[] preferred=saved.split("\n",-1);
+        String[] labels={"Название профиля","Логин","Пароль","Имя сервиса (необязательно)","Предпочтительный AC-Name","MAC концентратора (необязательно)"};
+        EditText[] fields=new EditText[6];
         CheckBox remember=new CheckBox(host);
         remember.setText("Сохранить пароль на этом устройстве");
         remember.setChecked(!data[1].isEmpty());
-        for(int i=0;i<4;i++){
+        for(int i=0;i<6;i++){
             TextView label=new TextView(host);label.setText(labels[i]);form.addView(label);
             EditText f=fields[i]=new EditText(host);
             f.setSingleLine();f.setSaveEnabled(false);
             f.setInputType(InputType.TYPE_CLASS_TEXT | (i==2?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-            f.setText(i==0?old:data[i-1]);form.addView(f);
+            f.setText(i==0?old:i<4?data[i-1]:preferred.length>i-4?preferred[i-4]:"");form.addView(f);
             if(i==2)form.addView(remember);
         }
         TextView info=new TextView(host);
@@ -102,6 +105,13 @@ final class PppoeProfiles {
                 if(service.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>255){
                     fields[3].setError("До 255 байт");return;
                 }
+                String ac=fields[4].getText().toString().trim();
+                String mac=fields[5].getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+                if(ac.length()>96){fields[4].setError("До 96 символов");return;}
+                if(!mac.isEmpty() && !mac.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}")){
+                    fields[5].setError("Формат aa:bb:cc:dd:ee:ff");return;
+                }
+                prefs.edit().putString("preferred",ac+"\n"+mac).apply();
                 CheckBox pap=new CheckBox(host);
                 pap.setText("Разрешить PAP для этого входа. Пароль передаётся открытым текстом.");
                 new AlertDialog.Builder(host).setTitle("Войти в сеть PPPoE?")
@@ -122,9 +132,16 @@ final class PppoeProfiles {
                 String login=fields[1].getText().toString().trim();
                 String pass=remember.isChecked()?fields[2].getText().toString():"";
                 String service=fields[3].getText().toString().trim();
+                String ac=fields[4].getText().toString().trim();
+                String mac=fields[5].getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
                 if(service.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>255){
                     fields[3].setError("До 255 байт");return;
                 }
+                if(ac.length()>96){fields[4].setError("До 96 символов");return;}
+                if(!mac.isEmpty() && !mac.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}")){
+                    fields[5].setError("Формат aa:bb:cc:dd:ee:ff");return;
+                }
+                prefs.edit().putString("preferred",ac+"\n"+mac).apply();
                 if(id==DialogInterface.BUTTON_NEUTRAL){dialog.dismiss();probe.accept(service);return;}
                 if(name.isEmpty() || name.length()>48){fields[0].setError("От 1 до 48 символов");return;}
                 if(!name.equals(old) && prefs.contains(name)){fields[0].setError("Название занято");return;}

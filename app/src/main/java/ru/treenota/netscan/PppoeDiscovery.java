@@ -28,6 +28,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
     private final LongSupplier clock;
     private String result;
     private final List<Seen> found=new ArrayList<>();
+    private final Map<String,byte[]> frames=new LinkedHashMap<>();
 
     PppoeDiscovery(EcmTrial.Input input,LanMarker.Output output,CableRun run,byte[] mac,LongSupplier clock){
         this.input=input; this.output=output; this.run=run; this.mac=mac; this.clock=clock;
@@ -122,11 +123,32 @@ final class PppoeDiscovery implements EcmTrial.Input {
         return run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.OPERATOR;
     }
 
-    private void remember(Seen seen){
+    private void remember(Seen seen,byte[] frame,int n){
         for(Seen old:found){
             if(old.mac.equals(seen.mac)){old.count++;return;}
         }
         found.add(seen);
+        frames.put(seen.mac,Arrays.copyOf(frame,n));
+    }
+    private boolean selective(){
+        return run.target!=null && run.target.mode!=PppTarget.Mode.AUTO
+            && (run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.SESSION);
+    }
+    private String openChosen(byte[] buffer,byte[] q){
+        run.discovered=new ArrayList<>(found);
+        PppTarget.Decision decision=PppTarget.choose(found,run.target);
+        if(decision.blocked || decision.chosen==null){
+            return decision.notice+"\nСеанс не открывался.";
+        }
+        byte[] frame=frames.get(decision.chosen.mac);
+        if(frame==null)return "Не удалось сохранить ответ выбранного концентратора.";
+        System.arraycopy(frame,0,buffer,0,Math.min(frame.length,buffer.length));
+        run.chosenName=decision.chosen.name.isEmpty()?decision.chosen.rawName:decision.chosen.name;
+        if(run.target!=null)run.target=new PppTarget(run.target.mode,run.chosenName,decision.chosen.mac);
+        String notice=decision.notice.isEmpty()?"":decision.notice+"\n";
+        return notice+offer(buffer,frame.length,q)+"\nВремя ожидания · "+decision.chosen.firstMs+" мс\n"
+            +(run.mode==CableRun.Mode.SESSION || run.mode==CableRun.Mode.ONLINE?
+                new PppoeTrial(input,output,run,clock).test(buffer,frame.length,q):"Сеанс не открывался.");
     }
 
     private String describe(){
@@ -157,7 +179,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
         byte[] q=request(mac,run.service);
         long start=clock.getAsLong();
         int errors=0,last=0;
-        boolean collecting=collect();
+        boolean collecting=collect() || selective();
         for(int attempt=0;attempt<2 && !run.cancelled();attempt++){
             run.stage(collecting?"Собираем ответы PPPoE · "+(attempt+1)+" из 2":"Ждём ответ PPPoE · "+(attempt+1)+" из 2");
             if(run.cancelled())break;
@@ -175,14 +197,21 @@ final class PppoeDiscovery implements EcmTrial.Input {
                 Seen seen=parse(b,n,q,(clock.getAsLong()-start)/1000000);
                 if(seen==null)continue;
                 last=n;
+                remember(seen,b,n);
                 if(!collecting){
+                    run.chosenName=seen.name.isEmpty()?seen.rawName:seen.name;
+                    run.discovered=new ArrayList<>(found);
                     result=offer(b,n,q)+"\nВремя ожидания · "+seen.firstMs+" мс\n";
                     result+=(run.mode==CableRun.Mode.SESSION || run.mode==CableRun.Mode.ONLINE)?
                         new PppoeTrial(input,output,run,clock).test(b,n,q):"Сеанс не открывался.";
                     return n;
                 }
-                remember(seen);
             }
+        }
+        run.discovered=new ArrayList<>(found);
+        if(selective() && !run.cancelled()){
+            result=openChosen(b,q);
+            return last;
         }
         if(run.cancelled()){
             result=found.isEmpty()?"Проверка остановлена.":describe()+"\nПроверка остановлена.";

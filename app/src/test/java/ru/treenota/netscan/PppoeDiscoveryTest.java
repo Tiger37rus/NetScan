@@ -76,6 +76,40 @@ public class PppoeDiscoveryTest {
         assertEquals(0,p.read(new byte[2048],5000));
         assertEquals(2,sends[0]);assertTrue(p.summary().contains("не получен"));
     }
+    @Test public void manualMissDoesNotOpenSession(){
+        long[] time={0};byte[][] sent={null};int[] padr={0};
+        CableRun online=new CableRun(CableRun.Mode.ONLINE,s->{});
+        online.target=new PppTarget(PppTarget.Mode.MANUAL,"AC1","02:01:02:03:04:08");
+        PppoeDiscovery p=new PppoeDiscovery((b,t)->{
+            time[0]+=t*1000000L;
+            if(sent[0]==null)return -1;
+            System.arraycopy(answer(sent[0]),0,b,0,60);return 60;
+        },q->{
+            if((q[15]&255)==0x19)padr[0]++;
+            sent[0]=q;return q.length;
+        },online,mac,()->time[0]);
+        p.read(new byte[2048],5000);
+        assertEquals(0,padr[0]);
+        assertTrue(p.summary().contains("Автоматическая замена не выполнялась"));
+        assertTrue(p.summary().contains("Сеанс не открывался"));
+    }
+    @Test public void preferredMissNotifiesAndKeepsWindow(){
+        long[] time={0};byte[][] sent={null};
+        CableRun online=new CableRun(CableRun.Mode.ONLINE,s->{});
+        online.login=new PppLogin("a","b",false);
+        online.target=new PppTarget(PppTarget.Mode.PREFERRED,"OTHER","02:01:02:03:04:09");
+        PppoeDiscovery p=new PppoeDiscovery((b,t)->{
+            time[0]+=t*1000000L;
+            if(sent[0]==null)return -1;
+            if((sent[0][15]&255)==9){
+                System.arraycopy(answer(sent[0]),0,b,0,60);return 60;
+            }
+            return -1;
+        },q->{sent[0]=q;return q.length;},online,mac,()->time[0]);
+        p.read(new byte[2048],5000);
+        assertTrue(p.summary().contains("Предпочтительный концентратор не ответил"));
+        assertTrue(time[0]>=2500000000L);
+    }
     @Test public void cancel(){
         run.cancel();
         PppoeDiscovery p=new PppoeDiscovery((b,t)->{throw new AssertionError();},

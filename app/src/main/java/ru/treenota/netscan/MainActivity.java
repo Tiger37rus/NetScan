@@ -35,11 +35,15 @@ public final class MainActivity extends Activity {
     private CableRun activeRun;
     private TextView progressText;
     private Button repeatPing;
+    private final java.util.ArrayList<Button> probeButtons=new java.util.ArrayList<>();
     private String lastPppDevice;
     private void displayStage(String stage){
         progressText.setText(stage);
         if(repeatPing!=null && activeRun!=null){
             repeatPing.setEnabled(activeRun.ready && !activeRun.cancelled());
+        }
+        for(Button probe:probeButtons){
+            probe.setEnabled(activeRun!=null && activeRun.ready && !activeRun.cancelled());
         }
     }
     private final java.util.Map<String,String> checkedAt=new java.util.HashMap<>();
@@ -346,6 +350,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() { polling=false; devices.removeCallbacks(poll); InstallPrompt.pause(this); super.onPause(); }
     protected void onDestroy() {
+        if(manualLogin!=null){manualLogin.clear();manualLogin=null;}
         if (registered) unregisterReceiver(receiver);
         super.onDestroy();
     }
@@ -457,8 +462,50 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Тест сеанса",(d,i)->read(device,Task.SESSION,null,service)).show();
     }
 
+    private UsbDevice manualDevice;
+    private String manualService;
+    private PppLogin manualLogin;
     private void openPppoe(UsbDevice device){
-        new PppoeProfiles(this,service->pppoeTest(device,service),(service,login)->read(device,Task.ONLINE,null,service,login)).show();
+        new PppoeProfiles(this,service->pppoeTest(device,service),(service,login)->choosePpp(device,service,login)).show();
+    }
+    private void choosePpp(UsbDevice device,String service,PppLogin login){
+        String[] pref=getSharedPreferences("pppoe_profiles",0).getString("preferred","\n").split("\n",-1);
+        String ac=pref.length>0?pref[0].trim():"";
+        String mac=pref.length>1?pref[1].trim():"";
+        String preferred=ac.isEmpty()?"Предпочтительный не задан":"Предпочтительный · "+ac+(mac.isEmpty()?"":" · "+mac);
+        new AlertDialog.Builder(this).setTitle("Выбор концентратора")
+            .setItems(new String[]{"Автоматически · первый ответивший",preferred,"Выбрать из списка"},(d,i)->{
+                if(i==2){manualDevice=device;manualService=service;manualLogin=login;read(device,Task.PPPOE,null,service);return;}
+                if(i==1 && ac.isEmpty()){
+                    Toast.makeText(this,"Сначала укажите AC-Name в профиле",Toast.LENGTH_LONG).show();
+                    login.clear();return;
+                }
+                read(device,Task.ONLINE,null,service,login,new PppTarget(i==0?PppTarget.Mode.AUTO:PppTarget.Mode.PREFERRED,ac,mac));
+            }).setNegativeButton("Отмена",(d,i)->login.clear())
+            .setOnCancelListener(d->login.clear()).show();
+    }
+    private void showManual(UsbDevice device,java.util.List<PppoeDiscovery.Seen> found){
+        PppLogin login=manualLogin;
+        String service=manualService;
+        manualLogin=null;manualDevice=null;manualService=null;
+        if(login==null)return;
+        if(found==null || found.isEmpty()){
+            login.clear();
+            Toast.makeText(this,"Концентраторы не ответили",Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] rows=new String[found.size()];
+        for(int i=0;i<found.size();i++){
+            PppoeDiscovery.Seen seen=found.get(i);
+            rows[i]=(seen.name.isEmpty()?seen.rawName:seen.name)+" · "+seen.mac;
+        }
+        new AlertDialog.Builder(this).setTitle("Выберите концентратор")
+            .setItems(rows,(d,i)->{
+                PppoeDiscovery.Seen seen=found.get(i);
+                read(device,Task.ONLINE,null,service,login,new PppTarget(PppTarget.Mode.MANUAL,
+                    seen.rawName.isEmpty()?seen.name:seen.rawName,seen.mac));
+            }).setNegativeButton("Отмена",(d,i)->login.clear())
+            .setOnCancelListener(d->login.clear()).show();
     }
 
     private void connection(UsbDevice device){
@@ -471,6 +518,7 @@ public final class MainActivity extends Activity {
     private void showProgress(){
         LinearLayout box=card(devices,surface);
         repeatPing=null;
+        probeButtons.clear();
         if(activeRun!=null && activeRun.profile!=null){
             StaticProfile p=activeRun.profile;
             label(box,p.name,22).setTypeface(Typeface.DEFAULT_BOLD);
@@ -489,11 +537,19 @@ public final class MainActivity extends Activity {
         progressText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if(activeRun!=null){
             if(activeRun.profile!=null || activeRun.mode==CableRun.Mode.ONLINE){
-                repeatPing=button(box,activeRun.mode==CableRun.Mode.ONLINE?"Ping узла PPP":"Повторить Ping шлюза",v->{
-                    v.setEnabled(false);
-                    if(activeRun!=null)activeRun.requestPing();
-                });
-                repeatPing.setEnabled(false);
+                if(activeRun.mode==CableRun.Mode.ONLINE){
+                    probeButtons.add(button(box,"Ping узла PPP",v->{if(activeRun!=null)activeRun.request(CableRun.Probe.PEER);}));
+                    probeButtons.add(button(box,"Ping внешнего IP",v->{if(activeRun!=null)activeRun.request(CableRun.Probe.EXTERNAL);}));
+                    probeButtons.add(button(box,"Проверить DNS",v->{if(activeRun!=null)activeRun.request(CableRun.Probe.DNS);}));
+                    probeButtons.add(button(box,"Проверить HTTPS",v->{if(activeRun!=null)activeRun.request(CableRun.Probe.HTTPS);}));
+                    for(Button probe:probeButtons)probe.setEnabled(false);
+                }else{
+                    repeatPing=button(box,"Повторить Ping шлюза",v->{
+                        v.setEnabled(false);
+                        if(activeRun!=null)activeRun.requestPing();
+                    });
+                    repeatPing.setEnabled(false);
+                }
             }
             if(!activeRun.lastStage.isEmpty())displayStage(activeRun.lastStage);
             button(box,activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
@@ -766,6 +822,9 @@ public final class MainActivity extends Activity {
     }
 
     private void read(UsbDevice d,Task task,StaticProfile profile,String service,PppLogin login){
+        read(d,task,profile,service,login,null);
+    }
+    private void read(UsbDevice d,Task task,StaticProfile profile,String service,PppLogin login,PppTarget target){
         if (busy || !present(d) || !usb.hasPermission(d)) {
             if(login!=null)login.clear();
             log("Обновите список и проверьте разрешение");
@@ -786,7 +845,7 @@ public final class MainActivity extends Activity {
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
                 displayStage(stage);
         }),profile,service);
-        if(run!=null)run.login=login;
+        if(run!=null){run.login=login;run.target=target;}
         activeRun=run;
         busy = true;
         scan();
@@ -798,6 +857,7 @@ public final class MainActivity extends Activity {
             try { inspect(d,task,out,verdict,run,link,token); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             finally {if(login!=null)login.clear();}
+            java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;
                 busy = false;
@@ -817,6 +877,11 @@ public final class MainActivity extends Activity {
                     log(detail);
                 }
                 scan();
+                if(manualLogin!=null && task==Task.PPPOE){
+                    if(token!=generation || !present(d)){
+                        manualLogin.clear();manualLogin=null;manualDevice=null;manualService=null;
+                    }else showManual(d,found);
+                }
             });
         });
     }
