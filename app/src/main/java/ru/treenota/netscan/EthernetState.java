@@ -7,15 +7,14 @@ import java.util.Map;
 final class EthernetState<K> {
     private final Map<K, String> visible = new LinkedHashMap<>();
 
-    private final Map<K,String> hints=new LinkedHashMap<>();
+    private final Map<K,java.util.function.Supplier<String>> hints=new LinkedHashMap<>();
     static String hint(byte[] ip,int prefix){
-        if(ip.length==4 && prefix==17 && ip[0]==100 && ip[1]==85 && (ip[2]&255)<128)
-            return "Возможно, МТС · Иваново\nНизкая уверенность. Совпали подсеть и маска одного замера.";
-        return "Оператор не определён. Нет совпадения в базе.";
+        return OperatorBook.current.ip(ip,prefix);
     }
-    void hints(K key,String value){if(visible.containsKey(key))hints.put(key,value);}
+    void hints(K key,String value){if(visible.containsKey(key))hints.put(key,()->value);}
+    void dynamicHints(K key,java.util.function.Supplier<String> supplier){hints.put(key,supplier);}
     String operatorInfo(){
-        return hints.isEmpty()?"Параметры IPv4 пока недоступны.":String.join("\n\n",hints.values());
+        return hints.isEmpty()?"Параметры IPv4 пока недоступны.":hints.values().stream().map(java.util.function.Supplier::get).collect(java.util.stream.Collectors.joining("\n\n"));
     }
 
     static boolean accepts(boolean ethernet, boolean nonVpn, boolean vpn, boolean wifi, boolean cellular) {

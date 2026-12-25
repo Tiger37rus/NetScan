@@ -66,6 +66,18 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
                 gateways.add(gateway.getHostAddress());
         }
         for (InetAddress server : properties.getDnsServers()) dns.add(server.getHostAddress());
+        state.dynamicHints(network,()->describe(properties));
+        state.update(network, properties.getInterfaceName(), ips, gateways, dns);
+        render();
+    }
+
+    @Override public void onLost(Network network) {
+        if (!active) return;
+        state.lost(network);
+        render();
+    }
+
+    private static String describe(LinkProperties properties){
         StringBuilder hints=new StringBuilder("По текущему адресу Android · ").append(properties.getInterfaceName());
         boolean found=false;
         for(LinkAddress a:properties.getLinkAddresses()){
@@ -76,15 +88,7 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
         if(!found)hints.append("\nНет адреса IPv4");
         if(android.os.Build.VERSION.SDK_INT>=30 && properties.getDhcpServerAddress()!=null)
             hints.append("\nDHCP-сервер ").append(properties.getDhcpServerAddress().getHostAddress());
-        state.hints(network,hints.toString());
-        state.update(network, properties.getInterfaceName(), ips, gateways, dns);
-        render();
-    }
-
-    @Override public void onLost(Network network) {
-        if (!active) return;
-        state.lost(network);
-        render();
+        return hints.toString();
     }
 
     String operatorInfo(){return state.operatorInfo();}

@@ -201,6 +201,7 @@ public final class MainActivity extends Activity {
 
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        OperatorSync.load(this);
         scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -253,6 +254,8 @@ public final class MainActivity extends Activity {
         label(tools,"NetScan",20);
         label(tools,BuildConfig.VERSION_NAME+"  ·  Сборка "+BuildConfig.VERSION_CODE,14).setTextColor(accent);
         action(tools,"Проверить обновления",true,v -> Updates.check(this,(Button)v));
+        TextView book=label(tools,OperatorBook.current.status(),14);
+        action(tools,"Синхронизировать базу операторов",true,v->OperatorSync.refresh(this,(Button)v,book));
         action(tools,"Обновить список адаптеров",true,v->{select(0);});
         Button toggle=button(tools,"Журнал диагностики  ▾",null);
         toggle.setBackgroundColor(Color.TRANSPARENT);

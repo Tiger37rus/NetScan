@@ -19,7 +19,7 @@ final class Updates {
     private static final String PACKAGE="ru.treenota.netscan";
     private static File temp(Activity a) { return new File(a.getCacheDir(),"verified-update.apk"); }
 
-    private static void get(String path,OutputStream out,long limit) throws IOException {
+    static void get(String path,OutputStream out,long limit) throws IOException {
         HttpURLConnection c=(HttpURLConnection)new URL(BASE+path).openConnection();
         c.setConnectTimeout(12000);
         c.setReadTimeout(30000);

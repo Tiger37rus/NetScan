@@ -83,7 +83,7 @@ final class Dhcp implements EcmTrial.Input {
         boolean direct;
         String text,relay;
         String operatorSummary(){
-            String hint=EthernetState.hint(address,Arrays.equals(mask,new byte[]{-1,-1,-128,0})?17:-1);
+            String hint=EthernetState.hint(address,OperatorBook.prefix(mask));
             return hint+"\n"+text+("0.0.0.0".equals(relay)?"":"\nРетранслятор "+relay);
         }
     }

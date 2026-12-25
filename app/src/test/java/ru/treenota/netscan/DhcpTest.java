@@ -121,7 +121,7 @@ public class DhcpTest {
                 assertArrayEquals(mac,java.util.Arrays.copyOfRange(q,70,76));return q.length;},
                 new CableRun(CableRun.Mode.OPERATOR,s->{}),mac,System::nanoTime);
             assertTrue(probe.read(new byte[1500],5000)>0);
-            assertEquals(third==80,probe.summary().contains("МТС"));
+            assertTrue(probe.summary().contains("МТС"));
             assertTrue(probe.summary().contains("Шлюз 0.0.0.0"));
             assertTrue(probe.summary().contains("Ретранслятор 10.0.0.1"));
         }

@@ -13,6 +13,17 @@ class Catalog(unittest.TestCase):
         self.addCleanup(mock.stop)
     def call(self,action,**kw):
         return m.handle(dict(action=action,**kw),io.BytesIO())
+    def test_group_round_trip(self):
+        r=self.call('operator_group',revision=0,index=-1,name='МТС',city='Иваново',
+                    cidrs=['100.85.0.0/17','100.85.128.0/17'],acs=['bras-1','bras-2'])
+        self.assertTrue(r['operatorGroups'])
+        self.assertEqual(len(r['operators']),4)
+        with self.assertRaises(ValueError):
+            self.call('operator_group',revision=1,index=0,name='МТС',city='Иваново',
+                      cidrs=['100.85.0.0/17','100.85.128.1/17'],acs=[])
+        env=dict(PATH_INFO='/netscan/apk/operators.json',REQUEST_METHOD='GET')
+        data=json.loads(b''.join(m.application(env,lambda *a:None)))
+        self.assertEqual(data,dict(schema=1,revision=1,operators=r['operators']))
     def seed(self,count):
         rows=[]
         for i in range(count,0,-1):
@@ -68,3 +79,19 @@ class Catalog(unittest.TestCase):
         self.assertEqual(len(d['pendingRemoval']),1)
         self.assertFalse(self.call('apk_prune',revision=[4,3,2])['pendingRemoval'])
         self.assertEqual(len(list(self.root.glob('*.apk'))),3)
+
+class Groups(unittest.TestCase):
+    def test_group(self):
+        state={}
+        a=dict(index=-1,name='МТС',city='Иваново',revision=0,cidrs=['100.85.0.0/17','100.85.128.0/17'],acs=['one','two'])
+        m.save_group(a,state)
+        self.assertEqual(len(state['operators']),4)
+        for changes in [dict(revision=0),dict(acs=['one','one']),dict(cidrs=['1.1.1.1/24']),dict(index=-1)]:
+            with self.assertRaises(ValueError):
+                m.save_group(dict(a,index=0,revision=1)|changes,state)
+            self.assertEqual(state['operatorRevision'],1)
+            self.assertEqual(len(state['operators']),4)
+        m.save_group(dict(a,index=0,revision=1,cidrs=[]),state)
+        self.assertEqual(len(state['operators']),2)
+        m.save_group(dict(index=0,revision=2,delete=True),state)
+        self.assertEqual(state['operators'],[])

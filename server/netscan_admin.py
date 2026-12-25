@@ -125,10 +125,37 @@ def cleanup(state):
     state['pendingRemoval']=remaining
     write(ROOT/'state.json',state)
 
+def save_group(a,state):
+    rev=state.get('operatorRevision',0)
+    require(type(a.get('revision')) is int and a['revision']==rev,'Список изменился. Обновите страницу.')
+    rows=state.get('operators',[])
+    index=a.get('index')
+    require(type(index) is int and -1<=index<len(rows))
+    def key(r):
+        return r['name'].strip().lower(),r['city'].strip().lower()
+    kept=[r for r in rows if index<0 or key(r)!=key(rows[index])]
+    if a.get('delete') is True:
+        require(index>=0)
+    else:
+        cidrs,acs=a.get('cidrs'),a.get('acs')
+        require(type(cidrs) is list and type(acs) is list and 0<len(cidrs)+len(acs)<=2000,
+                'Добавьте подсеть или имя концентратора.')
+        require(all(type(v) is str and v.strip() for v in cidrs+acs))
+        require(all(type(a.get(k)) is str for k in ('name','city')))
+        require(all(key(r)!=key(a) for r in kept),'Оператор уже есть в этом городе. Откройте его карточку.')
+        staging={'operators':kept}
+        for k,values in [('cidr',cidrs),('ac',acs)]:
+            for v in values:
+                operator_change(dict(action='operator_save',revision=staging.get('operatorRevision',0),
+                                     index=-1,name=a['name'],city=a['city'],**{k:v}),staging)
+    state.update(operators=kept,operatorRevision=rev+1)
+
 def handle(a, stream):
     state = load()
     op, draft, current = a['action'], state['apkDraft'], state['apk']
-    if op in ('operator_save','operator_delete'):
+    if op=='operator_group':
+        save_group(a,state)
+    elif op in ('operator_save','operator_delete'):
         operator_change(a,state)
     elif op=='apk_prune':
         require(a.get('revision')==[v['version'] for v in state['apkHistory']], 'История изменилась.')
@@ -165,6 +192,7 @@ def handle(a, stream):
             cleanup(state)
     state.setdefault('operators',[])
     state.setdefault('operatorRevision',0)
+    state['operatorGroups']=True
     state['apkKeep']=3
     for row in state['apkHistory']:
         row['current'] = bool(state['apk'] and row['version']==state['apk']['version'])
@@ -203,7 +231,7 @@ if __name__=='__main__':
         with (ROOT/'lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
             buf=sys.stdin.buffer
-            request=json.loads(buf.readline(16384))
+            request=json.loads(buf.readline(1048576))
             result=handle(request,buf)
     except ValueError as exc:
         result=dict(ok=False,error=str(exc)[:160])

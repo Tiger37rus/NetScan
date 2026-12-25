@@ -4,7 +4,7 @@ from pathlib import Path
 
 BASE=Path(__file__).resolve().parents[2]
 HOST='treenota@62.173.154.77'
-FILES=('upgrade6.py',)
+FILES=('upgrade7.py',)
 def check(ok,why):
     if not ok: raise RuntimeError(why)
 def run(*a):
@@ -15,14 +15,14 @@ with tempfile.TemporaryDirectory(dir='/var/tmp') as tmp:
     data=Path(sys.argv[1]).read_bytes()
     if hashlib.sha256(data).hexdigest()!=sys.argv[2]: sys.exit('SHA256 mismatch')
     msg=Path(tmp)/'receipt'
-    msg.write_bytes(('NETSCAN-UPGRADE-V6:'+sys.argv[2]).encode('ascii'))
+    msg.write_bytes(('NETSCAN-UPGRADE-V7:'+sys.argv[2]).encode('ascii'))
     sig=Path(tmp)/'receipt.sig'
     sig.write_bytes(bytes.fromhex(sys.argv[3]))
     subprocess.run(['/usr/bin/openssl','pkeyutl','-verify','-pubin','-inkey','/etc/treenota-server-updates/release-public.pem','-rawin','-in',msg,'-sigfile',sig],check=True)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         if sorted(archive.namelist())!=sorted(EXPECTED): sys.exit('Unexpected package files')
         archive.extractall(tmp)
-    sys.exit(subprocess.call(['/usr/bin/python3','-IB','-u','upgrade6.py'],cwd=tmp))
+    sys.exit(subprocess.call(['/usr/bin/python3','-IB','-u','upgrade7.py'],cwd=tmp))
 """
 def remote_command(remote,sha,sig):
     check(re.fullmatch(r'/var/tmp/ns-stage\.[a-zA-Z0-9]{10}',remote) and re.fullmatch('[a-f0-9]{64}',sha),'Invalid parameters')
@@ -67,7 +67,7 @@ def main():
     rev=run('git','rev-parse','HEAD').decode()
     check(run('git','ls-remote','--exit-code','origin','refs/heads/main').split()[0].decode()==rev,'Update NetScan from main first')
     print('Upgrade NetScan on vps.treenota.ru. No APK upload. Enter sudo password only in this window.')
-    print('NetScan server 0.0.6 build 6 / Git',rev,flush=True)
+    print('NetScan server 0.0.7 build 7 / Git',rev,flush=True)
     opt=['-o','StrictHostKeyChecking=yes','-o','BatchMode=yes','-o','ConnectTimeout=15','-o','ServerAliveInterval=20']
     key=home/'.ssh/treenota-deploy'
     if key.is_file(): opt+=['-i',str(key),'-o','IdentitiesOnly=yes']
@@ -85,7 +85,7 @@ def main():
         sha=hashlib.sha256(bundle.read_bytes()).hexdigest()
         msg=Path(td)/'receipt'
         sig=Path(td)/'receipt.sig'
-        msg.write_bytes(('NETSCAN-UPGRADE-V6:'+sha).encode('ascii'))
+        msg.write_bytes(('NETSCAN-UPGRADE-V7:'+sha).encode('ascii'))
         run(openssl,'pkeyutl','-sign','-inkey',private,'-rawin','-in',msg,'-out',sig)
         run(openssl,'pkeyutl','-verify','-pubin','-inkey',public,'-rawin','-in',msg,'-sigfile',sig)
         check(sig.stat().st_size==64,'Expected Ed25519 signature')

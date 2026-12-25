@@ -56,7 +56,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
         if(!EcmAddress.unicast(src) || Arrays.equals(src,Arrays.copyOfRange(q,6,12)))return null;
         int end=20+word(b,18);
         if(end>n || end>1514)return null;
-        String name=null,service="";
+        String name=null,service="",rawName="";
         int size=word(q,22);
         boolean token=false,matched=false;
         for(int i=20;i<end;){
@@ -72,6 +72,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
             }else if(type==0x102){
                 if(name!=null)return null;
                 name=label(b,i,len);
+                rawName=new String(b,i,len,StandardCharsets.UTF_8).trim();
             }else if(type==0x101){
                 boolean same=len==size;
                 for(int j=0;same && j<len;j++)same=b[i+j]==q[24+j];
@@ -82,6 +83,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
         }
         if(!token || !matched || name==null)return null;
         return "Получен ответ PPPoE (PADO)\nКонцентратор · "+(name.isEmpty()?"имя не указано":name)
+            +(rawName.isEmpty()?"":"\n"+OperatorBook.current.ac(rawName))
             +(service.isEmpty()?"":"\nСервис · "+service);
     }
 

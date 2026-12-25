@@ -1,7 +1,7 @@
 import unittest,tempfile
 from unittest.mock import patch
 from pathlib import Path
-from deploy import upgrade6 as u
+from deploy import upgrade7 as u
 
 class Upgrade(unittest.TestCase):
     def setUp(self):

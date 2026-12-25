@@ -1,0 +1,71 @@
+package ru.treenota.netscan;
+
+import java.util.*;
+
+final class OperatorBook {
+    static volatile OperatorBook current=builtin();
+    final long revision;
+    private final Map<String,Set<String>> entries=new HashMap<>();
+    private final Set<String> names=new HashSet<>();
+    OperatorBook(long revision){this.revision=revision;}
+    private static OperatorBook builtin(){
+        OperatorBook b=new OperatorBook(-1);
+        for(String cidr:new String[]{"100.85.0.0/17","100.85.128.0/17"})
+            b.add("МТС","Иваново",cidr,"");
+        return b;
+    }
+    String status(){
+        return (revision<0?"Встроенная база":"База № "+revision)+" · Карточек: "+names.size();
+    }
+    static int bits(byte[] ip){
+        int n=0;
+        for(byte b:ip)n=n<<8|(b&255);
+        return n;
+    }
+    static int prefix(byte[] mask){
+        if(mask==null||mask.length!=4)return -1;
+        int n=bits(mask),p=Integer.bitCount(n);
+        return p>0 && n==(-1<<(32-p))?p:-1;
+    }
+    void add(String name,String city,String cidr,String ac){
+        String title=name+(city.isEmpty()?"":" · "+city);
+        if(name.trim().isEmpty()||name.length()>128||city.length()>128||ac.length()>192||
+            (cidr.isEmpty()&&ac.isEmpty())||(title+ac).matches("(?s).*\\p{Cc}.*"))throw new IllegalArgumentException();
+        if(!cidr.isEmpty()){
+            String[] parts=cidr.split("[./]",-1);
+            if(parts.length!=5)throw new IllegalArgumentException();
+            byte[] ip=new byte[4];
+            for(int i=0;i<4;i++){
+                int v=Integer.parseInt(parts[i]);
+                if(v<0||v>255||!parts[i].equals(""+v))throw new IllegalArgumentException();
+                ip[i]=(byte)v;
+            }
+            int p=Integer.parseInt(parts[4]);
+            if(p<1||p>32||!parts[4].equals(""+p)||!cidr.contains("/")||
+               cidr.indexOf('/')!=cidr.lastIndexOf('/')||!cidr.endsWith("/"+p)||
+               (bits(ip)&(-1<<(32-p)))!=bits(ip))throw new IllegalArgumentException();
+            put(p+":"+bits(ip),title);
+        }
+        if(!ac.isEmpty())put("ac:"+ac,title);
+        names.add(title);
+    }
+    private void put(String key,String title){
+        entries.computeIfAbsent(key,k->new LinkedHashSet<>()).add(title);
+    }
+    private String match(Set<String> hits,String source){
+        if(hits==null)return "Нет совпадения по "+source+".";
+        if(hits.size()>1)return "Несколько совпадений по "+source+" ("+hits.size()+").";
+        return "Возможно, "+hits.iterator().next()+" · по "+source;
+    }
+    String ip(byte[] ip,int prefix){
+        if(ip==null||ip.length!=4)return "Нет IPv4.";
+        int n=bits(ip);
+        for(int p=32;p>0;p--){
+            if(revision<0 && prefix!=p)continue;
+            Set<String> hits=entries.get(p+":"+(n&(-1<<(32-p))));
+            if(hits!=null)return match(hits,"подсети /"+p);
+        }
+        return "Нет совпадения по IP.";
+    }
+    String ac(String value){return match(entries.get("ac:"+value),"AC-Name");}
+}
