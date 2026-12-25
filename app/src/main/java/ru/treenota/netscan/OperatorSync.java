@@ -29,6 +29,22 @@ final class OperatorSync {
             JSONObject r=rows.getJSONObject(i);
             b.add(field(r,"name"),field(r,"city"),field(r,"cidr"),field(r,"ac"));
         }
+        if(root.has("logos")){
+            JSONObject logos=root.getJSONObject("logos");
+            if(logos.length()>rows.length())throw new IOException();
+            java.util.Iterator<String> keys=logos.keys();
+            while(keys.hasNext()){
+                String key=keys.next(),data=field(logos,key);
+                if(data.length()>48000)throw new IOException();
+                byte[] png=java.util.Base64.getDecoder().decode(data);
+                android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();
+                bounds.inJustDecodeBounds=true;
+                android.graphics.BitmapFactory.decodeByteArray(png,0,png.length,bounds);
+                if(bounds.outWidth!=80||bounds.outHeight!=80||!"image/png".equals(bounds.outMimeType))
+                    throw new IOException();
+                b.logo(key,png);
+            }
+        }
         return b;
     }
     static synchronized void load(Context ctx){

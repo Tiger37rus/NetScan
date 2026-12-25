@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """NetScan only. Run as the dedicated unprivileged netscan account."""
+import base64, struct, zlib
 import ipaddress, datetime, fcntl, hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -125,6 +126,44 @@ def cleanup(state):
     state['pendingRemoval']=remaining
     write(ROOT/'state.json',state)
 
+def verified_logo(value):
+    # Only the browser's rasterized, bounded, RGBA PNG is stored. Strip metadata.
+    require(type(value) is str and 0<len(value)<=48000,'Слишком большой логотип.')
+    try:
+        png=base64.b64decode(value,validate=True)
+        signature=bytes.fromhex('89504e470d0a1a0a')
+        header=struct.pack('>IIBBBBB',80,80,8,6,0,0,0)
+        require(png.startswith(signature))
+        pos=8
+        data=bytearray()
+        while True:
+            size,kind=struct.unpack_from('>I4s',png,pos)
+            buf=png[pos+8:pos+8+size]
+            crc,=struct.unpack_from('>I',png,pos+8+size)
+            require(zlib.crc32(kind+buf)==crc)
+            if pos==8: require(kind==b'IHDR' and buf==header)
+            elif kind==b'IDAT': data.extend(buf)
+            elif kind==b'IEND':
+                require(not size and pos+12==len(png))
+                break
+            else: require(kind[0]&32)
+            pos+=12+size
+        decoder=zlib.decompressobj()
+        pixels=decoder.decompress(data,80*321+1)
+        require(decoder.eof and not decoder.unused_data and len(pixels)==80*321)
+        require(all(f<=4 for f in pixels[::321]))
+        def chunk(k,v):
+            return struct.pack('>I',len(v))+k+v+struct.pack('>I',zlib.crc32(k+v))
+        clean=signature+chunk(b'IHDR',header)+chunk(b'IDAT',zlib.compress(pixels,9))+chunk(b'IEND',b'')
+        return base64.b64encode(clean).decode('ascii')
+    except (ValueError,struct.error,zlib.error):
+        raise ValueError('Некорректный логотип. Выберите другое изображение.') from None
+
+def catalog(state):
+    result=dict(schema=1,revision=state.get('operatorRevision',0),operators=state.get('operators',[]))
+    if state.get('logos'): result['logos']=state['logos']
+    return result
+
 def save_group(a,state):
     rev=state.get('operatorRevision',0)
     require(type(a.get('revision')) is int and a['revision']==rev,'Список изменился. Обновите страницу.')
@@ -148,7 +187,15 @@ def save_group(a,state):
             for v in values:
                 operator_change(dict(action='operator_save',revision=staging.get('operatorRevision',0),
                                      index=-1,name=a['name'],city=a['city'],**{k:v}),staging)
-    state.update(operators=kept,operatorRevision=rev+1)
+    logos=dict(state.get('logos',{}))
+    if a.get('delete') is not True:
+        brand=key(a)[0]
+        if 'logo' in a:
+            if a['logo'] is None: logos.pop(brand,None)
+            else: logos[brand]=verified_logo(a['logo'])
+        elif index>=0 and brand not in logos and key(rows[index])[0] in logos:
+            logos[brand]=logos[key(rows[index])[0]]
+    state.update(operators=kept,operatorRevision=rev+1,logos=logos)
 
 def handle(a, stream):
     state = load()
@@ -184,6 +231,11 @@ def handle(a, stream):
         if not dest.exists():
             os.link(path,dest)
         require(not dest.is_symlink() and os.path.samefile(path,dest))
+    if op.startswith('operator_'):
+        brands={r['name'].strip().lower() for r in state['operators']}
+        state['logos']={k:v for k,v in state.get('logos',{}).items() if k in brands}
+        require(len(json.dumps(catalog(state),ensure_ascii=False).encode())<=2*1024*1024,
+                'Справочник превысит 2 МБ. Уменьшите число логотипов.')
     if op!='status':
         write(ROOT/'state.json',state)
         if op in ('apk_discard','apk_publish'):
@@ -192,6 +244,7 @@ def handle(a, stream):
             cleanup(state)
     state.setdefault('operators',[])
     state.setdefault('operatorRevision',0)
+    state['operatorLogos']=True
     state['operatorGroups']=True
     state['apkKeep']=3
     for row in state['apkHistory']:
@@ -208,8 +261,7 @@ def application(env, start_response):
         return response('405 Method Not Allowed',{})
     state = load()
     if env['PATH_INFO']=='/netscan/apk/operators.json':
-        return response('200 OK',dict(schema=1,revision=state.get('operatorRevision',0),
-                                       operators=state.get('operators',[])))
+        return response('200 OK',catalog(state))
     row = state['apk']
     path = env['PATH_INFO']
     if path=='/netscan/apk/latest.json':

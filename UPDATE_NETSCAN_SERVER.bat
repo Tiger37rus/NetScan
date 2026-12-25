@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title NetScan - Server update 7
+title NetScan - Server update 8
 cd /d "%~dp0" || exit /b 1
 where py.exe >nul 2>&1
 if errorlevel 1 goto python

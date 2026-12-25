@@ -3,6 +3,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class OperatorBookTest {
+    @Test public void branding(){
+        OperatorBook b=new OperatorBook(5);
+        b.add("МТС","Иваново","100.85.128.0/17","bras");
+        b.add("мтс","Москва","","msk");
+        b.logo("мтс",new byte[]{42});
+        assertEquals(42,b.logo(b.brand(b.ac("bras")))[0]);
+        assertEquals(42,b.logo(b.brand(b.ac("msk")))[0]);
+        assertNull(b.brand(b.ac("unknown")));
+        assertEquals("МТ",OperatorBook.initials("МТС"));
+        assertEquals("СЛ",OperatorBook.initials("Сеть Линий"));
+    }
     @Test public void longestAndMultiple(){
         OperatorBook b=new OperatorBook(4);
         byte[] ip={100,85,(byte)195,74};

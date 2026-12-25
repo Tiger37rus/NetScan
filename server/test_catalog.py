@@ -24,6 +24,30 @@ class Catalog(unittest.TestCase):
         env=dict(PATH_INFO='/netscan/apk/operators.json',REQUEST_METHOD='GET')
         data=json.loads(b''.join(m.application(env,lambda *a:None)))
         self.assertEqual(data,dict(schema=1,revision=1,operators=r['operators']))
+    def test_shared_logo(self):
+        import struct,base64,zlib
+        def chunk(k,v):
+            return struct.pack('>I',len(v))+k+v+struct.pack('>I',zlib.crc32(k+v))
+        png=bytes.fromhex('89504e470d0a1a0a')+chunk(b'IHDR',struct.pack('>IIBBBBB',80,80,8,6,0,0,0))
+        png+=chunk(b'tEXt',b'Author'+bytes(1)+b'test')
+        png+=chunk(b'IDAT',zlib.compress((bytes(1)+bytes([255,0,0,255])*80)*80))+chunk(b'IEND',b'')
+        logo=base64.b64encode(png).decode()
+        def save(rev,i,city,**kw):
+            return self.call('operator_group',revision=rev,index=i,name='МТС',city=city,acs=[city],cidrs=[],**kw)
+        save(0,-1,'Иваново',logo=logo)
+        r=save(1,-1,'Москва')
+        self.assertTrue(r['operatorLogos'])
+        self.assertEqual(list(r['logos']),['мтс'])
+        self.assertNotIn(b'Author',base64.b64decode(r['logos']['мтс']))
+        env=dict(PATH_INFO='/netscan/apk/operators.json',REQUEST_METHOD='GET')
+        data=json.loads(b''.join(m.application(env,lambda *a:None)))
+        self.assertEqual(data['logos'],r['logos'])
+        for bad in ['bad',logo[:-8],base64.b64encode(b'<svg/>').decode()]:
+            with self.assertRaises(ValueError):save(2,0,'Иваново',logo=bad)
+        self.assertEqual(save(2,0,'Иваново',delete=True)['logos'],r['logos'])
+        self.assertEqual(save(3,0,'Москва',logo=None)['logos'],{})
+        save(4,0,'Москва',logo=logo)
+        self.assertEqual(save(5,0,'Москва',delete=True)['logos'],{})
     def seed(self,count):
         rows=[]
         for i in range(count,0,-1):

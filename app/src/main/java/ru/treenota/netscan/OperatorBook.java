@@ -7,6 +7,23 @@ final class OperatorBook {
     final long revision;
     private final Map<String,Set<String>> entries=new HashMap<>();
     private final Set<String> names=new HashSet<>();
+    private final Map<String,String> brands=new HashMap<>();
+    private final Map<String,byte[]> logos=new HashMap<>();
+    void logo(String key,byte[] png){logos.put(key,png);}
+    byte[] logo(String brand){return logos.get(brand.trim().toLowerCase(Locale.ROOT));}
+    String brand(String line){
+        int end=line.lastIndexOf(" · по ");
+        if(!line.startsWith("Возможно, ")||end<="Возможно, ".length())return null;
+        return brands.get(line.substring("Возможно, ".length(),end));
+    }
+    static String initials(String brand){
+        String[] parts=brand.trim().split("\\s+");
+        String first=parts[0];
+        String letters=parts.length>1?first.substring(0,first.offsetByCodePoints(0,1))
+                +parts[1].substring(0,parts[1].offsetByCodePoints(0,1)):
+                first.substring(0,first.offsetByCodePoints(0,Math.min(2,first.codePointCount(0,first.length()))));
+        return letters.toUpperCase(Locale.ROOT);
+    }
     OperatorBook(long revision){this.revision=revision;}
     private static OperatorBook builtin(){
         OperatorBook b=new OperatorBook(-1);
@@ -48,6 +65,7 @@ final class OperatorBook {
         }
         if(!ac.isEmpty())put("ac:"+ac,title);
         names.add(title);
+        brands.put(title,name);
     }
     private void put(String key,String title){
         entries.computeIfAbsent(key,k->new LinkedHashSet<>()).add(title);

@@ -243,9 +243,18 @@ public final class MainActivity extends Activity {
         label(net,"Сеть Android",15).setTextColor(accent);
         ethernet=label(net,"Получаем данные…",14);
         ethernet.setTextIsSelectable(true);
-        operator=button(net,"Определить оператора",v -> new AlertDialog.Builder(this)
-                .setTitle("Оператор Ethernet").setMessage(monitor.operatorInfo())
-                .setPositiveButton("Закрыть",null).show());
+        operator=button(net,"Определить оператора",v -> {
+            ScrollView pane=new ScrollView(this);
+            LinearLayout content=new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(dp(20),dp(10),dp(20),dp(12));
+            content.setBackgroundColor(surface);
+            for(String line:monitor.operatorInfo().split("\n"))
+                if(!OperatorBadge.render(content,line,dark,true))label(content,line,15);
+            pane.addView(content);
+            new AlertDialog.Builder(this).setTitle("Оператор Ethernet").setView(pane)
+                .setPositiveButton("Закрыть",null).show();
+        });
         profiles=card(root,surface);
         label(profiles,"Профили",19);
         action(profiles,"Статический IPv4",true,v->new ProfileDialog(this,null).show());
@@ -522,6 +531,7 @@ public final class MainActivity extends Activity {
         resultLabels.put(key,label(box,"",13));
         markResult(key);
         for(String item:info.split("\n")){
+            if(OperatorBadge.render(box,item,dark,false))continue;
             String[] pair=item.split(" ",2);
             if(pair.length==2 && java.util.Arrays.asList("IP","Маска","Шлюз","DNS","Сервер").contains(pair[0]))
                 resultRow(box,pair[0],pair[1]);
