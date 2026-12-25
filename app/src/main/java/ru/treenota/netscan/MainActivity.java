@@ -91,9 +91,17 @@ public final class MainActivity extends Activity {
                 generation++;
                 lastPppDevice=null; configs.clear(); results.clear(); links.clear(); checkedAt.clear(); stale.clear();
                 if(activeRun!=null)activeRun.cancel();
+                if(LinkHub.keepsActivity()){
+                    LinkHub.set(new LinkState(LinkState.Phase.LINK_LOST,LinkHub.snapshot().kind,
+                        LinkHub.snapshot().profile,"",LinkHub.snapshot().ipv4,LinkHub.snapshot().dns,
+                        LinkHub.snapshot().link,"USB-адаптер отключён. Повторный вход сам не выполняется.",
+                        LinkHub.snapshot().mtu,LinkHub.snapshot().startedAt,LinkHub.snapshot().rx,LinkHub.snapshot().tx,
+                        false,LinkHub.snapshot().params,false,false,false));
+                    PppVpnService.requestStop(MainActivity.this);
+                }
                 pending = null;
                 log(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
-                        ? "USB отключён" : "USB подключён");
+                        ? "USB-адаптер отключён" : "USB подключён");
             }
             scan();
         }
@@ -322,6 +330,13 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
         if(requestCode==Updates.SAVE) Updates.save(this,resultCode==RESULT_OK && data!=null ? data.getData() : null);
+        if(requestCode==37){
+            if(resultCode==RESULT_OK)startLink(true);
+            else{
+                Toast.makeText(this,"Разрешение VPN не выдано. Интернет Android не включён.",Toast.LENGTH_LONG).show();
+                startLink(false);
+            }
+        }
     }
 
     @Override protected void onStart() {
@@ -333,10 +348,16 @@ public final class MainActivity extends Activity {
                     if(!busy && pending==null && section!=3)scan();
                 }, this::log);
         monitor.start();
+        LinkHub.listen(linkListener);
+        scan();
     }
+    private final java.util.function.Consumer<LinkState> linkListener=state->runOnUiThread(()->{
+        if(!isDestroyed() && !isFinishing())scan();
+    });
 
     @Override protected void onStop() {
-        if(activeRun!=null)activeRun.cancel();
+        if(activeRun!=null && !LinkHub.keepsActivity())activeRun.cancel();
+        LinkHub.forget(linkListener);
         monitor.stop();
         super.onStop();
     }
@@ -351,6 +372,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() { polling=false; devices.removeCallbacks(poll); InstallPrompt.pause(this); super.onPause(); }
     protected void onDestroy() {
         if(manualLogin!=null){manualLogin.clear();manualLogin=null;}
+        if(linkLogin!=null && !LinkHub.keepsActivity()){linkLogin.clear();linkLogin=null;}
         if (registered) unregisterReceiver(receiver);
         super.onDestroy();
     }
@@ -480,7 +502,7 @@ public final class MainActivity extends Activity {
                     Toast.makeText(this,"Сначала укажите AC-Name в профиле",Toast.LENGTH_LONG).show();
                     login.clear();return;
                 }
-                read(device,Task.ONLINE,null,service,login,new PppTarget(i==0?PppTarget.Mode.AUTO:PppTarget.Mode.PREFERRED,ac,mac));
+                offerInternet(device,service,login,new PppTarget(i==0?PppTarget.Mode.AUTO:PppTarget.Mode.PREFERRED,ac,mac));
             }).setNegativeButton("Отмена",(d,i)->login.clear())
             .setOnCancelListener(d->login.clear()).show();
     }
@@ -502,17 +524,79 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Выберите концентратор")
             .setItems(rows,(d,i)->{
                 PppoeDiscovery.Seen seen=found.get(i);
-                read(device,Task.ONLINE,null,service,login,new PppTarget(PppTarget.Mode.MANUAL,
+                offerInternet(device,service,login,new PppTarget(PppTarget.Mode.MANUAL,
                     seen.rawName.isEmpty()?seen.name:seen.rawName,seen.mac));
             }).setNegativeButton("Отмена",(d,i)->login.clear())
             .setOnCancelListener(d->login.clear()).show();
     }
 
+    private UsbDevice linkDevice;
+    private String linkService,linkProfile;
+    private PppLogin linkLogin;
+    private PppTarget linkTarget;
+    private void offerInternet(UsbDevice device,String service,PppLogin login,PppTarget target){
+        linkDevice=device;linkService=service;linkLogin=login;linkTarget=target;
+        linkProfile=target==null||target.ac.isEmpty()?"PPPoE":target.ac;
+        new AlertDialog.Builder(this).setTitle("Интернет через NetScan")
+            .setMessage("Можно направить интернет телефона через это PPPoE-подключение. Android попросит разрешение VPN. Без него сеанс останется только внутри NetScan. Wi-Fi и мобильный интернет не должны подменять проверку.")
+            .setPositiveButton("Включить интернет",(d,i)->prepareVpn())
+            .setNegativeButton("Только сеанс",(d,i)->startLink(false))
+            .setOnCancelListener(d->{if(linkLogin!=null)linkLogin.clear();linkLogin=null;})
+            .show();
+    }
+    private void prepareVpn(){
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},38);
+        Intent prepare=android.net.VpnService.prepare(this);
+        if(prepare!=null)startActivityForResult(prepare,37);
+        else startLink(true);
+    }
+    private void startLink(boolean internet){
+        if(linkDevice==null || linkLogin==null)return;
+        if(!startHold(linkDevice,CableRun.Mode.ONLINE,null,linkProfile)){linkLogin.clear();linkLogin=null;return;}
+        LinkHub.pendingInternet=internet;
+        LinkHub.pendingLogin=linkLogin;
+        LinkHub.pendingTarget=linkTarget;
+        LinkHub.pendingService=linkService==null?"":linkService;
+        linkLogin=null;
+        startForegroundService(new Intent(this,PppVpnService.class));
+        scan();
+    }
+    private boolean startHold(UsbDevice device,CableRun.Mode mode,StaticProfile profile,String name){
+        if(device==null || !present(device) || !usb.hasPermission(device) || LinkHub.keepsActivity() || UsbOwner.busy()){
+            Toast.makeText(this,"Сначала завершите текущую проверку или подключение",Toast.LENGTH_LONG).show();
+            return false;
+        }
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},38);
+        LinkHub.pendingDevice=device.getDeviceName();
+        LinkHub.pendingMode=mode;
+        LinkHub.pendingStatic=profile;
+        LinkHub.pendingProfile=name==null?"":name;
+        LinkHub.pendingInternet=false;
+        if(mode!=CableRun.Mode.ONLINE)startForegroundService(new Intent(this,PppVpnService.class));
+        scan();
+        return true;
+    }
+    private void showLink(){
+        LinkState state=LinkHub.snapshot();
+        LinearLayout box=card(devices,surface);
+        label(box,state.title().replace("NetScan · ",""),22).setTypeface(Typeface.DEFAULT_BOLD);
+        label(box,state.detail(System.currentTimeMillis()),15);
+        if(state.kind==LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
+            label(box,"Интернет Android не включён. Сеанс работает внутри NetScan.",14);
+        if(state.kind!=LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED)
+            label(box,"Передача интернета Android для этого типа подключения будет отдельным этапом.",14);
+        label(box,"На Xiaomi разрешите NetScan работу без ограничений батареи, иначе система может остановить фон.",13);
+        if(state.active())button(box,"Отключиться",v->PppVpnService.requestStop(this));
+        else button(box,"Закрыть",v->{LinkHub.set(LinkState.idle());scan();});
+    }
+
     private void connection(UsbDevice device){
         new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
-            .setMessage("NetScan будет продлевать аренду, пока открыт экран приложения. При сворачивании сеанс завершится. Интернет Android через адаптер пока не направляется.")
+            .setMessage("NetScan будет продлевать аренду и в фоне. Интернет Android через DHCP в этой сборке не направляется.")
             .setNegativeButton("Отмена",null)
-            .setPositiveButton("Подключить",(v,i)->read(device,Task.CONNECT)).show();
+            .setPositiveButton("Подключить",(v,i)->startHold(device,CableRun.Mode.CONNECT,null,"")).show();
     }
 
     private void showProgress(){
@@ -691,6 +775,11 @@ public final class MainActivity extends Activity {
         resultLabels.clear();
         devices.removeAllViews();
         if (usb == null) { label(devices,"USB Host недоступен",16); return; }
+        if (LinkHub.keepsActivity() || LinkHub.snapshot().phase==LinkState.Phase.ERROR
+                || LinkHub.snapshot().phase==LinkState.Phase.LINK_LOST) {
+            showLink();
+            return;
+        }
         if (busy || pending != null) {
             showProgress();
             return;
@@ -751,7 +840,7 @@ public final class MainActivity extends Activity {
             if(section==1){
                 if(!rtl)label(box,system?"Ethernet подключён через Android. Прямые проверки требуют совместимого режима USB.":reason,14);
                 action(box,"DHCP автоматически",rtl,v->connection(d));
-                action(box,"Статический IP",rtl,v->new ProfileDialog(this,p->read(d,Task.STATIC,p)).show());
+                action(box,"Статический IP",rtl,v->new ProfileDialog(this,p->startHold(d,CableRun.Mode.STATIC,p,p.name)).show());
                 action(box,"PPPoE",rtl,v->openPppoe(d));
                 if(rtl && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));
                 showResult(box,key);
@@ -825,7 +914,7 @@ public final class MainActivity extends Activity {
         read(d,task,profile,service,login,null);
     }
     private void read(UsbDevice d,Task task,StaticProfile profile,String service,PppLogin login,PppTarget target){
-        if (busy || !present(d) || !usb.hasPermission(d)) {
+        if (busy || LinkHub.keepsActivity() || UsbOwner.busy() || !present(d) || !usb.hasPermission(d)) {
             if(login!=null)login.clear();
             log("Обновите список и проверьте разрешение");
             scan();
@@ -846,6 +935,12 @@ public final class MainActivity extends Activity {
                 displayStage(stage);
         }),profile,service);
         if(run!=null){run.login=login;run.target=target;}
+        if(!UsbOwner.acquire("diag")){
+            if(login!=null)login.clear();
+            log("USB занят активным подключением NetScan");
+            scan();
+            return;
+        }
         activeRun=run;
         busy = true;
         scan();
@@ -856,7 +951,7 @@ public final class MainActivity extends Activity {
             StringBuilder link=new StringBuilder();
             try { inspect(d,task,out,verdict,run,link,token); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
-            finally {if(login!=null)login.clear();}
+            finally {if(login!=null)login.clear();UsbOwner.release("diag");}
             java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) return;

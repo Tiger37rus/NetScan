@@ -19,6 +19,15 @@ final class CableRun {
     String chosenName="";
     java.util.List<PppoeDiscovery.Seen> discovered=java.util.List.of();
     enum Probe { NONE, PEER, EXTERNAL, DNS, HTTPS }
+    interface Tunnel {
+        boolean ready();
+        int read(byte[] packet);
+        void write(byte[] packet,int n);
+    }
+    volatile Tunnel tunnel;
+    Runnable onOnline;
+    volatile String ipv4="",dns="",peerIp="";
+    volatile int mru=1492;
     private volatile Probe probe=Probe.NONE;
     void requestPing(){request(Probe.PEER);}
     void request(Probe next){if(ready && !cancelled && next!=null)probe=next;}

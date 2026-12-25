@@ -39,7 +39,10 @@ final class PppSession {
         String who=concentrator==null||concentrator.isEmpty()?"не указан":concentrator;
         return "PPPoE · подключено в NetScan\nКонцентратор · "+who
             +"\nДлительность · "+min+":"+(sec<10?"0":"")+sec
-            +"\n"+ip.report()+"\nMTU/MRU · "+mru+" Б\nИнтернет Android не переключён.";
+            +"\n"+ip.report()+"\nMTU/MRU · "+mru+" Б\n"
+            +(run.tunnel!=null && run.tunnel.ready()
+                ?"Интернет Android через NetScan. Доступ ещё проверяется."
+                :"Интернет Android не переключён.");
     }
     String connect(byte[] b,String method){
         boolean pap="PAP".equals(method);
@@ -99,7 +102,8 @@ final class PppSession {
                     lastPing="\n"+ping.report();
                     run.ready=true;run.stage(status((now-onlineAt)/SECOND)+lastPing);ping=null;
                 }
-                int n=input.read(b,200);
+                if(online && run.tunnel!=null && run.tunnel.ready())pump(b);
+                int n=input.read(b,online && run.tunnel!=null?40:200);
                 if(run.cancelled())break;
                 if(n<=0 && clock.getAsLong()-now<5000000L){
                     if(++errors>=6)return "Ошибка чтения USB.";
@@ -112,6 +116,11 @@ final class PppSession {
                 if(word(b,20)==0x21){
                     if(ping!=null)ping.receive(b,n,clock.getAsLong());
                     if(dns!=null)dns.receive(b,n);
+                    if(run.tunnel!=null && run.tunnel.ready()){
+                        byte[] ipPacket=new byte[1600];
+                        int size=PppWrap.ipv4(b,n,peer,sid,ipPacket);
+                        if(size>0)run.tunnel.write(ipPacket,size);
+                    }
                     continue;
                 }
                 int proto=word(b,20),code=b[22]&255,id=b[23]&255,end=22+word(b,24);
@@ -159,10 +168,25 @@ final class PppSession {
                 if(!online && ip.open()){
                     online=true;onlineAt=clock.getAsLong();echoAt=onlineAt+15*SECOND;
                     run.ready=Ipcp.valid(ip.remote) && !Arrays.equals(ip.remote,ip.local);
+                    run.ipv4=Ipcp.ip(ip.local);
+                    run.peerIp=Ipcp.ip(ip.remote);
+                    run.dns=Ipcp.ip(ip.dns1)+(Ipcp.valid(ip.dns2)?", "+Ipcp.ip(ip.dns2):"");
+                    run.mru=mru;
+                    if(run.onOnline!=null)run.onOnline.run();
                     run.stage(status(0));
                 }
             }
             return online?"Сеанс завершён.\n"+status((clock.getAsLong()-onlineAt)/SECOND)+lastPing:"Подключение отменено.";
         }finally{run.ready=false;run.login.clear();}
+    }
+    private void pump(byte[] scratch){
+        byte[] packet=new byte[1600];
+        for(int i=0;i<32;i++){
+            int n=run.tunnel.read(packet);
+            if(n<=0)break;
+            if(PppWrap.ipv6(packet,n) || !((packet[0]&0xf0)==0x40))continue;
+            byte[] frame=PppWrap.session(peer,sid,packet,n,mru);
+            if(frame!=null)output.send(frame);
+        }
     }
 }

@@ -1,0 +1,281 @@
+package ru.treenota.netscan;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.ServiceInfo;
+import android.hardware.usb.*;
+import android.net.*;
+import android.os.*;
+import java.io.*;
+import java.net.*;
+
+public final class PppVpnService extends VpnService {
+    static final String STOP="ru.treenota.netscan.STOP";
+    static final int NOTE=37;
+    private ParcelFileDescriptor tun;
+    private FileInputStream tunIn;
+    private FileOutputStream tunOut;
+    private Thread worker;
+    private volatile boolean stopping,forwarding,internet;
+    private long rx,tx,startedAt;
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,1000);}};
+
+    @Override public int onStartCommand(Intent intent,int flags,int startId){
+        if(intent!=null && STOP.equals(intent.getAction())){
+            requestStop();
+            return START_NOT_STICKY;
+        }
+        startNotice();
+        if(worker==null || !worker.isAlive()){
+            stopping=false;LinkHub.stopRequested=false;forwarding=false;internet=false;rx=tx=0;
+            worker=new Thread(this::work,"netscan-link");
+            worker.start();
+            ui.post(tick);
+        }
+        return START_NOT_STICKY;
+    }
+    @Override public void onRevoke(){
+        internet=false;forwarding=false;
+        LinkHub.set(state(LinkState.Phase.ERROR,"Системное разрешение VPN отозвано."));
+        requestStop();
+        super.onRevoke();
+    }
+    @Override public void onDestroy(){
+        requestStop();
+        ui.removeCallbacks(tick);
+        super.onDestroy();
+    }
+    static void requestStop(Context context){
+        Intent stop=new Intent(context,PppVpnService.class).setAction(STOP);
+        context.startService(stop);
+    }
+    private void requestStop(){
+        stopping=true;LinkHub.stopRequested=true;
+        CableRun run=LinkHub.run;
+        if(run!=null)run.cancel();
+        if(LinkHub.snapshot().active())LinkHub.set(state(LinkState.Phase.DISCONNECTING,LinkHub.snapshot().error));
+        closeTun();
+    }
+    private void work(){
+        if(!UsbOwner.acquire("link")){fail("USB уже занят другой проверкой NetScan.");return;}
+        UsbManager usb=getSystemService(UsbManager.class);
+        UsbDevice device=find(usb,LinkHub.pendingDevice);
+        startedAt=System.currentTimeMillis();
+        LinkHub.set(state(LinkState.Phase.CONNECTING,""));
+        if(device==null || usb==null || !usb.hasPermission(device)){fail("USB-адаптер недоступен.");return;}
+        RtlEcm ecm=RtlEcm.open(usb,device);
+        if(ecm==null){fail("Не удалось открыть Realtek ECM.");return;}
+        try{
+        CableRun.Mode mode=LinkHub.pendingMode==null?CableRun.Mode.ONLINE:LinkHub.pendingMode;
+        CableRun run=new CableRun(mode,this::stage,LinkHub.pendingStatic,LinkHub.pendingService);
+        run.login=LinkHub.pendingLogin;
+        run.target=LinkHub.pendingTarget;
+        run.link=ecm.link==null?"":ecm.link;
+        LinkHub.run=run;
+        try{
+            if(RtlLink.DOWN.equals(ecm.link)){LinkHub.set(state(LinkState.Phase.ERROR,"Нет линка. Подключите кабель."));return;}
+            ecm.filter();
+            EcmTrial.Input source=ecm.input();
+            LanMarker.Output sink=ecm.output();
+            EcmTrial.Input test=mode==CableRun.Mode.ONLINE
+                ?new PppoeDiscovery(source,sink,run,ecm.mac,System::nanoTime)
+                :mode==CableRun.Mode.STATIC && LinkHub.pendingStatic!=null
+                    ?LinkHub.pendingStatic.check(source,sink,run,ecm.mac)
+                    :new Dhcp(source,sink,run,ecm.mac,System::nanoTime);
+            if(mode==CableRun.Mode.ONLINE)run.onOnline=()->bringUp(run);
+            String result=EcmTrial.run(ecm.port(),new StringBuilder(),test);
+            if(LinkHub.snapshot().phase!=LinkState.Phase.LINK_LOST)finish(result,run);
+        }catch(RuntimeException e){
+            LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
+        }finally{
+            closeTun();
+            ecm.close();
+            LinkHub.run=null;
+            LinkHub.clearSecrets();
+            LinkHub.pendingStatic=null;
+            UsbOwner.release("link");
+            if(LinkHub.snapshot().phase==LinkState.Phase.ERROR || LinkHub.snapshot().phase==LinkState.Phase.LINK_LOST)refresh();
+            else stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+        }
+        }catch(RuntimeException e){
+            LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
+            ecm.close();
+            UsbOwner.release("link");
+            stopSelf();
+        }
+    }
+    private void bringUp(CableRun run){
+        if(!LinkHub.pendingInternet){
+            LinkHub.set(connected(run,false,false,""));
+            return;
+        }
+        try{
+            Ipcp ip=new Ipcp();
+            ip.local=parse(run.ipv4);
+            ip.dns1=parse(run.dns.split(",")[0].trim());
+            if(run.dns.contains(","))ip.dns2=parse(run.dns.split(",")[1].trim());
+            RoutePlan plan=RoutePlan.from(ip,run.mru);
+            Builder builder=new Builder().setSession("NetScan").setMtu(plan.mtu)
+                .addAddress(plan.address,plan.prefix).addRoute("0.0.0.0",0).addRoute("::",0)
+                .setBlocking(false);
+            if(!plan.dns1.isEmpty())builder.addDnsServer(plan.dns1);
+            if(!plan.dns2.isEmpty())builder.addDnsServer(plan.dns2);
+            tun=builder.establish();
+            if(tun==null){
+                LinkHub.set(connected(run,false,false,"Не удалось включить интернет Android. Возможно, уже работает другой VPN."));
+                return;
+            }
+            tunIn=new FileInputStream(tun.getFileDescriptor());
+            tunOut=new FileOutputStream(tun.getFileDescriptor());
+            run.tunnel=new CableRun.Tunnel(){
+                public boolean ready(){return tun!=null && !stopping;}
+                public int read(byte[] packet){
+                    try{
+                        int n=tunIn.read(packet);
+                        if(n>0){tx+=n;LinkHub.set(connected(run,true,internet,""));}
+                        return n;
+                    }catch(IOException e){return -1;}
+                }
+                public void write(byte[] packet,int n){
+                    try{tunOut.write(packet,0,n);rx+=n;}catch(IOException ignored){}
+                }
+            };
+            forwarding=true;
+            LinkHub.set(connected(run,true,false,""));
+            new Thread(()->confirm(run),"netscan-inet").start();
+        }catch(Exception e){
+            closeTun();
+            LinkHub.set(connected(run,false,false,"Не удалось включить интернет Android."));
+        }
+    }
+    private void confirm(CableRun run){
+        boolean ok=false;
+        ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+        if(cm!=null){
+            for(int i=0;i<8 && !stopping && !ok;i++){
+                for(Network network:cm.getAllNetworks()){
+                    NetworkCapabilities caps=cm.getNetworkCapabilities(network);
+                    if(caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))continue;
+                    try(Socket socket=network.getSocketFactory().createSocket()){
+                        socket.connect(new InetSocketAddress("1.1.1.1",443),4000);
+                        ok=true;break;
+                    }catch(IOException ignored){}
+                }
+                if(!ok)try{Thread.sleep(500);}catch(InterruptedException ignored){break;}
+            }
+        }
+        internet=ok && forwarding && !stopping;
+        if(!stopping)LinkHub.set(connected(run,forwarding,internet,ok?"":"Доступ во внешний интернет не подтверждён."));
+    }
+    private void stage(String text){
+        CableRun run=LinkHub.run;
+        if(run==null || stopping)return;
+        if(run.mode!=CableRun.Mode.ONLINE && text!=null && (text.contains("адрес получен") || text.contains("Сеанс NetScan")))
+            LinkHub.set(connected(run,false,false,""));
+        else if(LinkHub.snapshot().phase==LinkState.Phase.CONNECTING)
+            LinkHub.set(state(LinkState.Phase.CONNECTING,""));
+        refresh();
+    }
+    private void finish(String result,CableRun run){
+        closeTun();
+        boolean lost=result!=null && (result.contains("USB") || result.contains("адаптер"));
+        if(stopping)LinkHub.set(LinkState.idle());
+        else if(lost)LinkHub.set(state(LinkState.Phase.LINK_LOST,"USB-адаптер отключён. Повторный вход сам не выполняется."));
+        else if(result!=null && (result.contains("отклонил") || result.contains("не ") || result.contains("Нет ") || result.contains("Ошибка")))
+            LinkHub.set(state(LinkState.Phase.ERROR,plain(result)));
+        else LinkHub.set(LinkState.idle());
+    }
+    private void fail(String error){
+        LinkHub.set(state(LinkState.Phase.ERROR,error));
+        LinkHub.clearSecrets();
+        UsbOwner.release("link");
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+    private LinkState connected(CableRun run,boolean path,boolean inet,String error){
+        String ip=run.ipv4;
+        if((ip==null || ip.isEmpty()) && run.profile!=null)ip=run.profile.encoded.split(";",-1)[0];
+        if((ip==null || ip.isEmpty()) && run.lastStage!=null){
+            int at=run.lastStage.indexOf("IP ");
+            if(at>=0){
+                String rest=run.lastStage.substring(at+3).trim();
+                int end=rest.indexOf('\n');
+                ip=end<0?rest:rest.substring(0,end);
+            }
+        }
+        return new LinkState(LinkState.Phase.CONNECTED,kind(),LinkHub.pendingProfile,"",
+            ip==null?"":ip,run.dns,run.link,error,run.mru,startedAt,rx,tx,
+            true,ip!=null && !ip.isEmpty(),run.mode==CableRun.Mode.ONLINE,path,inet);
+    }
+    private LinkState state(LinkState.Phase phase,String error){
+        LinkState old=LinkHub.snapshot();
+        return new LinkState(phase,kind(),LinkHub.pendingProfile,old.operator,old.ipv4,old.dns,old.link,
+            error,old.mtu,startedAt,rx,tx,old.linkUp,old.params,old.session,false,false);
+    }
+    private LinkState.Kind kind(){
+        if(LinkHub.pendingMode==CableRun.Mode.CONNECT)return LinkState.Kind.DHCP;
+        if(LinkHub.pendingMode==CableRun.Mode.STATIC)return LinkState.Kind.STATIC;
+        return LinkState.Kind.PPPOE;
+    }
+    private void startNotice(){
+        NotificationManager nm=getSystemService(NotificationManager.class);
+        if(nm!=null && Build.VERSION.SDK_INT>=26){
+            nm.createNotificationChannel(new NotificationChannel("netscan-link","Подключение NetScan",NotificationManager.IMPORTANCE_LOW));
+        }
+        Notification note=build(LinkHub.snapshot());
+        if(Build.VERSION.SDK_INT>=29){
+            startForeground(NOTE,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                |ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
+        }else startForeground(NOTE,note);
+    }
+    private void refresh(){
+        if(stopping && !LinkHub.snapshot().active())return;
+        NotificationManager nm=getSystemService(NotificationManager.class);
+        if(nm!=null)nm.notify(NOTE,build(LinkHub.snapshot()));
+    }
+    private Notification build(LinkState state){
+        Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent tap=PendingIntent.getActivity(this,1,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,PppVpnService.class).setAction(STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,"netscan-link"):new Notification.Builder(this);
+        return b.setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle(NotifyText.title(state))
+            .setContentText(NotifyText.body(state,System.currentTimeMillis()).replace('\n',' '))
+            .setStyle(new Notification.BigTextStyle().bigText(NotifyText.body(state,System.currentTimeMillis())))
+            .setContentIntent(tap).setOngoing(NotifyText.persistent(state))
+            .setOnlyAlertOnce(true)
+            .addAction(0,NotifyText.OPEN,tap)
+            .addAction(0,NotifyText.STOP,stop)
+            .build();
+    }
+    private void closeTun(){
+        forwarding=false;internet=false;
+        try{if(tunIn!=null)tunIn.close();}catch(IOException ignored){}
+        try{if(tunOut!=null)tunOut.close();}catch(IOException ignored){}
+        try{if(tun!=null)tun.close();}catch(IOException ignored){}
+        tun=null;tunIn=null;tunOut=null;
+        CableRun run=LinkHub.run;
+        if(run!=null)run.tunnel=null;
+    }
+    private static UsbDevice find(UsbManager usb,String name){
+        if(usb==null || name==null)return null;
+        for(UsbDevice device:usb.getDeviceList().values())if(name.equals(device.getDeviceName()))return device;
+        return null;
+    }
+    private static byte[] parse(String ip){
+        byte[] out=new byte[4];
+        if(ip==null)return out;
+        String[] p=ip.trim().split("\\.");
+        if(p.length!=4)return out;
+        try{for(int i=0;i<4;i++)out[i]=(byte)Integer.parseInt(p[i]);}catch(NumberFormatException e){return new byte[4];}
+        return out;
+    }
+    private static String plain(String text){
+        if(text==null)return "";
+        int cut=text.indexOf('\n');
+        return cut<0?text:text.substring(0,cut);
+    }
+}
