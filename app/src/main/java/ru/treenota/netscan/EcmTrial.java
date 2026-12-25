@@ -60,7 +60,7 @@ final class EcmTrial {
                         rx=n>0 && n<=buffer.length ? "Получено по USB: "+n+" Б. Передача не проверялась."
                                 : "Данные не получены. Возможны тишина в сети или ошибка чтения USB.";
                         String summary=input.summary();
-                        if(summary!=null){rx=summary;log.append(" · ").append(summary);}
+                        if(summary!=null)rx=summary;
                     } finally { java.util.Arrays.fill(buffer,(byte)0); }
                 }
             }

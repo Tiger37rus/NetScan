@@ -584,7 +584,8 @@ public final class MainActivity extends Activity {
             }else if(item.startsWith("Концентратор отсутствует") || item.startsWith("Возможно, ")
                     || item.startsWith("Нет совпадения") || item.startsWith("Несколько совпадений")
                     || item.startsWith("Кадров ") || item.startsWith("Ретранслятор ")
-                    || item.startsWith("Сервис · ") || item.startsWith("Окно проверки"))
+                    || item.startsWith("Сервис · ") || item.startsWith("Окно проверки")
+                    || item.startsWith("Узел · "))
                 details.add(item);
             else if(!item.equals("Аренда не запрошена.") && !item.equals("Сеанс не открывался.")
                     && !item.equals("Аренда не запрашивалась. Сеанс PPPoE не открывался.")

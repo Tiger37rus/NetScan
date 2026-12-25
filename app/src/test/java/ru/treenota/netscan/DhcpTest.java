@@ -54,6 +54,8 @@ public class DhcpTest {
         },log,probe);
         assertTrue(result.contains("10.0.0.88"));
         assertTrue(log.toString().contains("after=0 · release OK"));
+        assertFalse(log.toString().contains("DHCP · обнаружено"));
+        assertTrue(log.toString().contains("результат чтения="));
     }
 
     @Test public void shortWrite(){
@@ -258,7 +260,34 @@ public class DhcpTest {
             probe.read(new byte[2048],5000);
             assertArrayEquals(mac,java.util.Arrays.copyOfRange(sent[0],6,12));
             assertTrue(probe.summary().contains("42 мс"));
+            assertTrue(probe.summary().contains("от запроса"));
+            assertTrue(probe.summary().contains("DISCOVER 1"));
             assertTrue(probe.summary().contains("Аренда не запрошена"));
         }
+    }
+
+    @Test public void retryTimingSeparatesDiscover(){
+        long[] time={0};
+        int[] sends={0};
+        byte[][] sent=new byte[1][];
+        Dhcp probe=new Dhcp((buf,t)->{
+            time[0]+=t*1000000L;
+            if(sends[0]<2)return -1;
+            time[0]+=12000000L;
+            byte[] b=reply(sent[0]);
+            System.arraycopy(b,0,buf,0,b.length);
+            return b.length;
+        },q->{sent[0]=q;sends[0]++;return q.length;},
+            new CableRun(CableRun.Mode.OFFER,s->{}),null,()->time[0]);
+        probe.read(new byte[2048],5000);
+        assertEquals(2,sends[0]);
+        assertEquals(1,probe.collected().size());
+        Dhcp.Seen seen=probe.collected().get(0);
+        assertEquals(2,seen.discover);
+        assertTrue(seen.firstMs>=5000);
+        assertTrue(seen.replyMs<1000);
+        assertTrue(probe.summary().contains("DISCOVER 2"));
+        assertTrue(probe.summary().contains("от запроса"));
+        assertTrue(probe.summary().contains("от начала"));
     }
 }

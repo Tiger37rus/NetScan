@@ -45,4 +45,16 @@ public class EcmTrialTest {
         check(EcmTrial.run(a,new StringBuilder(),(b,t)->{throw new IllegalStateException();}).contains("прервано"));
         check(a.alt==0 && a.releases==2);
     }
+    @org.junit.Test public void journalKeepsUsbWithoutRepeatingSummary(){
+        Fake a=new Fake();
+        StringBuilder log=new StringBuilder();
+        String result=EcmTrial.run(a,log,new EcmTrial.Input(){
+            public int read(byte[] b,int timeout){return 80;}
+            public String summary(){return "DHCP · обнаружено предложений 1";}
+        });
+        check(result.contains("DHCP · обнаружено предложений 1"));
+        check(log.toString().contains("результат чтения=80"));
+        check(log.toString().contains("release OK"));
+        check(!log.toString().contains("DHCP · обнаружено предложений 1"));
+    }
 }

@@ -83,8 +83,12 @@ final class Dhcp implements EcmTrial.Input {
         final String ip,mask,server,gateway,dns,mac,relay;
         final byte[] address,maskBytes,serverBytes;
         int count;
-        final long firstMs;
+        final long firstMs,replyMs;
+        final int discover;
         Seen(Reply r,long firstMs){
+            this(r,firstMs,firstMs,1);
+        }
+        Seen(Reply r,long firstMs,long replyMs,int discover){
             this.ip=ip(r.address,0);
             this.mask=r.mask==null?"—":ip(r.mask,0);
             this.server=r.server==null?"—":ip(r.server,0);
@@ -96,6 +100,8 @@ final class Dhcp implements EcmTrial.Input {
             this.maskBytes=r.mask;
             this.serverBytes=r.server;
             this.firstMs=firstMs;
+            this.replyMs=replyMs;
+            this.discover=discover;
             this.count=1;
         }
         String key(){return server+"|"+ip+"|"+mac;}
@@ -117,8 +123,8 @@ final class Dhcp implements EcmTrial.Input {
         return run.mode==Mode.OFFER || run.mode==Mode.OPERATOR;
     }
 
-    private void remember(Reply r,long firstMs){
-        Seen seen=new Seen(r,firstMs);
+    private void remember(Reply r,long firstMs,long replyMs,int discover){
+        Seen seen=new Seen(r,firstMs,replyMs,discover);
         for(Seen old:offers){
             if(old.key().equals(seen.key())){old.count++;return;}
         }
@@ -137,7 +143,9 @@ final class Dhcp implements EcmTrial.Input {
                 .append(" · шлюз ").append(seen.gateway)
                 .append(" · DNS ").append(seen.dns)
                 .append(" · MAC ").append(seen.mac)
-                .append(" · ").append(seen.firstMs).append(" мс")
+                .append(" · от начала ").append(seen.firstMs).append(" мс")
+                .append(" · от запроса ").append(seen.replyMs).append(" мс")
+                .append(" · DISCOVER ").append(seen.discover)
                 .append(" · ответов ").append(seen.count);
             if(seen.relay!=null && !"0.0.0.0".equals(seen.relay))
                 s.append("\nРетранслятор ").append(seen.relay);
@@ -375,6 +383,7 @@ final class Dhcp implements EcmTrial.Input {
         long start=clock.getAsLong();
         result="Подходящего предложения DHCP не получено.";
         long first=start;
+        int discoverNo=1;
         boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT;
         if(operator)result="Оператор не определён. Нет подходящего предложения DHCP.";
         int last=0;
@@ -394,6 +403,7 @@ final class Dhcp implements EcmTrial.Input {
                 put(request,50,timeout/1000);
                 if(output.send(request)!=request.length){result="Ошибка повторной отправки по USB.";return -1;}
                 start=clock.getAsLong();
+                discoverNo=2;
                 k=-1;
                 continue;
             }
@@ -405,7 +415,7 @@ final class Dhcp implements EcmTrial.Input {
                 if(r.type!=2)continue;
                 last=n;
                 if(collect()){
-                    remember(r,(clock.getAsLong()-first)/1000000);
+                    remember(r,(clock.getAsLong()-first)/1000000,(clock.getAsLong()-start)/1000000,discoverNo);
                     continue;
                 }
                 String timing="\nОтвет DHCP за "+((clock.getAsLong()-first)/1000000)+" мс";

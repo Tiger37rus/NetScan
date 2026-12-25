@@ -51,6 +51,25 @@ public class OperatorMatchTest {
             Arrays.asList(ac("RDP","02:00:00:00:00:01",7)));
         assertEquals("МТС · Иваново",v.title);
         assertEquals("высокая",v.confidence);
+        assertFalse(v.reason.contains("независимые признаки"));
+    }
+    @Test public void sameMacIsRelatedNotProof(){
+        Dhcp.Seen dhcp=offer("100.85.29.196",196,2);
+        OperatorMatch.Verdict v=OperatorMatch.evaluate(book(),
+            Arrays.asList(dhcp),
+            Arrays.asList(ac("RDP",dhcp.mac,3)));
+        assertEquals("высокая",v.confidence);
+        assertTrue(v.reason.contains("связанные")||v.reason.contains("одного узла"));
+        assertTrue(v.reason.contains("не доказывает оператора"));
+        String pairs=OperatorMatch.pairs(Arrays.asList(dhcp),Arrays.asList(ac("RDP",dhcp.mac,3)));
+        assertTrue(pairs.contains(dhcp.mac));
+        assertTrue(pairs.contains("RDP"));
+    }
+    @Test public void macAloneDoesNotAssignOperator(){
+        OperatorMatch.Verdict v=OperatorMatch.evaluate(new OperatorBook(3),
+            Arrays.asList(offer("100.85.29.196",196,1)),
+            Arrays.asList(ac("UNKNOWN-BRAS","02:00:00:00:00:09",1)));
+        assertEquals("Оператор не определён",v.title);
     }
     @Test public void repeatsDoNotRaiseConfidence(){
         OperatorMatch.Verdict once=OperatorMatch.evaluate(book(),

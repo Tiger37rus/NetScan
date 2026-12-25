@@ -49,6 +49,7 @@ public class EcmTraceTest {
         assertTrue(scan.summary().contains("Оператор не определён"));
         assertTrue(scan.summary().contains("1000 Мбит/с"));
         assertTrue(scan.summary().contains("Аренда не запрашивалась"));
+        assertFalse(scan.summary().contains("независимые признаки"));
     }
     @Test public void stopBetweenChecks(){
         CableRun run=new CableRun(CableRun.Mode.OPERATOR,s->{});
