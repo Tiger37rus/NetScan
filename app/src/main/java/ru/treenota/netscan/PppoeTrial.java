@@ -112,6 +112,7 @@ final class PppoeTrial {
                     sid=confirmation(b,got,r);
                     if(sid<0)return "Концентратор отклонил запрос сеанса.";
                     if(sid==0)continue;
+                    if(run.marks!=null)run.marks.mark("PADS");
                     end=clock.getAsLong()+5000000000L;
                     lcp=new Lcp(r,sid,output);
                     info=lcp.report();

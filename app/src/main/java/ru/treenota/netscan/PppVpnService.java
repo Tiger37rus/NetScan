@@ -64,33 +64,41 @@ public final class PppVpnService extends VpnService {
         startedAt=System.currentTimeMillis();
         LinkHub.set(state(LinkState.Phase.CONNECTING,""));
         if(device==null || usb==null || !usb.hasPermission(device)){fail("USB-адаптер недоступен.");return;}
-        RtlEcm ecm=RtlEcm.open(usb,device);
-        if(ecm==null){fail("Не удалось открыть Realtek ECM.");return;}
+        boolean asix=device.getVendorId()==0x0B95 && device.getProductId()==0x1790;
+        RtlEcm ecm=asix?null:RtlEcm.open(usb,device);
+        AsixPort port=asix?AsixPort.open(usb,device,LinkHub.allowForce):null;
+        if(ecm==null && port==null){fail(asix?(LinkHub.allowForce?"Не удалось открыть AX88179B.":"Не удалось открыть AX88179B. Если обычный захват отклонён, включите экспериментальный захват."):"Не удалось открыть Realtek ECM.");return;}
         try{
         CableRun.Mode mode=LinkHub.pendingMode==null?CableRun.Mode.ONLINE:LinkHub.pendingMode;
         CableRun run=new CableRun(mode,this::stage,LinkHub.pendingStatic,LinkHub.pendingService);
         run.login=LinkHub.pendingLogin;
         run.target=LinkHub.pendingTarget;
-        run.link=ecm.link==null?"":ecm.link;
+        run.marks=new LinkMarks(System.nanoTime());
+        run.marks.mark("Начало подключения");
+        String link=port!=null?port.link:ecm.link;
+        byte[] mac=port!=null?port.mac:ecm.mac;
+        run.link=link==null?"":link;
         LinkHub.run=run;
         try{
-            if(RtlLink.DOWN.equals(ecm.link)){LinkHub.set(state(LinkState.Phase.ERROR,"Нет линка. Подключите кабель."));return;}
-            ecm.filter();
-            EcmTrial.Input source=ecm.input();
-            LanMarker.Output sink=ecm.output();
+            if(RtlLink.DOWN.equals(link)){LinkHub.set(state(LinkState.Phase.ERROR,"Нет линка. Подключите кабель."));return;}
+            if(ecm!=null)ecm.filter();
+            EcmTrial.Input source=port!=null?port.input():ecm.input();
+            LanMarker.Output sink=port!=null?port.output():ecm.output();
             EcmTrial.Input test=mode==CableRun.Mode.ONLINE
-                ?new PppoeDiscovery(source,sink,run,ecm.mac,System::nanoTime)
+                ?new PppoeDiscovery(source,sink,run,mac,System::nanoTime)
                 :mode==CableRun.Mode.STATIC && LinkHub.pendingStatic!=null
-                    ?LinkHub.pendingStatic.check(source,sink,run,ecm.mac)
-                    :new Dhcp(source,sink,run,ecm.mac,System::nanoTime);
+                    ?LinkHub.pendingStatic.check(source,sink,run,mac)
+                    :new Dhcp(source,sink,run,mac,System::nanoTime);
             if(mode==CableRun.Mode.ONLINE)run.onOnline=()->bringUp(run);
-            String result=EcmTrial.run(ecm.port(),new StringBuilder(),test);
+            String result=port!=null?port.run(test):EcmTrial.run(ecm.port(),new StringBuilder(),test);
+            if(run.marks!=null)LinkHub.lastJournal=run.marks.report();
             if(LinkHub.snapshot().phase!=LinkState.Phase.LINK_LOST)finish(result,run);
         }catch(RuntimeException e){
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
         }finally{
             closeTun();
-            ecm.close();
+            if(port!=null)port.close();
+            if(ecm!=null)ecm.close();
             LinkHub.run=null;
             LinkHub.clearSecrets();
             LinkHub.pendingStatic=null;
@@ -101,7 +109,8 @@ public final class PppVpnService extends VpnService {
         }
         }catch(RuntimeException e){
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
-            ecm.close();
+            if(port!=null)port.close();
+            if(ecm!=null)ecm.close();
             UsbOwner.release("link");
             stopSelf();
         }
@@ -123,6 +132,7 @@ public final class PppVpnService extends VpnService {
             if(!plan.dns1.isEmpty())builder.addDnsServer(plan.dns1);
             if(!plan.dns2.isEmpty())builder.addDnsServer(plan.dns2);
             tun=builder.establish();
+            if(run.marks!=null)run.marks.mark("TUN");
             if(tun==null){
                 LinkHub.set(connected(run,false,false,"Не удалось включить интернет Android. Возможно, уже работает другой VPN."));
                 return;
@@ -143,6 +153,7 @@ public final class PppVpnService extends VpnService {
                 }
             };
             forwarding=true;
+            if(run.marks!=null)run.marks.mark("VPN");
             LinkHub.set(connected(run,true,false,""));
             new Thread(()->confirm(run),"netscan-inet").start();
         }catch(Exception e){
@@ -167,6 +178,7 @@ public final class PppVpnService extends VpnService {
             }
         }
         internet=ok && forwarding && !stopping;
+        if(internet && run.marks!=null)run.marks.mark("Интернет подтверждён");
         if(!stopping)LinkHub.set(connected(run,forwarding,internet,ok?"":"Доступ во внешний интернет не подтверждён."));
     }
     private void stage(String text){

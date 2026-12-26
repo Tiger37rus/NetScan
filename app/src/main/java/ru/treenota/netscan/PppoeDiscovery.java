@@ -198,6 +198,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
                 if(seen==null)continue;
                 last=n;
                 remember(seen,b,n);
+                if(run.marks!=null)run.marks.mark("PADO");
                 if(!collecting){
                     run.chosenName=seen.name.isEmpty()?seen.rawName:seen.name;
                     run.discovered=new ArrayList<>(found);

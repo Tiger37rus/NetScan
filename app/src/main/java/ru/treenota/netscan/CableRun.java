@@ -27,6 +27,7 @@ final class CableRun {
     volatile Tunnel tunnel;
     Runnable onOnline;
     volatile String ipv4="",dns="",peerIp="";
+    LinkMarks marks;
     volatile int mru=1492;
     private volatile Probe probe=Probe.NONE;
     void requestPing(){request(Probe.PEER);}

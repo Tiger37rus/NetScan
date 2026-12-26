@@ -9,7 +9,8 @@ final class LinkHub {
     static PppLogin pendingLogin;
     static String pendingDevice="",pendingService="",pendingProfile="";
     static PppTarget pendingTarget;
-    static boolean pendingInternet;
+    static boolean pendingInternet,allowForce;
+    static String lastJournal="";
     static StaticProfile pendingStatic;
     static CableRun.Mode pendingMode=CableRun.Mode.ONLINE;
     static volatile boolean stopRequested;

@@ -4,7 +4,7 @@ import java.util.Locale;
 
 final class Probe {
     static String family(int vid, int pid) {
-        if (vid == 0x0b95 && pid == 0x1790) return "ASIX AX88179 (образец B)";
+        if (vid == 0x0b95 && pid == 0x1790) return "ASIX AX88179";
         if (vid == 0x0bda && pid == 0x8153) return "Realtek RTL8153";
         return null;
     }

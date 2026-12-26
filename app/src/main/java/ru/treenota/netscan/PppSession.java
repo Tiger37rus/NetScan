@@ -116,11 +116,10 @@ final class PppSession {
                 if(word(b,20)==0x21){
                     if(ping!=null)ping.receive(b,n,clock.getAsLong());
                     if(dns!=null)dns.receive(b,n);
-                    if(run.tunnel!=null && run.tunnel.ready()){
-                        byte[] ipPacket=new byte[1600];
-                        int size=PppWrap.ipv4(b,n,peer,sid,ipPacket);
-                        if(size>0)run.tunnel.write(ipPacket,size);
-                    }
+                    byte[] ipPacket=new byte[1600];
+                    int size=PppWrap.ipv4(b,n,peer,sid,ipPacket);
+                    if(size>0 && run.marks!=null)run.marks.mark("Первый входящий IPv4");
+                    if(size>0 && run.tunnel!=null && run.tunnel.ready())run.tunnel.write(ipPacket,size);
                     continue;
                 }
                 int proto=word(b,20),code=b[22]&255,id=b[23]&255,end=22+word(b,24);
@@ -147,6 +146,7 @@ final class PppSession {
                     if(code==(pap?3:4))return "Провайдер отклонил авторизацию. Повторного входа не было.";
                     if(code!=(pap?2:3))continue;
                     authorized=true;
+                    if(run.marks!=null)run.marks.mark("Авторизация");
                     run.login.clear();
                     run.stage("Авторизация успешна · получаем IPv4 и DNS");
                     deadline=clock.getAsLong()+12*SECOND;
@@ -172,6 +172,7 @@ final class PppSession {
                     run.peerIp=Ipcp.ip(ip.remote);
                     run.dns=Ipcp.ip(ip.dns1)+(Ipcp.valid(ip.dns2)?", "+Ipcp.ip(ip.dns2):"");
                     run.mru=mru;
+                    if(run.marks!=null)run.marks.mark("IPv4");
                     if(run.onOnline!=null)run.onOnline.run();
                     run.stage(status(0));
                 }
@@ -186,7 +187,7 @@ final class PppSession {
             if(n<=0)break;
             if(PppWrap.ipv6(packet,n) || !((packet[0]&0xf0)==0x40))continue;
             byte[] frame=PppWrap.session(peer,sid,packet,n,mru);
-            if(frame!=null)output.send(frame);
+            if(frame!=null && output.send(frame)==frame.length && run.marks!=null)run.marks.mark("Первый исходящий IPv4");
         }
     }
 }
