@@ -1045,6 +1045,7 @@ public final class MainActivity extends Activity {
                 if(experimental)action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
                 else label(extra,"Штатный Ethernet сохраняется. Собственный драйвер AX88179 включается только экспериментальным захватом.",14);
             }
+            if(rtl)action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
             action(extra,"Проверить каналы данных",granted,v -> confirmChannels(d));
             {
                 action(extra,"Проверить обмен с ПК",rtl,v -> new AlertDialog.Builder(this)
@@ -1403,6 +1404,7 @@ public final class MainActivity extends Activity {
         LanMarker.Output sink=frame->{
             int n=c.bulkTransfer(output,frame,frame.length,1200);
             trace.sent(frame,n);
+            if(LinkHub.stopOnTxError && n!=frame.length)LinkHub.haltIo=true;
             return n;
         };
         EcmTrial.Input test=null;

@@ -2,7 +2,7 @@ package ru.treenota.netscan;
 
 import java.util.Arrays;
 
-/** Isolated AX88179B load: ICMP to the gateway at 1, 5 and 20 requests per second. */
+/** Isolated USB load: ICMP to the gateway at 1, 5 and 20 requests per second. */
 final class UsbRateCheck {
     static final int ID=0x4e54;
     static final int[] SECONDS={20,20,20};
@@ -81,7 +81,7 @@ final class UsbRateCheck {
             if(!stopped())released=send(Dhcp.message(request,ack,true),path);
             else note("DHCPRELEASE пропущен при остановке.");
         }
-        String why=stopped()?"Испытание отменено.":"Испытание USB завершено.";
+        String why=verdict(stopped(),sent,replies,path);
         return finish(why+(released?" DHCPRELEASE передан в USB.":" DHCPRELEASE не отправлен."),path,started,sent,replies,seq);
     }
     private boolean arp(LanPath path,byte[] gateway,byte[] buffer,long started){
@@ -115,12 +115,30 @@ final class UsbRateCheck {
             +(rate>0?" · "+rate+" запрос/с":"")
             +"\nОтправлено "+sent+" · ответов "+replies);
     }
+    static String verdict(boolean stopped,int sent,int replies,LanPath path){
+        int lost=Math.max(0,sent-replies);
+        int usb=path==null?0:path.usbFail;
+        if(stopped)return "Испытание остановлено.";
+        if(usb>0)return "Испытание закончено по времени. Есть ошибки USB. Передача данных неуспешна.";
+        if(sent<=0)return "Испытание закончено по времени. Запросы не отправлялись.";
+        if(replies<sent)return "Испытание закончено по времени. Передача данных неуспешна · потери "+lost+" из "+sent+".";
+        return "Испытание USB успешно. Передача данных подтверждена.";
+    }
+    static int lossPercentTenths(int sent,int replies){
+        if(sent<=0)return 0;
+        return (Math.max(0,sent-replies)*1000)/sent;
+    }
     private String finish(String why,LanPath path,long started,int sent,int replies,int seq){
+        int lost=Math.max(0,sent-replies);
+        int tenths=lossPercentTenths(sent,replies);
+        int usb=path==null?0:path.usbFail;
         String text=why+"\nВремя · "+elapsed(started)+" с"
-            +"\nУспешных отправок "+sent+" · ответов "+replies+" · запросов подготовлено "+Math.max(0,seq-1)
+            +"\nУспешных отправок "+sent+" · ответов "+replies+" · потерь "+lost
+            +" · "+(tenths/10)+"."+(tenths%10)+"% · ошибок USB "+usb
+            +" · запросов подготовлено "+Math.max(0,seq-1)
             +(path==null?"":"\n"+path.stats());
         note(why);
-        note("Успешных отправок "+sent+" · ответов "+replies);
+        note("Успешных отправок "+sent+" · ответов "+replies+" · потерь "+lost+" · ошибок USB "+usb);
         run.stage(text);
         return text;
     }

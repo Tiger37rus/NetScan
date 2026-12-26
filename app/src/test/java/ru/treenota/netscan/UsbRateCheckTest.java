@@ -21,9 +21,10 @@ public class UsbRateCheckTest {
             return reply.length;
         },frame->{sent.add(frame);last[0]=frame;return frame.length;},run,()->time[0],new int[]{1,1,1},new int[]{1,5,20});
         String text=check.open(new byte[2048],request(),ack(),CLIENT,0);
-        assertTrue(text.contains("Испытание USB завершено"));
+        assertTrue(text.contains("Испытание USB успешно"));
         assertTrue(text.contains("Успешных отправок 26"));
         assertTrue(text.contains("ответов 26"));
+        assertTrue(text.contains("потерь 0"));
         assertEquals(1+1+5+20+1,sent.size());
     }
     @Test public void firstBulkOutErrorStopsFurtherSends(){
@@ -52,6 +53,26 @@ public class UsbRateCheckTest {
         assertTrue(text.contains("первой ошибки Bulk OUT"));
         assertEquals(1,icmp[0]);
         assertTrue(text.contains("Успешных отправок 0"));
+    }
+    @Test public void timeEndWithLossIsNotSuccess(){
+        long[] time={0};
+        CableRun run=new CableRun(CableRun.Mode.RATE,stage->{});
+        byte[][] last={null};
+        UsbRateCheck check=new UsbRateCheck((buf,timeout)->{
+            time[0]+=Math.max(timeout,1)*1_000_000L;
+            if(last[0]==null)return -1;
+            byte[] reply=reply(last[0]);
+            if(reply==null || (last[0].length>=34 && Dhcp.word(last[0],12)==0x0800))return -1;
+            System.arraycopy(reply,0,buf,0,reply.length);
+            return reply.length;
+        },frame->{last[0]=frame;return frame.length;},run,()->time[0],new int[]{1,1,1},new int[]{1,5,20});
+        String text=check.open(new byte[2048],request(),ack(),CLIENT,0);
+        assertTrue(text.contains("Передача данных неуспешна"));
+        assertFalse(text.contains("Испытание USB успешно"));
+        assertTrue(text.contains("ответов 0"));
+        assertEquals("Испытание закончено по времени. Передача данных неуспешна · потери 469 из 479.",
+            UsbRateCheck.verdict(false,479,10,null));
+        assertEquals(979,UsbRateCheck.lossPercentTenths(479,10));
     }
     private static byte[] request(){
         byte[] b=new byte[300];
