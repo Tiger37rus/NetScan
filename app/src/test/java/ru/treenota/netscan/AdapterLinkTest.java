@@ -11,6 +11,9 @@ public class AdapterLinkTest {
     }
     @Test public void asixSpeeds(){
         assertEquals("1000 Мбит/с · Full Duplex",asix(0xa400));
+        assertEquals("1000 Мбит/с · Full Duplex",AdapterLink.read("0B95:1790","0100",1,false,(t,r,v,i,b,m)->{
+            b[0]=0;b[1]=(byte)0xa4;return 2;
+        },new StringBuilder()));
         assertEquals("100 Мбит/с · Half Duplex",asix(0x4400));
         assertEquals("10 Мбит/с · Full Duplex",asix(0x2400));
         assertEquals(RtlLink.DOWN,asix(0x2000));

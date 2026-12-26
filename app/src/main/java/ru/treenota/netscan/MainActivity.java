@@ -971,6 +971,7 @@ public final class MainActivity extends Activity {
             label(box,UsbSight.text(UsbSight.of(true,granted,false,linkNow)),14);
             boolean rtl=granted && id(d).equals("0BDA:8153") && configs.getOrDefault(key,0)==2;
             boolean asix=granted && id(d).equals("0B95:1790") && "0200".equals(revs.get(key)) && configs.getOrDefault(key,0)==1;
+            boolean asixClassic=granted && id(d).equals("0B95:1790") && "0100".equals(revs.get(key));
             boolean direct=rtl||asix;
             boolean nativeMode=granted && configs.getOrDefault(key,0)==1;
             if("0200".equals(revs.get(key)))name="ASIX AX88179B";
@@ -1006,7 +1007,7 @@ public final class MainActivity extends Activity {
                 "Для прямого доступа нужен совместимый режим адаптера.";
             if(section==0){
                 if(!direct)label(box,reason,14);
-                if(asix)action(box,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
+                if(asix || asixClassic)action(box,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
                 if(direct)primary(box,"Подключиться",v->select(1));
                 else primary(box,"Открыть подключение",v->select(1));
                 action(box,"Определить оператора",direct||system,v->{
@@ -1038,6 +1039,11 @@ public final class MainActivity extends Activity {
                 action(extra,"Проверка DHCP без VPN",granted,v->read(d,Task.LAN_CHECK));
                 action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
                 action(extra,"Наблюдение USB 5 минут",granted,v->watchUsb(d));
+            }
+            if(asixClassic){
+                action(extra,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
+                if(experimental)action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
+                else label(extra,"Штатный Ethernet сохраняется. Собственный драйвер AX88179 включается только экспериментальным захватом.",14);
             }
             action(extra,"Проверить каналы данных",granted,v -> confirmChannels(d));
             {
@@ -1267,7 +1273,8 @@ public final class MainActivity extends Activity {
             link.append(status);
             if(run!=null)run.link=status;
             boolean asixB="0B95:1790".equals(id(d)) && "0200".equals(rev);
-            if(run!=null && status.equals(RtlLink.DOWN) && !asixB){
+            boolean asixClassic="0B95:1790".equals(id(d)) && "0100".equals(rev);
+            if(run!=null && status.equals(RtlLink.DOWN) && !asixB && !asixClassic){
                 verdict.append("Нет линка. Подключите кабель и дождитесь согласования скорости.");
                 out.append(verdict);
                 return;
@@ -1356,6 +1363,7 @@ public final class MainActivity extends Activity {
 
     private String trial(UsbDevice d,UsbDeviceConnection c,int active,String rev,byte[] raw,StringBuilder out,Task task,CableRun run) {
         if(id(d).equals("0B95:1790")){
+            if(AsixClassic.revision(rev))return classicTrial(d,c,rev,out,run,task);
             if(task==Task.ASIX_WATCH)return watchTrial(d,c,rev,out,run);
             return asixTrial(d,c,active,rev,out,run,task);
         }
@@ -1527,6 +1535,30 @@ public final class MainActivity extends Activity {
         }finally{
             port.close();
             out.append("Интерфейс USB освобождён\n");
+        }
+    }
+    private String classicTrial(UsbDevice d,UsbDeviceConnection c,String rev,StringBuilder out,CableRun run,Task task){
+        if(!AsixClassic.revision(rev))return "Ревизия не AX88179.";
+        if(task!=Task.USB_RATE)return "Для AX88179 в этой сборке доступно только испытание USB без VPN.";
+        if(!experimental)return "Включите экспериментальный захват. Штатный Ethernet не переключается сам.";
+        if(run==null || run.mode!=CableRun.Mode.RATE)return "Обмен не запускался.";
+        if(run.cancelled())return "Проверка остановлена.";
+        AsixClassic port=AsixClassic.attach(c,d,experimental,false,out);
+        if(port==null)return experimental
+            ?"Не удалось открыть AX88179 даже с экспериментальным захватом."
+            :"Обычный захват USB отклонён. Включите экспериментальный захват и повторите.";
+        try{
+            out.append("MAC адаптера · ").append(AsixPort.macText(port.mac)).append("\n");
+            macs.put(d.getDeviceName(),AsixPort.macText(port.mac));
+            if(!AsixGuard.networkAllowed(port.link))
+                return "Физический линк не восстановлен. Сетевой обмен не запускался.";
+            String result=port.run(new Dhcp(port.input(),port.output(),run,port.mac,System::nanoTime));
+            out.append(port.rateReport());
+            return result;
+        }finally{
+            port.close();
+            out.append("Интерфейс USB освобождён\n");
+            out.append(port.diag);
         }
     }
     private String asixTrial(UsbDevice d,UsbDeviceConnection c,int active,String rev,StringBuilder out,CableRun run){
