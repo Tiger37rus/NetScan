@@ -21,7 +21,8 @@ final class AsixPort implements AutoCloseable {
     private List<byte[]> frames=java.util.List.of();
     private int frameAt;
     private int rxFrames,txFrames,rxSilent,rxZero,rxOk,rxBytes,rxErrors,txErrors,rxNotes;
-    private int rxArp,rxIpv4,rxIpv6,rxDhcp,rxOther;
+    private int rxArp,rxIpv4,rxIpv6,rxDhcp,rxOther,rxPppoeD,rxPppoeS;
+    private long lastRxAt;
     private int savedRx=-1,savedMedium=-1,savedPath=-1;
     private boolean firstTx=true;
     private final long started;
@@ -252,7 +253,8 @@ final class AsixPort implements AutoCloseable {
     }
     static void noteRegs(UsbDeviceConnection c,StringBuilder log,String stage,long started){
         mark(log,started,stage+" · power="+readPower(c)+" · BMCR="+readPhy(c,AsixPhy.BMCR)
-            +" · BMSR="+readPhy(c,AsixPhy.BMSR)+" · chip="+read8(c,STATUS));
+            +" · BMSR="+readPhy(c,AsixPhy.BMSR)+" · chip="+read8(c,STATUS)
+            +" · AUTODETACH="+readAutodetach(c));
     }
     static String macText(byte[] mac){
         if(mac==null || mac.length!=6)return "";
@@ -266,6 +268,15 @@ final class AsixPort implements AutoCloseable {
     static byte[] readMac(UsbDeviceConnection c){
         byte[] mac=new byte[6];
         return c.controlTransfer(0xc0,MAC,NODE,6,mac,6,800)==6 && EcmAddress.unicast(mac)?mac:null;
+    }
+    static int readAutodetach(UsbDeviceConnection c){
+        byte[] raw=new byte[2];
+        try{
+            int n=c.controlTransfer(0xc0,0xc0,0,0,raw,2,800);
+            if(n==2)return (raw[0]&255)|((raw[1]&255)<<8);
+            if(n==1)return raw[0]&255;
+            return -1;
+        }catch(RuntimeException e){return -1;}
     }
     private static int readPower(UsbDeviceConnection c){
         byte[] raw=new byte[1];
@@ -327,7 +338,9 @@ final class AsixPort implements AutoCloseable {
     EcmTrial.Input input(){
         return (buffer,timeout)->{
             while(frameAt>=frames.size()){
-                int n=connection.bulkTransfer(input,pending,pending.length,timeout);
+                int n;
+                try{n=connection.bulkTransfer(input,pending,pending.length,timeout);}
+                catch(RuntimeException e){rxSilent++;return -1;}
                 if(n<0){rxSilent++;return n;}
                 if(n==0){rxZero++;return 0;}
                 rxOk++;
@@ -359,7 +372,9 @@ final class AsixPort implements AutoCloseable {
                 diag.append("TX header · ").append(AsixFrame.txHeaderHex(usb)).append(" · ").append(usb.length).append(" Б\n");
                 firstTx=false;
             }
-            int n=connection.bulkTransfer(output,usb,usb.length,1200);
+            int n;
+            try{n=connection.bulkTransfer(output,usb,usb.length,1200);}
+            catch(RuntimeException e){txErrors++;return -1;}
             if(n!=usb.length){txErrors++;return -1;}
             txFrames++;
             return frame.length;
@@ -380,7 +395,10 @@ final class AsixPort implements AutoCloseable {
                 .append(" · ошибки Bulk OUT ").append(txErrors).append("\n");
             diag.append("Кадры ARP ").append(rxArp).append(" · IPv4 ").append(rxIpv4)
                 .append(" · IPv6 ").append(rxIpv6).append(" · DHCP ").append(rxDhcp)
+                .append(" · PPPoE Discovery ").append(rxPppoeD)
+                .append(" · PPPoE Session ").append(rxPppoeS)
                 .append(" · прочие ").append(rxOther).append("\n");
+            if(lastRxAt>0)diag.append("Последний входящий кадр · ").append((System.nanoTime()-lastRxAt)/1000000L).append(" мс назад\n");
             diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
             if(summary!=null)return summary;
             return n>0?"Получено по USB: "+n+" Б.":"Данные не получены.";
@@ -397,10 +415,13 @@ final class AsixPort implements AutoCloseable {
     }
     private void countKind(byte[] frame){
         String kind=AsixFrame.kind(frame);
+        lastRxAt=System.nanoTime();
         if("ARP".equals(kind))rxArp++;
         else if("DHCP".equals(kind)){rxDhcp++;rxIpv4++;}
         else if("IPv4".equals(kind))rxIpv4++;
         else if("IPv6".equals(kind))rxIpv6++;
+        else if("PPPoE-Discovery".equals(kind))rxPppoeD++;
+        else if("PPPoE-Session".equals(kind))rxPppoeS++;
         else rxOther++;
     }
     public void close(){

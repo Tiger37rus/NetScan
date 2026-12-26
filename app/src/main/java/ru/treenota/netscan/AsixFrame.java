@@ -146,6 +146,8 @@ final class AsixFrame {
         int type=((frame[12]&255)<<8)|(frame[13]&255);
         if(type==0x0806)return "ARP";
         if(type==0x86dd)return "IPv6";
+        if(type==0x8863)return "PPPoE-Discovery";
+        if(type==0x8864)return "PPPoE-Session";
         if(type==0x0800){
             if(frame.length>=36 && (frame[14]&0xf0)==0x40 && (frame[23]&255)==17){
                 int ihl=(frame[14]&15)*4;

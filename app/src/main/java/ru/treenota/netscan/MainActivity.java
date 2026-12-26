@@ -41,6 +41,8 @@ public final class MainActivity extends Activity {
     private Button repeatPing;
     private final java.util.ArrayList<Button> probeButtons=new java.util.ArrayList<>();
     private String lastPppDevice;
+    private boolean usbGone;
+    private long shownLink;
     private void displayStage(String stage){
         progressText.setText(stage);
         if(repeatPing!=null && activeRun!=null){
@@ -95,7 +97,13 @@ public final class MainActivity extends Activity {
                 generation++;
                 lastPppDevice=null; configs.clear(); revs.clear(); macs.clear(); results.clear(); links.clear(); checkedAt.clear(); stale.clear();
                 if(activeRun!=null)activeRun.cancel();
-                if(LinkHub.keepsActivity()){
+                boolean detached=UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action);
+                usbGone=detached;
+                int listed=usb==null?0:usb.getDeviceList().size();
+                log((detached?"USB detach":"USB attach")+" · "+(System.nanoTime()/1000000L)
+                    +" мс · устройств "+listed
+                    +" · соединение "+(busy?"занято":"свободно"));
+                if(LinkHub.keepsActivity() && detached){
                     LinkHub.set(new LinkState(LinkState.Phase.LINK_LOST,LinkHub.snapshot().kind,
                         LinkHub.snapshot().profile,"",LinkHub.snapshot().ipv4,LinkHub.snapshot().dns,
                         LinkHub.snapshot().link,"USB-адаптер отключён. Повторный вход сам не выполняется.",
@@ -104,8 +112,7 @@ public final class MainActivity extends Activity {
                     PppVpnService.requestStop(MainActivity.this);
                 }
                 pending = null;
-                log(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
-                        ? "USB-адаптер отключён" : "USB подключён");
+                log(detached ? "USB-адаптер отключён" : "USB подключён");
             }
             scan();
         }
@@ -361,6 +368,9 @@ public final class MainActivity extends Activity {
                 log(LinkHub.lastJournal.trim());
                 LinkHub.lastJournal="";
             }
+            long now=SystemClock.elapsedRealtime();
+            if(state!=null && state.phase==LinkState.Phase.CONNECTED && now-shownLink<800)return;
+            shownLink=now;
             scan();
         }
     });
@@ -685,12 +695,21 @@ public final class MainActivity extends Activity {
             showScanResult(box,info);
             return;
         }
+        if(info.startsWith("Предложение DHCP")){
+            showOffer(box,info);
+            return;
+        }
         for(String item:info.split("\n")){
             if(OperatorBadge.render(box,item,dark,false))continue;
             String[] pair=item.split(" ",2);
             if(pair.length==2 && java.util.Arrays.asList("IP","Маска","Шлюз","DNS","Сервер").contains(pair[0]))
                 resultRow(box,pair[0],pair[1]);
             else if(item.startsWith("Срок аренды "))resultRow(box,"Аренда",item.substring("Срок аренды ".length()));
+            else if(item.startsWith("CIDR "))resultRow(box,"CIDR",item.substring(5));
+            else if(item.startsWith("Аренда "))resultRow(box,"Аренда",item.substring(7));
+            else if(item.startsWith("MAC "))resultRow(box,"MAC",item.substring(4));
+            else if(item.startsWith("Ответ DHCP "))resultRow(box,"Ответ DHCP",item.substring(11));
+            else if(item.startsWith("Линк "))resultRow(box,"Линк",item.substring(5));
             else if(item.startsWith("ARP  •  "))resultRow(box,"ARP",item.substring("ARP  •  ".length()));
             else if(item.startsWith("Ping  •  ")){
                 String value=item.substring("Ping  •  ".length()).replace("в среднем ","ср. ").replace(" мс"," мс");
@@ -706,6 +725,37 @@ public final class MainActivity extends Activity {
             else if(item.equals("DHCPRELEASE передан в USB."))label(box,"Запрос на возврат адреса отправлен через USB.",13);
             else label(box,item,15);
         }
+    }
+
+    private void showOffer(LinearLayout box,String info){
+        label(box,"Получено предложение DHCP. Аренда не запрашивалась.",15).setTypeface(Typeface.DEFAULT_BOLD);
+        java.util.List<String> extra=new java.util.ArrayList<>();
+        for(String item:info.split("\n")){
+            if(item.equals("Предложение DHCP") || item.equals("Аренда не запрошена."))continue;
+            String[] pair=item.split(" ",2);
+            if(pair.length==2 && java.util.Arrays.asList("IP","Маска","CIDR","Шлюз","DNS","Сервер","Аренда","MAC","Линк").contains(pair[0]))
+                resultRow(box,pair[0],pair[1]);
+            else if(item.startsWith("Ответ DHCP "))resultRow(box,"Ответ DHCP",item.substring(11));
+            else extra.add(item);
+        }
+        if(!extra.isEmpty()){
+            Button toggle=button(box,"Дополнительные параметры  ▾",null);
+            toggle.setBackgroundColor(Color.TRANSPARENT);
+            LinearLayout more=new LinearLayout(this);
+            more.setOrientation(LinearLayout.VERTICAL);
+            more.setVisibility(View.GONE);
+            box.addView(more);
+            for(String line:extra)label(more,line,13);
+            toggle.setOnClickListener(v->{
+                boolean open=more.getVisibility()!=View.VISIBLE;
+                more.setVisibility(open?View.VISIBLE:View.GONE);
+                toggle.setText(open?"Скрыть параметры  ▴":"Дополнительные параметры  ▾");
+            });
+        }
+        button(box,"Копировать результат",v->{
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("NetScan DHCP",info));
+            Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void showScanResult(LinearLayout box,String info){
@@ -807,6 +857,8 @@ public final class MainActivity extends Activity {
                 continue;
             }
             boolean granted=usb.hasPermission(d);
+            String linkNow=links.getOrDefault(key,"");
+            label(box,UsbSight.text(UsbSight.of(true,granted,false,linkNow)),14);
             boolean rtl=granted && id(d).equals("0BDA:8153") && configs.getOrDefault(key,0)==2;
             boolean asix=granted && id(d).equals("0B95:1790") && "0200".equals(revs.get(key)) && configs.getOrDefault(key,0)==1;
             boolean direct=rtl||asix;
@@ -894,8 +946,10 @@ public final class MainActivity extends Activity {
                 if(section!=1)primary(empty,"Параметры сети",v->select(1));
                 return;
             }
-            label(empty,"Подключите адаптер",21);
-            label(empty,"Вставьте USB-адаптер Ethernet в устройство и подключите сетевой кабель.",15);
+            label(empty,usbGone?UsbSight.text(UsbSight.State.DETACHED):"Подключите адаптер",21);
+            label(empty,usbGone
+                ?"Адаптер пропал из списка USB. Если кабель LAN был отключён, а USB оставался вставлен, это исчезновение устройства, а не только потеря линка."
+                :"Вставьте USB-адаптер Ethernet в устройство и подключите сетевой кабель.",15);
             button(empty,"Обновить список",v->scan());
         }
     }
@@ -1016,11 +1070,14 @@ public final class MainActivity extends Activity {
     }
 
     private void inspect(UsbDevice d, Task task, StringBuilder out, StringBuilder verdict, CableRun run, StringBuilder link,int token) {
+        out.append("USB список · ").append(usb.getDeviceList().size())
+           .append(" · разрешение ").append(usb.hasPermission(d)?"есть":"нет").append("\n");
         out.append("openDevice ");
         UsbDeviceConnection c = usb.openDevice(d);
         if (c == null) { out.append("FAIL"); return; }
+        out.append("OK · соединение открыто\n");
         try {
-            out.append("OK · дескрипторы ");
+            out.append("дескрипторы ");
             byte[] raw = c.getRawDescriptors();
             String rev = Probe.revision(raw,d.getVendorId(),d.getProductId());
             if (rev == null) { out.append("FAIL"); return; }

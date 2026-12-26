@@ -14,6 +14,8 @@ final class PppSession {
     final byte[] peer;
     final int sid;
     final Ipcp ip=new Ipcp();
+    private int rxEth,rxSess,rxLcp,rxAuth,rxIpcp,rxIp,drop;
+    private long lastIn;
     boolean remote;
     String concentrator="";
     int mru=1492;
@@ -57,6 +59,7 @@ final class PppSession {
         PppDns dns=null;
         String lastPing="";
         long onlineAt=0,shown=-1;
+        rxEth=rxSess=rxLcp=rxAuth=rxIpcp=rxIp=drop=0;lastIn=0;
         if(pap){identifier=1;send(PAP,1,identifier,run.login.pap());}
         try{
             while(!run.cancelled()){
@@ -66,7 +69,7 @@ final class PppSession {
                     send(IPCP,1,ip.id,ip.request());retry=now+2*SECOND;tries++;
                 }
                 if(online && now>=echoAt){
-                    if(misses>=3)return "Узел PPP перестал отвечать на LCP Echo.";
+                    if(misses>=3)return "Узел PPP перестал отвечать на LCP Echo."+stats();
                     echoId=(echoId+1)&255;
                     send(LCP,9,echoId,new byte[4]);misses++;echoAt=now+15*SECOND;
                 }
@@ -106,14 +109,17 @@ final class PppSession {
                 int n=input.read(b,online && run.tunnel!=null?40:200);
                 if(run.cancelled())break;
                 if(n<=0 && clock.getAsLong()-now<5000000L){
-                    if(++errors>=6)return "Ошибка чтения USB.";
+                    if(++errors>=6)return "Ошибка чтения USB."+stats();
                 }else errors=0;
-                if(!PppoeTrial.peer(b,n,peer) || word(b,16)!=sid)continue;
+                if(n>0){rxEth++;lastIn=clock.getAsLong();}
+                if(!PppoeTrial.peer(b,n,peer) || word(b,16)!=sid){if(n>0)drop++;continue;}
                 if(word(b,12)==0x8863 && (b[15]&255)==0xa7){
-                    remote=true;return "Провайдер завершил сеанс PPPoE.";
+                    remote=true;return "Провайдер завершил сеанс PPPoE."+stats();
                 }
-                if(word(b,12)!=0x8864 || b[15]!=0 || word(b,18)<6)continue;
+                if(word(b,12)!=0x8864 || b[15]!=0 || word(b,18)<6){drop++;continue;}
+                rxSess++;
                 if(word(b,20)==0x21){
+                    rxIp++;
                     if(ping!=null)ping.receive(b,n,clock.getAsLong());
                     if(dns!=null)dns.receive(b,n);
                     byte[] ipPacket=new byte[1600];
@@ -123,7 +129,10 @@ final class PppSession {
                     continue;
                 }
                 int proto=word(b,20),code=b[22]&255,id=b[23]&255,end=22+word(b,24);
-                if(end<26 || end>20+word(b,18))continue;
+                if(end<26 || end>20+word(b,18)){drop++;continue;}
+                if(proto==LCP)rxLcp++;
+                else if(proto==PAP || proto==CHAP)rxAuth++;
+                else if(proto==IPCP)rxIpcp++;
                 byte[] data=Arrays.copyOfRange(b,26,end);
                 if(proto==LCP){
                     if(code==5){send(LCP,6,id,new byte[0]);return "Провайдер завершил PPP.";}
@@ -177,8 +186,13 @@ final class PppSession {
                     run.stage(status(0));
                 }
             }
-            return online?"Сеанс завершён.\n"+status((clock.getAsLong()-onlineAt)/SECOND)+lastPing:"Подключение отменено.";
+            return online?"Сеанс завершён.\n"+status((clock.getAsLong()-onlineAt)/SECOND)+lastPing+stats():"Подключение отменено."+stats();
         }finally{run.ready=false;run.login.clear();}
+    }
+    private String stats(){
+        return "\nEthernet RX "+rxEth+" · Session "+rxSess+" · LCP "+rxLcp
+            +" · вход "+rxAuth+" · IPCP "+rxIpcp+" · IPv4 "+rxIp+" · отброшено "+drop
+            +(lastIn==0?"":" · последний вход "+((clock.getAsLong()-lastIn)/1000000L)+" мс назад");
     }
     private void pump(byte[] scratch){
         byte[] packet=new byte[1600];

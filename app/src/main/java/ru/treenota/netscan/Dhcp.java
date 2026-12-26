@@ -80,7 +80,7 @@ final class Dhcp implements EcmTrial.Input {
     }
 
     static final class Seen {
-        final String ip,mask,server,gateway,dns,mac,relay;
+        final String ip,mask,cidr,server,gateway,dns,mac,relay,lease,extra;
         final byte[] address,maskBytes,serverBytes;
         int count;
         final long firstMs,replyMs;
@@ -90,12 +90,15 @@ final class Dhcp implements EcmTrial.Input {
         }
         Seen(Reply r,long firstMs,long replyMs,int discover){
             this.ip=ip(r.address,0);
-            this.mask=r.mask==null?"—":ip(r.mask,0);
-            this.server=r.server==null?"—":ip(r.server,0);
-            this.gateway=r.router==null?"—":ip(r.router,0);
-            this.dns=r.dns;
+            this.mask=r.mask==null?"не предоставлен сервером":ip(r.mask,0);
+            this.cidr=cidr(r.mask);
+            this.server=r.server==null?"не предоставлен сервером":ip(r.server,0);
+            this.gateway=r.routers==null||r.routers.isEmpty()?"не предоставлен сервером":r.routers;
+            this.dns=r.dns==null||r.dns.equals("—")?"не предоставлен сервером":r.dns;
             this.mac=macText(r.mac);
             this.relay=r.relay;
+            this.lease=r.duration==0?"не предоставлен сервером":r.duration+" с";
+            this.extra=r.extra==null?"":r.extra;
             this.address=r.address;
             this.maskBytes=r.mask;
             this.serverBytes=r.server;
@@ -120,7 +123,22 @@ final class Dhcp implements EcmTrial.Input {
     List<Seen> collected(){return offers;}
 
     private boolean collect(){
-        return run.mode==Mode.OFFER || run.mode==Mode.OPERATOR;
+        return run.mode==Mode.OPERATOR;
+    }
+    static String cidr(byte[] mask){
+        if(mask==null || mask.length!=4)return "не предоставлен сервером";
+        int bits=0;
+        boolean zero=false;
+        for(byte value:mask){
+            for(int i=7;i>=0;i--){
+                boolean one=((value>>i)&1)!=0;
+                if(one){
+                    if(zero)return "не предоставлен сервером";
+                    bits++;
+                }else zero=true;
+            }
+        }
+        return "/"+bits;
     }
 
     private void remember(Reply r,long firstMs,long replyMs,int discover){
@@ -161,7 +179,8 @@ final class Dhcp implements EcmTrial.Input {
         long duration,t1,t2;
         byte[] address,server,mac,mask,router;
         boolean direct;
-        String text,relay,dns="—";
+        String text,relay,dns="—",routers="",domain,ntp,routes,mtu;
+        String extra="";
         String operatorSummary(){
             String hint=EthernetState.hint(address,OperatorBook.prefix(mask));
             return hint+"\n"+text+("0.0.0.0".equals(relay)?"":"\nРетранслятор "+relay);
@@ -181,6 +200,7 @@ final class Dhcp implements EcmTrial.Input {
         for(int i=0;i<6;i++)if(b[p+28+i]!=request[6+i])return null;
         boolean type=false;
         String server=null,mask="—",gateway="—",dns="—";
+        StringBuilder dnsAll=new StringBuilder(),routerAll=new StringBuilder(),ntpAll=new StringBuilder();
         for(int i=p+240;i<end;){
             int tag=b[i++]&255;
             if(tag==0)continue;
@@ -193,6 +213,8 @@ final class Dhcp implements EcmTrial.Input {
                 r.direct=server.equals(ip(b,26)) && ip(b,p+24).equals("0.0.0.0")
                     && (b[6]&1)==0 && !Arrays.equals(r.mac,new byte[6]);
                 r.dns=dns;
+                r.routers=routerAll.length()==0?gateway:routerAll.toString();
+                r.extra=extraText(r);
                 r.text=(r.type==2?"Адрес предложен. Аренда не запрошена.":"Аренда подтверждена.")
                     +"\nIP "+ip(b,p+16)+"\nМаска "+mask+"\nШлюз "+gateway+"\nDNS "+dns+"\nСервер "+server;
                 return r;
@@ -221,20 +243,87 @@ final class Dhcp implements EcmTrial.Input {
             }else if(tag==3 || tag==6){
                 if(len==0 || len%4!=0)return null;
                 if(tag==3){
-                    if(r.router!=null)return null;
-                    r.router=Arrays.copyOfRange(b,i,i+4);
-                    gateway=ip(b,i);
+                    if(r.router==null){
+                        r.router=Arrays.copyOfRange(b,i,i+4);
+                        gateway=ip(b,i);
+                    }
+                    for(int at=0;at<len;at+=4){
+                        if(routerAll.length()>0)routerAll.append(", ");
+                        routerAll.append(ip(b,i+at));
+                    }
                 }
                 else {
                     dns=ip(b,i)+(len>=8?", "+ip(b,i+4):"");
                     r.dns=dns;
+                    for(int at=0;at<len;at+=4){
+                        if(dnsAll.length()>0)dnsAll.append(", ");
+                        dnsAll.append(ip(b,i+at));
+                    }
+                    r.dns=dnsAll.toString();
+                    dns=r.dns;
                 }
+            }else if(tag==15){
+                r.domain=ascii(b,i,len);
+            }else if(tag==26 && len==2){
+                r.mtu=String.valueOf(word(b,i));
+            }else if(tag==42){
+                if(len==0 || len%4!=0)return null;
+                for(int at=0;at<len;at+=4){
+                    if(ntpAll.length()>0)ntpAll.append(", ");
+                    ntpAll.append(ip(b,i+at));
+                }
+                r.ntp=ntpAll.toString();
+            }else if(tag==121){
+                r.routes="есть";
             }
             i+=len;
         }
         return null;
     }
 
+    private static String extraText(Reply r){
+        StringBuilder s=new StringBuilder();
+        s.append("Домен · ").append(missing(r.domain)).append('\n');
+        s.append("MTU · ").append(missing(r.mtu)).append('\n');
+        s.append("Маршруты · ").append(missing(r.routes)).append('\n');
+        s.append("NTP · ").append(missing(r.ntp)).append('\n');
+        s.append("T1 · ").append(r.t1==0?"не предоставлен сервером":r.t1+" с").append('\n');
+        s.append("T2 · ").append(r.t2==0?"не предоставлен сервером":r.t2+" с");
+        return s.toString();
+    }
+    private static String missing(String value){
+        return value==null||value.isEmpty()?"не предоставлен сервером":value;
+    }
+    private static String ascii(byte[] b,int at,int len){
+        if(len<=0)return "";
+        StringBuilder s=new StringBuilder();
+        for(int i=0;i<len;i++){
+            int v=b[at+i]&255;
+            if(v<32 || v>126)return "";
+            s.append((char)v);
+        }
+        return s.toString();
+    }
+    private String describeOffer(Reply r,long replyMs){
+        Seen seen=offers.isEmpty()?new Seen(r,replyMs,replyMs,1):offers.get(offers.size()-1);
+        StringBuilder s=new StringBuilder("Предложение DHCP");
+        s.append("\nIP ").append(seen.ip);
+        s.append("\nМаска ").append(seen.mask);
+        s.append("\nCIDR ").append(seen.cidr);
+        s.append("\nШлюз ").append(seen.gateway);
+        s.append("\nСервер ").append(seen.server);
+        s.append("\nDNS ").append(seen.dns);
+        s.append("\nАренда ").append(seen.lease);
+        s.append("\nMAC ").append(seen.mac);
+        s.append("\nОтвет DHCP ").append(seen.replyMs).append(" мс");
+        s.append("\nот начала ").append(seen.firstMs).append(" мс");
+        s.append(" · от запроса ").append(seen.replyMs).append(" мс");
+        s.append(" · DISCOVER ").append(seen.discover);
+        if(run.link!=null && !run.link.isEmpty())s.append("\nЛинк ").append(run.link);
+        s.append("\nАренда не запрошена.");
+        if(seen.extra!=null && !seen.extra.isEmpty())s.append('\n').append(seen.extra);
+        return s.toString();
+    }
     private static byte[] message(byte[] original,Reply r,boolean release){
         byte[] q=original.clone();
         Arrays.fill(q,285,q.length,(byte)0);
@@ -418,8 +507,13 @@ final class Dhcp implements EcmTrial.Input {
                     remember(r,(clock.getAsLong()-first)/1000000,(clock.getAsLong()-start)/1000000,discoverNo);
                     continue;
                 }
-                String timing="\nОтвет DHCP за "+((clock.getAsLong()-first)/1000000)+" мс";
-                result=r.text+timing;
+                long replyMs=(clock.getAsLong()-first)/1000000;
+                if(run.mode==Mode.OFFER){
+                    remember(r,replyMs,(clock.getAsLong()-start)/1000000,discoverNo);
+                    result=describeOffer(r,replyMs);
+                    return n;
+                }
+                result=r.text+"\nОтвет DHCP за "+replyMs+" мс";
                 if(run.cancelled())return n;
                 if(!r.direct){result+="\nДля аренды нужен прямой ответ роутера.";return n;}
                 selected=r;

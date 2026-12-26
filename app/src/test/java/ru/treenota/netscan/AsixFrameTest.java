@@ -103,6 +103,10 @@ public class AsixFrameTest {
         assertEquals("IPv4",AsixFrame.kind(ip));
         byte[] ip6=frame(60,1);ip6[12]= (byte)0x86;ip6[13]=(byte)0xdd;
         assertEquals("IPv6",AsixFrame.kind(ip6));
+        byte[] pad=frame(60,1);pad[12]=(byte)0x88;pad[13]=0x63;
+        assertEquals("PPPoE-Discovery",AsixFrame.kind(pad));
+        pad[13]=0x64;
+        assertEquals("PPPoE-Session",AsixFrame.kind(pad));
     }
     @Test public void phy(){
         assertEquals("1000 Мбит/с · Full Duplex",AsixFrame.phy(0xa400));

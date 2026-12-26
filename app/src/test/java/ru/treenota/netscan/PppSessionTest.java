@@ -79,6 +79,20 @@ public class PppSessionTest {
     @Test public void rejectedOnce(){deny=true;assertTrue(start("CHAP-MD5",false).contains("отклонил"));assertEquals(1,writes);}
     @Test public void lost(){drop=true;assertTrue(start("PAP",true).contains("перестал"));assertEquals(3,echo);}
     @Test public void terminated(){remote=true;assertTrue(start("PAP",true).contains("Провайдер завершил"));}
+    @Test public void cancelStopsSession(){
+        run.login=new PppLogin("a","b",true);
+        queue.add(packet(0xc023,2,1,(byte)0));
+        run.cancel();
+        String s=new PppSession(run,this::read,this::send,()->now,peer,123).connect(new byte[2048],"PAP");
+        assertTrue(s.contains("отменено") || s.contains("завершён"));
+        assertTrue(s.contains("Ethernet RX"));
+    }
+    @Test public void cancelAfterAuthKeepsUiReason(){
+        String s=start("PAP",true);
+        assertTrue(s.contains("завершён") || s.contains("отменено"));
+        assertTrue(s.contains("Session"));
+        assertTrue(s.contains("последний вход") || s.contains("IPv4"));
+    }
     @Test public void noDnsAndWrongAck(){
         Ipcp ip=new Ipcp();
         ip.reply(4,1,Arrays.copyOfRange(ip.request(),6,18));
