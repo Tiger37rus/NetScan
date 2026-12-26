@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
         if(!Integer.valueOf(config).equals(old))scan();
     }
     private UsbJournal history;
+    private TrialLog trial;
     private UsbDevice pending;
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
@@ -103,13 +104,14 @@ public final class MainActivity extends Activity {
                 log((detached?"USB detach":"USB attach")+" · "+(System.nanoTime()/1000000L)
                     +" мс · устройств "+listed
                     +" · соединение "+(busy?"занято":"свободно"));
-                if(LinkHub.keepsActivity() && detached){
+                if(detached && (LinkHub.keepsActivity() || UsbOwner.busy())){
                     LinkHub.set(new LinkState(LinkState.Phase.LINK_LOST,LinkHub.snapshot().kind,
                         LinkHub.snapshot().profile,"",LinkHub.snapshot().ipv4,LinkHub.snapshot().dns,
                         LinkHub.snapshot().link,"USB-адаптер отключён. Повторный вход сам не выполняется.",
                         LinkHub.snapshot().mtu,LinkHub.snapshot().startedAt,LinkHub.snapshot().rx,LinkHub.snapshot().tx,
                         false,LinkHub.snapshot().params,false,false,false));
                     PppVpnService.requestStop(MainActivity.this);
+                    log("Аварийное отключение запрошено. Повторный вход сам не выполняется.");
                 }
                 pending = null;
                 log(detached ? "USB-адаптер отключён" : "USB подключён");
@@ -306,14 +308,24 @@ public final class MainActivity extends Activity {
                     ClipData.newPlainText("NetScan",history.report() + "При копировании: " + monitor.currentStatus()));
             Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();
         });
-        button(details,"Очистить",v -> { history.clear(); journal.setText(history.report()); });
+        button(details,"Полный журнал испытания",v -> {
+            String full=(trial==null?"":trial.full());
+            if(full.isEmpty())full=history.report();
+            getSystemService(ClipboardManager.class).setPrimaryClip(
+                    ClipData.newPlainText("NetScan полный журнал",full));
+            Toast.makeText(this,"Полный журнал скопирован",Toast.LENGTH_SHORT).show();
+        });
+        button(details,"Очистить",v -> { history.clear(); if(trial!=null)trial.clear(); journal.setText(history.report()); });
         journal = label(details,"",13);
         journal.setTypeface(Typeface.MONOSPACE);
         journal.setTextIsSelectable(true);
         history = new UsbJournal(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
                 Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT,
                 state == null ? null : state.getString("usbLog"));
+        trial=new TrialLog(new java.io.File(getFilesDir(),"netscan-trial.log"));
+        trial.load();
         journal.setText(history.report());
+        noteExit();
         if (state != null && state.getBoolean("usbPending"))
             log("Экран восстановлен во время проверки. Проверьте разрешение и повторите чтение USB.");
         usb = getSystemService(UsbManager.class);
@@ -399,7 +411,21 @@ public final class MainActivity extends Activity {
 
     private void log(String line) {
         history.add(line);
-        journal.setText(history.report());
+        if(trial!=null)trial.add(java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))+"  "+line);
+        if(journal!=null)journal.setText(history.report());
+    }
+    private void noteExit(){
+        if(Build.VERSION.SDK_INT<30)return;
+        try{
+            android.app.ActivityManager am=getSystemService(android.app.ActivityManager.class);
+            if(am==null)return;
+            java.util.List<android.app.ApplicationExitInfo> list=am.getHistoricalProcessExitReasons(getPackageName(),0,3);
+            for(android.app.ApplicationExitInfo info:list){
+                log("Предыдущий выход · причина "+info.getReason()
+                    +" · "+info.getDescription()
+                    +" · "+info.getTimestamp());
+            }
+        }catch(RuntimeException ignored){}
     }
 
     private static String id(UsbDevice d) {
@@ -453,7 +479,7 @@ public final class MainActivity extends Activity {
         public void run(){
             if(!polling)return;
             devices.postDelayed(this,2500);
-            if(usb==null || busy || readingLink || pending!=null)return;
+            if(usb==null || busy || readingLink || pending!=null || UsbOwner.busy() || LinkHub.keepsActivity())return;
             java.util.List<UsbDevice> list=new java.util.ArrayList<>(usb.getDeviceList().values());
             for(int j=0;j<list.size();j++){
                 nextDevice=(nextDevice+1)%list.size();

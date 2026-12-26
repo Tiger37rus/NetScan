@@ -16,10 +16,18 @@ public final class PppVpnService extends VpnService {
     private FileInputStream tunIn;
     private FileOutputStream tunOut;
     private Thread worker;
-    private volatile boolean stopping,forwarding,internet;
+    private volatile boolean stopping,forwarding,internet,usbWatch;
     private long rx,tx,startedAt,shownAt;
+    private final Halt halt=new Halt();
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,1000);}};
+    private final BroadcastReceiver usbWatchReceiver=new BroadcastReceiver(){
+        public void onReceive(Context context,Intent intent){
+            if(!UsbManager.ACTION_USB_DEVICE_DETACHED.equals(intent.getAction()))return;
+            LinkHub.note("VPNService · USB detach · "+(System.nanoTime()/1000000L)+" мс");
+            haltNow("USB-адаптер отключён");
+        }
+    };
 
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent!=null && STOP.equals(intent.getAction())){
@@ -27,8 +35,9 @@ public final class PppVpnService extends VpnService {
             return START_NOT_STICKY;
         }
         startNotice();
+        watchUsb();
         if(worker==null || !worker.isAlive()){
-            stopping=false;LinkHub.stopRequested=false;forwarding=false;internet=false;rx=tx=0;
+            stopping=false;LinkHub.stopRequested=false;forwarding=false;internet=false;rx=tx=0;halt.reset();
             worker=new Thread(this::work,"netscan-link");
             worker.start();
             ui.post(tick);
@@ -42,20 +51,42 @@ public final class PppVpnService extends VpnService {
         super.onRevoke();
     }
     @Override public void onDestroy(){
-        requestStop();
+        haltNow("служба остановлена");
         ui.removeCallbacks(tick);
+        unwatchUsb();
         super.onDestroy();
     }
     static void requestStop(Context context){
         Intent stop=new Intent(context,PppVpnService.class).setAction(STOP);
         context.startService(stop);
     }
-    private void requestStop(){
+    private void requestStop(){haltNow("остановка");}
+    private void haltNow(String reason){
+        if(!halt.begin(reason))return;
         stopping=true;LinkHub.stopRequested=true;
+        LinkHub.note("Аварийное отключение начато · "+reason
+            +" · поток "+Thread.currentThread().getName());
         CableRun run=LinkHub.run;
         if(run!=null)run.cancel();
         if(LinkHub.snapshot().active())LinkHub.set(state(LinkState.Phase.DISCONNECTING,LinkHub.snapshot().error));
-        closeTun();
+        new Thread(()->{
+            long begin=System.nanoTime();
+            closeTun();
+            LinkHub.note("TUN закрыт · "+((System.nanoTime()-begin)/1000000L)
+                +" мс · рабочий поток "+(worker!=null && worker.isAlive()?"ещё работает":"завершён"));
+        },"netscan-halt").start();
+    }
+    private void watchUsb(){
+        if(usbWatch)return;
+        IntentFilter filter=new IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(usbWatchReceiver,filter,RECEIVER_NOT_EXPORTED);
+        else registerReceiver(usbWatchReceiver,filter);
+        usbWatch=true;
+    }
+    private void unwatchUsb(){
+        if(!usbWatch)return;
+        try{unregisterReceiver(usbWatchReceiver);}catch(RuntimeException ignored){}
+        usbWatch=false;
     }
     private void work(){
         if(!UsbOwner.acquire("link")){fail("USB уже занят другой проверкой NetScan.");return;}
@@ -108,9 +139,13 @@ public final class PppVpnService extends VpnService {
         }catch(RuntimeException e){
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
         }finally{
+            long begin=System.nanoTime();
             closeTun();
             if(port!=null)port.close();
             if(ecm!=null)ecm.close();
+            LinkHub.note("Остановка USB/VPN · "+((System.nanoTime()-begin)/1000000L)
+                +" мс · аварийное="+(halt.started()?"да":"нет")
+                +(halt.started()?" · "+halt.elapsedMs()+" мс":""));
             LinkHub.run=null;
             LinkHub.clearSecrets();
             LinkHub.pendingStatic=null;

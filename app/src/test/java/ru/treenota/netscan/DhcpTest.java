@@ -110,6 +110,7 @@ public class DhcpTest {
         assertTrue(check.summary().contains("10.0.0.88"));
         assertTrue(check.summary().contains("Аренда не запрошена"));
         assertTrue(check.summary().contains("CIDR /24"));
+        assertTrue(check.summary().contains("Первый кадр USB") || check.summary().contains("Ответ DHCP"));
         assertEquals(1,packets.size());
         assertEquals(1,packets.get(0)[284]);
     }

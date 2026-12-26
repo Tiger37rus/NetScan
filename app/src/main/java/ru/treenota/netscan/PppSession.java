@@ -14,7 +14,7 @@ final class PppSession {
     final byte[] peer;
     final int sid;
     final Ipcp ip=new Ipcp();
-    private int rxEth,rxSess,rxLcp,rxAuth,rxIpcp,rxIp,drop;
+    private int rxEth,rxSess,rxLcp,rxAuth,rxIpcp,rxIp,drop,echoTx,echoRx;
     private long lastIn;
     boolean remote;
     String concentrator="";
@@ -59,7 +59,7 @@ final class PppSession {
         PppDns dns=null;
         String lastPing="";
         long onlineAt=0,shown=-1;
-        rxEth=rxSess=rxLcp=rxAuth=rxIpcp=rxIp=drop=0;lastIn=0;
+        rxEth=rxSess=rxLcp=rxAuth=rxIpcp=rxIp=drop=echoTx=echoRx=0;lastIn=0;
         if(pap){identifier=1;send(PAP,1,identifier,run.login.pap());}
         try{
             while(!run.cancelled()){
@@ -71,7 +71,7 @@ final class PppSession {
                 if(online && now>=echoAt){
                     if(misses>=3)return "Узел PPP перестал отвечать на LCP Echo."+stats();
                     echoId=(echoId+1)&255;
-                    send(LCP,9,echoId,new byte[4]);misses++;echoAt=now+15*SECOND;
+                    send(LCP,9,echoId,new byte[4]);misses++;echoTx++;echoAt=now+15*SECOND;
                 }
                 if(online && ping==null && dns==null){
                     CableRun.Probe ask=run.takeProbe();
@@ -140,7 +140,7 @@ final class PppSession {
                     if(code==9 && data.length>=4){
                         Arrays.fill(data,0,4,(byte)0);send(LCP,10,id,data);misses=0;
                     }
-                    if(code==10 && id==echoId && data.length>=4)misses=0;
+                    if(code==10 && id==echoId && data.length>=4){misses=0;echoRx++;}
                     continue;
                 }
                 if(!authorized){
@@ -191,6 +191,7 @@ final class PppSession {
     }
     private String stats(){
         return "\nEthernet RX "+rxEth+" · Session "+rxSess+" · LCP "+rxLcp
+            +" · Echo TX "+echoTx+" · Echo RX "+echoRx
             +" · вход "+rxAuth+" · IPCP "+rxIpcp+" · IPv4 "+rxIp+" · отброшено "+drop
             +(lastIn==0?"":" · последний вход "+((clock.getAsLong()-lastIn)/1000000L)+" мс назад");
     }

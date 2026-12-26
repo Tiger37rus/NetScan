@@ -15,6 +15,7 @@ final class Dhcp implements EcmTrial.Input {
     private final byte[] adapter;
     private final LongSupplier clock;
     private final List<Seen> offers=new ArrayList<>();
+    private long firstUsbAt;
     Dhcp(EcmTrial.Input input,LanMarker.Output output){
         this(input,output,false);
     }
@@ -319,6 +320,7 @@ final class Dhcp implements EcmTrial.Input {
         s.append("\nот начала ").append(seen.firstMs).append(" мс");
         s.append(" · от запроса ").append(seen.replyMs).append(" мс");
         s.append(" · DISCOVER ").append(seen.discover);
+        if(firstUsbAt>0)s.append("\nПервый кадр USB · ").append(firstUsbAt).append(" мс");
         if(run.link!=null && !run.link.isEmpty())s.append("\nЛинк ").append(run.link);
         s.append("\nАренда не запрошена.");
         if(seen.extra!=null && !seen.extra.isEmpty())s.append('\n').append(seen.extra);
@@ -471,7 +473,7 @@ final class Dhcp implements EcmTrial.Input {
         Reply selected=null;
         long start=clock.getAsLong();
         result="Подходящего предложения DHCP не получено.";
-        long first=start;
+        long first=start,firstUsb=0;
         int discoverNo=1;
         boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT;
         if(operator)result="Оператор не определён. Нет подходящего предложения DHCP.";
@@ -498,6 +500,7 @@ final class Dhcp implements EcmTrial.Input {
             }
             int n=input.read(b,Math.min(left,300));
             if(n<=0)continue;
+            if(firstUsb==0){firstUsb=clock.getAsLong();firstUsbAt=(firstUsb-first)/1000000;}
             Reply r=parse(b,n,request);
             if(r==null)continue;
             if(selected==null){

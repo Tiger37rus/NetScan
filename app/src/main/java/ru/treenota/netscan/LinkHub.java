@@ -15,6 +15,10 @@ final class LinkHub {
     static CableRun.Mode pendingMode=CableRun.Mode.ONLINE;
     static volatile boolean stopRequested;
     static volatile CableRun run;
+    static synchronized void note(String line){
+        if(line==null || line.isEmpty())return;
+        lastJournal=(lastJournal==null?"":lastJournal)+line+"\n";
+    }
 
     static synchronized LinkState snapshot(){return state;}
     static void listen(Consumer<LinkState> listener){listeners.add(listener);}

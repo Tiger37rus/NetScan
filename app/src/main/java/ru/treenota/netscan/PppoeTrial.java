@@ -138,7 +138,7 @@ final class PppoeTrial {
             }
         }catch(RuntimeException e){info="Обмен по USB прерван.";}
         finally{
-            if(sid>0 && !remote){
+            if(sid>0 && !remote && !LinkHub.stopRequested){
                 byte[] close=new byte[60];
                 System.arraycopy(r,0,close,0,15);
                 close[15]=(byte)0xa7;put(close,16,sid);

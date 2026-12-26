@@ -92,6 +92,14 @@ public class PppSessionTest {
         assertTrue(s.contains("завершён") || s.contains("отменено"));
         assertTrue(s.contains("Session"));
         assertTrue(s.contains("последний вход") || s.contains("IPv4"));
+        assertTrue(s.contains("Echo TX") || s.contains("Echo RX") || s.contains("LCP"));
+    }
+    @Test public void cancelDuringAuth(){
+        run.login=new PppLogin("a","b",true);
+        queue.add(packet(0xc023,2,1,(byte)0));
+        String s=new PppSession(run, (b,wait)->{run.cancel();return -1;}, this::send, ()->now, peer, 123)
+            .connect(new byte[2048],"PAP");
+        assertTrue(s.contains("отменено"));
     }
     @Test public void noDnsAndWrongAck(){
         Ipcp ip=new Ipcp();

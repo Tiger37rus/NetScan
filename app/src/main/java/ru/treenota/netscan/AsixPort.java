@@ -81,6 +81,7 @@ final class AsixPort implements AutoCloseable {
         mark(log,started,"Модель · "+AsixGuard.model(rev)+" · bcdDevice 0x"+rev);
         notePhy(c,log,"PHY без захвата",started);
         noteRegs(c,log,"Регистры без захвата",started);
+        keepUsb(c,log,started);
         byte[] mac=readMac(c);
         if(mac!=null)mark(log,started,"MAC адаптера прочитан");
         return "Состояние прочитано без захвата интерфейса.";
@@ -98,6 +99,7 @@ final class AsixPort implements AutoCloseable {
             if(!revision(rev) || query(c,0x80,8,0)!=1)return null;
             notePhy(c,log,"PHY до захвата",started);
             noteRegs(c,log,"Регистры до захвата",started);
+            keepUsb(c,log,started);
             UsbEndpoint in=null,out=null;
             for(int k=0;k<device.getConfigurationCount();k++){
                 UsbConfiguration cfg=device.getConfiguration(k);
@@ -136,6 +138,7 @@ final class AsixPort implements AutoCloseable {
             }
             if(!afterClaim.contains("Мбит/с") && !recover(c,log,started))
                 mark(log,started,"Восстановление линка не подтверждено.");
+            keepUsb(c,log,started);
             String link=notePhy(c,log,"PHY после восстановления",started);
             if(step==Step.RECOVER){
                 byte[] mac=readMac(c);
@@ -191,8 +194,7 @@ final class AsixPort implements AutoCloseable {
         mark(log,started,"BMCR · "+bmcr+" · BMSR · "+bmsr);
         if(bmcr<0)return false;
         if(!writePhy(c,AsixPhy.BMCR,AsixPhy.restartAutoneg(bmcr),log,started))return false;
-        int detach=c.controlTransfer(0x40,0xc0,0x0501,0,null,0,800);
-        mark(log,started,"AUTODETACH · rc="+detach);
+        keepUsb(c,log,started);
         for(int i=0;i<12;i++){
             bmsr=readPhy(c,AsixPhy.BMSR);
             String state=notePhy(c,log,"PHY ожидание автосогласования",started);
@@ -256,6 +258,18 @@ final class AsixPort implements AutoCloseable {
             +" · BMSR="+readPhy(c,AsixPhy.BMSR)+" · chip="+read8(c,STATUS)
             +" · AUTODETACH="+readAutodetach(c));
     }
+    static void keepUsb(UsbDeviceConnection c,StringBuilder log,long started){
+        int rc;
+        try{rc=c.controlTransfer(0x40,AsixDetach.CMD,AsixDetach.value(false),0,null,0,800);}
+        catch(RuntimeException e){rc=-1;}
+        mark(log,started,"AUTODETACH выкл · "+AsixDetach.writeText(rc)
+            +" · "+AsixDetach.readText(readAutodetachRc(c),readAutodetach(c)));
+    }
+    static int readAutodetachRc(UsbDeviceConnection c){
+        byte[] raw=new byte[2];
+        try{return c.controlTransfer(0xc0,AsixDetach.CMD,0,0,raw,2,800);}
+        catch(RuntimeException e){return -1;}
+    }
     static String macText(byte[] mac){
         if(mac==null || mac.length!=6)return "";
         StringBuilder s=new StringBuilder();
@@ -272,8 +286,10 @@ final class AsixPort implements AutoCloseable {
     static int readAutodetach(UsbDeviceConnection c){
         byte[] raw=new byte[2];
         try{
-            int n=c.controlTransfer(0xc0,0xc0,0,0,raw,2,800);
+            int n=c.controlTransfer(0xc0,AsixDetach.CMD,0,0,raw,2,800);
             if(n==2)return (raw[0]&255)|((raw[1]&255)<<8);
+            if(n==1)return raw[0]&255;
+            n=c.controlTransfer(0xc0,AsixDetach.CMD,0,0,raw,1,800);
             if(n==1)return raw[0]&255;
             return -1;
         }catch(RuntimeException e){return -1;}
@@ -425,13 +441,21 @@ final class AsixPort implements AutoCloseable {
         else rxOther++;
     }
     public void close(){
+        boolean gone=false;
         try{
+            int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
+            gone=n<0;
+        }catch(RuntimeException e){gone=true;}
+        if(gone){
+            mark(diag,started,"USB уже недоступен. Восстановление регистров пропущено.");
+        }else try{
             notePhy(connection,diag,"PHY перед освобождением",started);
+            keepUsb(connection,diag,started);
             if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);
             else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
         try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
-        try{notePhy(connection,diag,"PHY после освобождения",started);}catch(RuntimeException ignored){}
+        if(!gone)try{notePhy(connection,diag,"PHY после освобождения",started);}catch(RuntimeException ignored){}
         if(owned)try{connection.close();}catch(RuntimeException ignored){}
     }
 }
