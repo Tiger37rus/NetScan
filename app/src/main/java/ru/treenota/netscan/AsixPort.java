@@ -20,7 +20,7 @@ final class AsixPort implements AutoCloseable {
     private final byte[] pending=new byte[48*1024];
     private List<byte[]> frames=java.util.List.of();
     private int frameAt;
-    private int rxFrames,txFrames,rxSilent,rxErrors,txErrors;
+    private int rxFrames,txFrames,rxSilent,rxZero,rxOk,rxBytes,rxErrors,txErrors,rxNotes;
     private int savedRx=-1,savedMedium=-1,savedPath=-1;
     private boolean firstTx=true;
     private final long started;
@@ -208,7 +208,7 @@ final class AsixPort implements AutoCloseable {
         return write8(c,0xb9,0x02,log,started) && write16(c,RX,0,log,started)
             && write8(c,0x54,0x04,log,started) && write8(c,0x55,0x10,log,started)
             && write8(c,0x41,0xff,log,started) && write8(c,0x43,0,log,started) && write8(c,0x46,0,log,started)
-            && write8(c,0x9e,0,log,started) && write8(c,0xb1,0,log,started) && write8(c,0xcc,0,log,started);
+            && write8(c,0x9e,0,log,started) && write8(c,0xb1,0,log,started) && write8(c,0xcc,1,log,started);
     }
     private static boolean configure(UsbDeviceConnection c,String link,StringBuilder log,long started){
         int usb=read8(c,LINK);
@@ -228,8 +228,10 @@ final class AsixPort implements AutoCloseable {
             {7,0,0,0x03,0x3f}
         };
         int medium=0x100|0x20|0x10|(full?0x02:0)|(giga?0x01:0);
-        return write(c,BULK,table[index],log,started) && write16(c,MEDIUM,medium,log,started)
+        boolean ok=write(c,BULK,table[index],log,started) && write16(c,MEDIUM,medium,log,started)
             && write16(c,RX,RX_START,log,started) && write8(c,MONITOR,0x04,log,started) && write8(c,PATH,0x03,log,started);
+        mark(log,started,"RX_CTL · "+read16(c,RX)+" · PATH · "+read8(c,PATH)+" · TX_HDR · "+read8(c,0xcc));
+        return ok;
     }
     static String readLink(UsbDeviceConnection c){
         return notePhy(c,new StringBuilder(),"PHY",System.nanoTime());
@@ -326,10 +328,18 @@ final class AsixPort implements AutoCloseable {
             while(frameAt>=frames.size()){
                 int n=connection.bulkTransfer(input,pending,pending.length,timeout);
                 if(n<0){rxSilent++;return n;}
-                if(n==0)return 0;
-                frames=AsixFrame.receive(pending,n);
+                if(n==0){rxZero++;return 0;}
+                rxOk++;
+                rxBytes+=n;
+                AsixFrame.Rx decoded=AsixFrame.decode(pending,n);
+                frames=decoded.frames;
                 frameAt=0;
-                if(frames.isEmpty()){rxErrors++;return 0;}
+                if(!decoded.ok() || frames.isEmpty()){
+                    rxErrors++;
+                    noteRx(decoded);
+                    return 0;
+                }
+                noteRx(decoded);
             }
             byte[] frame=frames.get(frameAt++);
             int n=Math.min(frame.length,buffer.length);
@@ -359,13 +369,24 @@ final class AsixPort implements AutoCloseable {
             int n=test.read(buffer,5000);
             String summary=test.summary();
             diag.append("Кадры TX ").append(txFrames).append(" · RX ").append(rxFrames)
+                .append(" · успешных Bulk IN ").append(rxOk)
+                .append(" · байт Bulk IN ").append(rxBytes)
+                .append(" · Bulk IN нулевой длины ").append(rxZero)
                 .append(" · Bulk IN без данных ").append(rxSilent)
-                .append(" · пустые или повреждённые Bulk IN ").append(rxErrors)
+                .append(" · отклонённых Bulk IN ").append(rxErrors)
                 .append(" · ошибки Bulk OUT ").append(txErrors).append("\n");
             diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
             if(summary!=null)return summary;
             return n>0?"Получено по USB: "+n+" Б.":"Данные не получены.";
         }finally{java.util.Arrays.fill(buffer,(byte)0);}
+    }
+    private void noteRx(AsixFrame.Rx decoded){
+        if(rxNotes>=8)return;
+        rxNotes++;
+        diag.append(decoded.brief())
+            .append(" · trailer ").append(AsixFrame.trailerHex(pending,decoded.bytes))
+            .append(" · desc ").append(AsixFrame.descHex(pending,decoded.bytes))
+            .append("\n");
     }
     public void close(){
         try{

@@ -1102,11 +1102,10 @@ public final class MainActivity extends Activity {
             }
             if(task!=Task.CHANNELS) {
                 verdict.append(trial(d,c,active,rev,raw,out,task,run));
-                String after=AdapterLink.read(id(d),rev,active,active==2 && EcmTrial.union(raw),
-                    (type,req,val,idx,buf,ms)->c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
+                String after=freshLink(d,c,rev,active,raw,out,asixB);
                 link.setLength(0);
                 link.append(after);
-                out.append("PHY после проверки · ").append(after).append("\n");
+                out.append("PHY после проверки · ").append(after).append(" · свежее чтение\n");
                 out.append("\n").append(verdict);
                 return;
             }
@@ -1200,6 +1199,23 @@ public final class MainActivity extends Activity {
             public boolean select(int alt){return c.setInterface(alt==0?idle:data);}
             public boolean release(){return c.releaseInterface(idle);}
         },out,test);}finally{if(selected!=null)out.append(trace.report());}
+    }
+    private String freshLink(UsbDevice d,UsbDeviceConnection c,String rev,int active,byte[] raw,StringBuilder out,boolean asixB){
+        String after=AdapterLink.read(id(d),rev,active,active==2 && EcmTrial.union(raw),
+            (type,req,val,idx,buf,ms)->c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
+        if(!asixB || after.contains("Мбит/с"))return after;
+        out.append("После освобождения USB линк может вернуться сам. Ждём ограниченное автосогласование.\n");
+        for(int i=0;i<8;i++){
+            try{Thread.sleep(500);}catch(InterruptedException e){Thread.currentThread().interrupt();return after;}
+            after=AdapterLink.read(id(d),rev,active,false,
+                (type,req,val,idx,buf,ms)->c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
+            if(after.contains("Мбит/с")){
+                out.append("Линк вернулся без переподключения USB.\n");
+                return after;
+            }
+        }
+        out.append("Линк не вернулся за ограниченное ожидание.\n");
+        return after;
     }
     private String journalModel(UsbDevice d){
         if(id(d).equals("0B95:1790")){
