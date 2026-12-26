@@ -418,6 +418,7 @@ public final class MainActivity extends Activity {
         polling=false; devices.removeCallbacks(poll); InstallPrompt.pause(this); super.onPause();
     }
     protected void onDestroy() {
+        holdScreen(false);
         if(devices!=null)devices.removeCallbacks(clock);
         log("Экран закрыт · "+SystemClock.elapsedRealtime()+" мс");
         if(manualLogin!=null){manualLogin.clear();manualLogin=null;}
@@ -1088,6 +1089,7 @@ public final class MainActivity extends Activity {
         }
         activeRun=run;
         busy = true;
+        holdScreen(run!=null && ScreenHold.forWatch(run.mode));
         scan();
         IO.execute(() -> {
             StringBuilder out = new StringBuilder(id(d)).append(" · ")
@@ -1099,9 +1101,13 @@ public final class MainActivity extends Activity {
             finally {if(login!=null)login.clear();UsbOwner.release("diag");}
             java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
             runOnUiThread(() -> {
-                if (isDestroyed() || isFinishing()) return;
+                if (isDestroyed() || isFinishing()) {
+                    holdScreen(false);
+                    return;
+                }
                 busy = false;
                 activeRun=null;
+                holdScreen(false);
                 if (token != generation || !present(d)) log("USB изменился, повторите проверку");
                 else {
                     if(link.length()>0)updateLink(d.getDeviceName(),link.toString());
@@ -1368,6 +1374,11 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this,"Журнал скопирован и сохранён: "+file.getAbsolutePath(),Toast.LENGTH_LONG).show();
             });
         });
+    }
+    private void holdScreen(boolean keep){
+        if(getWindow()==null)return;
+        if(keep)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void watchUsb(UsbDevice d){
         if(!experimental){log("Включите экспериментальный захват и повторите.");return;}
