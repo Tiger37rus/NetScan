@@ -58,7 +58,9 @@ final class LanSession {
                     step++;
                     run.stage(card(renewals)+"\n"+probes+"\n"+path.stats());
                 }
+                if(run.cancelled() || LinkHub.haltIo)break;
                 pump(path,now);
+                if(run.cancelled() || LinkHub.haltIo)break;
                 int n=input.read(buffer,200);
                 if(n<=0)continue;
                 if(path.asksUs(buffer,n)){
@@ -68,9 +70,9 @@ final class LanSession {
                 }
                 byte[] ip=path.unwrap(buffer,n,now);
                 if(ip!=null){
-                    if(step>0 && path.echoReply(ip,ip.length,0x4e53))
+                    if(step>0 && step<4 && path.echoReply(ip,ip.length,0x4e53,step,step==1?path.gateway:step==2?new byte[]{1,1,1,1}:new byte[]{8,8,8,8}))
                         probes=probeName(step-1)+" · ответ получен";
-                    else if(step>0 && path.dnsReply(ip,ip.length,0x4e53))
+                    else if(step>0 && path.dnsReply(ip,ip.length,0x4e53,path.dns1))
                         probes="DNS · ответ получен";
                     if(run.tunnel!=null && run.tunnel.ready()){run.tunnel.write(ip,ip.length);path.delivered();}
                 }
@@ -87,7 +89,8 @@ final class LanSession {
         }catch(RuntimeException e){
             probes="Сеанс DHCP прерван при обмене по USB.";
         }finally{
-            if(release)send(Dhcp.message(request,ack,true),path);
+            if(release && !run.cancelled() && !LinkHub.haltIo)send(Dhcp.message(request,ack,true),path);
+            else if(release)LinkHub.note("DHCPRELEASE пропущен при остановке.");
             run.stage(card(renewals)+"\n"+probes+"\n"+path.stats());
         }
         return card(renewals)+"\n"+probes+"\n"+path.stats();
@@ -112,6 +115,7 @@ final class LanSession {
         if(run.tunnel==null || !run.tunnel.ready())return;
         byte[] packet=new byte[1600];
         for(int i=0;i<16;i++){
+            if(run.cancelled() || LinkHub.haltIo)return;
             int n=run.tunnel.read(packet);
             if(n<=0)break;
             path.tunIn++;
@@ -121,7 +125,7 @@ final class LanSession {
         }
     }
     private boolean send(byte[] frame,LanPath path){
-        if(frame==null)return false;
+        if(frame==null || run.cancelled() || LinkHub.haltIo)return false;
         boolean ok=false;
         try{ok=output.send(frame)==frame.length;}catch(RuntimeException ignored){}
         path.sent(ok);

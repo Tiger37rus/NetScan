@@ -94,13 +94,27 @@ final class LanPath {
         return ip;
     }
     boolean echoReply(byte[] ip,int n,int id){
-        return ip!=null && n>=28 && (ip[0]&0xf0)==0x40 && ip[9]==1 && ip[20]==0
-            && word(ip,24)==id && Arrays.equals(Arrays.copyOfRange(ip,16,20),local);
+        return echoReply(ip,n,id,-1,null);
+    }
+    boolean echoReply(byte[] ip,int n,int id,int seq,byte[] from){
+        if(ip==null || n<28 || (ip[0]&0xf0)!=0x40 || ip[9]!=1 || ip[20]!=0)return false;
+        int total=word(ip,2);
+        int ihl=(ip[0]&15)*4;
+        if(total<28 || total>n || ihl<20 || ihl+8>total)return false;
+        if(sum(ip,ihl,total-ihl,0)!=0xffff)return false;
+        if(word(ip,24)!=id)return false;
+        if(seq>=0 && word(ip,26)!=seq)return false;
+        if(!Arrays.equals(Arrays.copyOfRange(ip,16,20),local))return false;
+        return from==null || Arrays.equals(Arrays.copyOfRange(ip,12,16),from);
     }
     boolean dnsReply(byte[] ip,int n,int id){
-        return ip!=null && n>=40 && (ip[0]&0xf0)==0x40 && ip[9]==17
-            && word(ip,20)==53 && word(ip,22)==12000 && word(ip,28)==id
-            && Arrays.equals(Arrays.copyOfRange(ip,16,20),local);
+        return dnsReply(ip,n,id,null);
+    }
+    boolean dnsReply(byte[] ip,int n,int id,byte[] from){
+        if(ip==null || n<40 || (ip[0]&0xf0)!=0x40 || ip[9]!=17)return false;
+        if(word(ip,20)!=53 || word(ip,22)!=12000 || word(ip,28)!=id)return false;
+        if(!Arrays.equals(Arrays.copyOfRange(ip,16,20),local))return false;
+        return from==null || Arrays.equals(Arrays.copyOfRange(ip,12,16),from);
     }
     byte[] wrap(byte[] ip,int n,long now){
         if(ip==null || n<20 || (ip[0]&0xf0)!=0x40){drop("не IPv4");return null;}

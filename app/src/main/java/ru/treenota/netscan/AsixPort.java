@@ -364,6 +364,7 @@ final class AsixPort implements AutoCloseable {
     EcmTrial.Input input(){
         return (buffer,timeout)->{
             while(frameAt>=frames.size()){
+                if(LinkHub.haltIo)return -1;
                 int n;
                 try{n=connection.bulkTransfer(input,pending,pending.length,timeout);}
                 catch(RuntimeException e){rxSilent++;return -1;}
@@ -392,6 +393,7 @@ final class AsixPort implements AutoCloseable {
     }
     LanMarker.Output output(){
         return frame->{
+            if(LinkHub.haltIo){txErrors++;return -1;}
             if(firstTx)notePhy(connection,diag,"PHY перед первым кадром",started);
             byte[] usb=AsixFrame.transmit(frame,frame.length);
             if(usb==null){txErrors++;noteTx(-1,0,frame.length);return -1;}
@@ -518,6 +520,7 @@ final class AsixPort implements AutoCloseable {
         return (run!=null && run.cancelled())?"Наблюдение остановлено.":"Наблюдение 5 минут завершено.";
     }
     public void close(){
+        LinkHub.haltIo=true;
         boolean gone=false;
         try{
             int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
@@ -532,9 +535,9 @@ final class AsixPort implements AutoCloseable {
             if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);
             else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
-        mark(diag,started,"Закрытие USB · "+((System.nanoTime()-closeAt)/1000000L)+" мс");
         try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
-        if(!gone)try{notePhy(connection,diag,"PHY после освобождения",started);}catch(RuntimeException ignored){}
         if(owned)try{connection.close();}catch(RuntimeException ignored){}
+        mark(diag,started,"Закрытие USB · "+((System.nanoTime()-closeAt)/1000000L)+" мс");
+        LinkHub.haltIo=false;
     }
 }

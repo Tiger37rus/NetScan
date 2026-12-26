@@ -763,6 +763,7 @@ public final class MainActivity extends Activity {
             if(!activeRun.lastStage.isEmpty())displayStage(activeRun.lastStage);
             button(box,activeRun.mode==CableRun.Mode.CHECK?"Отменить проверку":activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
                 if(activeRun!=null)activeRun.cancel();
+                LinkHub.haltIo=true;
                 v.setEnabled(false);
                 displayStage("Завершаем проверку и освобождаем адаптер…");
             });
@@ -1136,6 +1137,7 @@ public final class MainActivity extends Activity {
                 run.marks.mark("Начало подключения");
             }
         }
+        LinkHub.haltIo=false;
         if(!UsbOwner.acquire("diag")){
             if(login!=null)login.clear();
             log("USB занят активным подключением NetScan");
@@ -1153,7 +1155,7 @@ public final class MainActivity extends Activity {
             StringBuilder link=new StringBuilder();
             try { inspect(d,task,out,verdict,run,link,token); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
-            finally {if(login!=null)login.clear();UsbOwner.release("diag");}
+            finally {if(login!=null)login.clear();LinkHub.haltIo=false;UsbOwner.release("diag");}
             java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) {

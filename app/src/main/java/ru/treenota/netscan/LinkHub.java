@@ -15,6 +15,7 @@ final class LinkHub {
     static StaticProfile pendingStatic;
     static CableRun.Mode pendingMode=CableRun.Mode.ONLINE;
     static volatile boolean stopRequested;
+    static volatile boolean haltIo;
     static volatile CableRun run;
     static volatile int generation=1;
     static synchronized int nextSession(){return ++generation;}
