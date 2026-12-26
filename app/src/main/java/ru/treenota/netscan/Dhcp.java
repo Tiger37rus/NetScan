@@ -71,7 +71,7 @@ final class Dhcp implements EcmTrial.Input {
         return b;
     }
 
-    private static String ip(byte[] b,int i){
+    static String ip(byte[] b,int i){
         return (b[i]&255)+"."+(b[i+1]&255)+"."+(b[i+2]&255)+"."+(b[i+3]&255);
     }
 
@@ -175,7 +175,7 @@ final class Dhcp implements EcmTrial.Input {
         return s.toString();
     }
 
-    private static class Reply {
+    static class Reply {
         int type;
         long duration,t1,t2;
         byte[] address,server,mac,mask,router;
@@ -187,7 +187,7 @@ final class Dhcp implements EcmTrial.Input {
             return hint+"\n"+text+("0.0.0.0".equals(relay)?"":"\nРетранслятор "+relay);
         }
     }
-    private static Reply parse(byte[] b,int n,byte[] request){
+    static Reply parse(byte[] b,int n,byte[] request){
         Reply r=new Reply();
         if(n<286 || n>b.length || word(b,12)!=0x0800 || (b[14]&240)!=64)return null;
         int h=(b[14]&15)*4, u=14+h, p=u+8, end=14+word(b,16);
@@ -326,7 +326,7 @@ final class Dhcp implements EcmTrial.Input {
         if(seen.extra!=null && !seen.extra.isEmpty())s.append('\n').append(seen.extra);
         return s.toString();
     }
-    private static byte[] message(byte[] original,Reply r,boolean release){
+    static byte[] message(byte[] original,Reply r,boolean release){
         byte[] q=original.clone();
         Arrays.fill(q,285,q.length,(byte)0);
         q[284]=(byte)(release?7:3);
@@ -362,7 +362,7 @@ final class Dhcp implements EcmTrial.Input {
     }
 
     // Renew with ciaddr and a fresh transaction ID, without options 50 and 54.
-    private static byte[] renew(byte[] original,Reply ack,boolean broadcast){
+    static byte[] renew(byte[] original,Reply ack,boolean broadcast){
         byte[] q=message(original,ack,true);
         q[284]=3;
         System.arraycopy(original,285,q,285,6);
@@ -533,7 +533,11 @@ final class Dhcp implements EcmTrial.Input {
             if(!Arrays.equals(selected.server,r.server) || !r.direct || !Arrays.equals(selected.mac,r.mac))continue;
             if(r.type==6){result="Сервер отклонил запрос аренды (DHCPNAK).";return n;}
             if(r.type!=5 || !Arrays.equals(selected.address,r.address) || r.duration==0)continue;
-            if(run.mode==Mode.CONNECT)hold(b,request,r,start);
+            if(run.mode==Mode.CONNECT){
+                if(run.lan && r.router!=null && r.mask!=null)
+                    result=new LanSession(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),start);
+                else hold(b,request,r,start);
+            }
             else confirmed(b,request,r);
             return n;
         }

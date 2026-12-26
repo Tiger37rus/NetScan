@@ -143,6 +143,7 @@ public final class PppVpnService extends VpnService {
         CableRun run=new CableRun(mode,this::stage,LinkHub.pendingStatic,LinkHub.pendingService);
         run.login=LinkHub.pendingLogin;
         run.target=LinkHub.pendingTarget;
+        run.lan=port!=null && mode==CableRun.Mode.CONNECT;
         run.session=LinkHub.nextSession();
         run.marks=new LinkMarks(System.nanoTime());
         run.marks.mark("Начало подключения");
@@ -169,9 +170,9 @@ public final class PppVpnService extends VpnService {
                 :mode==CableRun.Mode.STATIC && LinkHub.pendingStatic!=null
                     ?LinkHub.pendingStatic.check(source,sink,run,mac)
                     :new Dhcp(source,sink,run,mac,System::nanoTime);
-            if(mode==CableRun.Mode.ONLINE)run.onOnline=()->bringUp(run);
+            if(mode==CableRun.Mode.ONLINE || (mode==CableRun.Mode.CONNECT && run.lan && LinkHub.pendingInternet))
+                run.onOnline=()->bringUp(run);
             String result=port!=null?port.run(test):EcmTrial.run(ecm.port(),new StringBuilder(),test);
-            if(asixLog.length()>0)LinkHub.note(asixLog.toString());
             if(run.marks!=null)LinkHub.note(run.marks.report());
             if(LinkClock.sameSession(run.session,LinkHub.generation)
                     && LinkHub.snapshot().phase!=LinkState.Phase.LINK_LOST)finish(result,run);
@@ -227,12 +228,13 @@ public final class PppVpnService extends VpnService {
             ip.local=parse(run.ipv4);
             ip.dns1=parse(run.dns.split(",")[0].trim());
             if(run.dns.contains(","))ip.dns2=parse(run.dns.split(",")[1].trim());
-            RoutePlan plan=RoutePlan.from(ip,run.mru);
+            RoutePlan plan=run.lan?RoutePlan.dhcp(run.ipv4,cidr(run.mask),run.mru,ip.dns1.length==0?run.dns:Ipcp.ip(ip.dns1),Ipcp.ip(ip.dns2))
+                :RoutePlan.from(ip,run.mru);
             Builder builder=new Builder().setSession("NetScan").setMtu(plan.mtu)
                 .addAddress(plan.address,plan.prefix).addRoute("0.0.0.0",0).addRoute("::",0)
                 .setBlocking(false);
-            if(!plan.dns1.isEmpty())builder.addDnsServer(plan.dns1);
-            if(!plan.dns2.isEmpty())builder.addDnsServer(plan.dns2);
+            if(Ipcp.valid(parse(plan.dns1)))builder.addDnsServer(plan.dns1);
+            if(Ipcp.valid(parse(plan.dns2)))builder.addDnsServer(plan.dns2);
             tun=builder.establish();
             if(run.marks!=null)run.marks.mark("TUN");
             if(tun==null){
@@ -290,8 +292,11 @@ public final class PppVpnService extends VpnService {
     private void stage(String text){
         CableRun run=LinkHub.run;
         if(run==null || stopping)return;
-        if(run.mode!=CableRun.Mode.ONLINE && text!=null && (text.contains("адрес получен") || text.contains("Сеанс NetScan")))
-            LinkHub.set(connected(run,false,false,""));
+        if(run.mode!=CableRun.Mode.ONLINE && text!=null && (text.contains("адрес получен") || text.contains("Сеанс NetScan"))){
+            LinkState now=LinkHub.snapshot();
+            if(now.phase!=LinkState.Phase.CONNECTED || !now.androidPath)
+                LinkHub.set(connected(run,false,false,""));
+        }
         else if(LinkHub.snapshot().phase==LinkState.Phase.CONNECTING)
             LinkHub.set(state(LinkState.Phase.CONNECTING,""));
         refresh();
@@ -323,9 +328,10 @@ public final class PppVpnService extends VpnService {
                 ip=end<0?rest:rest.substring(0,end);
             }
         }
-        return new LinkState(LinkState.Phase.CONNECTED,kind(),LinkHub.pendingProfile,"",
+        String extra=run.mask==null||run.mask.isEmpty()?"":"Маска "+run.mask+"\nШлюз "+run.gateway+"\nDNS "+run.dns+"\nСервер "+run.server;
+        return new LinkState(LinkState.Phase.CONNECTED,kind(),LinkHub.pendingProfile,extra,
             ip==null?"":ip,run.dns,run.link,error,run.mru,startedAt,rx,tx,
-            true,ip!=null && !ip.isEmpty(),run.mode==CableRun.Mode.ONLINE,path,inet);
+            true,ip!=null && !ip.isEmpty(),run.mode==CableRun.Mode.ONLINE || (run.lan && path),path,inet);
     }
     private LinkState state(LinkState.Phase phase,String error){
         LinkState old=LinkHub.snapshot();
@@ -382,6 +388,9 @@ public final class PppVpnService extends VpnService {
         if(usb==null || name==null)return null;
         for(UsbDevice device:usb.getDeviceList().values())if(name.equals(device.getDeviceName()))return device;
         return null;
+    }
+    private static int cidr(String mask){
+        return LanPath.prefix(LanPath.parse(mask));
     }
     private static byte[] parse(String ip){
         byte[] out=new byte[4];

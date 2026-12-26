@@ -10,6 +10,11 @@ final class RoutePlan {
         this.dns1=dns1;this.dns2=dns2;
         this.captureIpv4=true;this.captureIpv6=true;this.dropIpv6=true;
     }
+    static RoutePlan dhcp(String address,int prefix,int mtu,String dns1,String dns2){
+        int size=mtu>=576 && mtu<=1500?mtu:1500;
+        int bits=prefix>0 && prefix<=32?prefix:32;
+        return new RoutePlan(address,bits,size,dns1==null?"":dns1,dns2==null?"":dns2);
+    }
     static RoutePlan from(Ipcp ip,int mtu){
         int size=mtu>=128 && mtu<=1492?mtu:1492;
         String dns1=Ipcp.valid(ip.dns1)?Ipcp.ip(ip.dns1):"";

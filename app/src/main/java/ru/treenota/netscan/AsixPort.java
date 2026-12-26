@@ -345,7 +345,9 @@ final class AsixPort implements AutoCloseable {
     }
     private static void mark(StringBuilder log,long started,String text){
         if(log==null)return;
-        log.append("+").append((System.nanoTime()-started)/1000000L).append(" мс · ").append(text).append("\n");
+        long at=(System.nanoTime()-started)/1000000L;
+        log.append("+").append(at).append(" мс · ").append(text).append("\n");
+        LinkHub.note("драйвер +"+at+" мс · "+text);
     }
     private static void restore(UsbDeviceConnection c,StringBuilder log,long started,int rx,int medium,int path){
         if(!write16(c,RX,0,log,started))return;
@@ -421,6 +423,7 @@ final class AsixPort implements AutoCloseable {
                 .append(" · прочие ").append(rxOther).append("\n");
             if(lastRxAt>0)diag.append("Последний входящий кадр · ").append((System.nanoTime()-lastRxAt)/1000000L).append(" мс назад\n");
             diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
+            LinkHub.note("Кадры TX "+txFrames+" · RX "+rxFrames+" · ошибки Bulk OUT "+txErrors);
             if(summary!=null)return summary;
             return n>0?"Получено по USB: "+n+" Б.":"Данные не получены.";
         }finally{java.util.Arrays.fill(buffer,(byte)0);}

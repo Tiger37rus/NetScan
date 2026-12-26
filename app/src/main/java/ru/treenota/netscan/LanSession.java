@@ -1,0 +1,131 @@
+package ru.treenota.netscan;
+
+import java.util.Arrays;
+
+/** DHCP lease plus Ethernet forwarding. USB is only the frame pipe. */
+final class LanSession {
+    private final EcmTrial.Input input;
+    private final LanMarker.Output output;
+    private final CableRun run;
+    private final java.util.function.LongSupplier clock;
+    LanSession(EcmTrial.Input input,LanMarker.Output output,CableRun run,java.util.function.LongSupplier clock){
+        this.input=input;this.output=output;this.run=run;this.clock=clock;
+    }
+    String open(byte[] buffer,byte[] request,Dhcp.Reply ack,byte[] client,long start){
+        if(ack.router==null || ack.mask==null)return "Для интернета нужны маска и шлюз.";
+        byte[] dns1=ack.dns==null?new byte[4]:LanPath.parse(ack.dns.split(",")[0]);
+        byte[] dns2=ack.dns!=null && ack.dns.contains(",")?LanPath.parse(ack.dns.split(",")[1]):new byte[4];
+        int mtu=1500;
+        try{if(ack.mtu!=null)mtu=Integer.parseInt(ack.mtu);}catch(RuntimeException ignored){}
+        LanPath path=new LanPath(client,ack.address,ack.mask,ack.router,dns1,dns2,mtu);
+        run.ipv4=Dhcp.ip(ack.address,0);
+        run.mask=Dhcp.ip(ack.mask,0);
+        run.gateway=Dhcp.ip(ack.router,0);
+        run.server=ack.server==null?"":Dhcp.ip(ack.server,0);
+        run.dns=ack.dns==null?"":ack.dns;
+        run.mru=path.mtu;
+        boolean release=true;
+        int renewals=0;
+        long lifetime=ack.duration==0xffffffffL?Long.MAX_VALUE:ack.duration*1000L;
+        long t2=ack.t2>0 && ack.t2<ack.duration?ack.t2*1000L:lifetime/8*7;
+        long t1=ack.t1>0 && ack.t1*1000L<t2?ack.t1*1000L:Math.min(lifetime/2,t2/2);
+        long next=t1,arpAt=0,probeAt=0;
+        int step=0;
+        byte[] pending=null;
+        boolean broadcast=false,opened=false;
+        String probes="";
+        try{
+            send(path.arp(ack.router,false,null),path);
+            while(!run.cancelled()){
+                long now=clock.getAsLong();
+                long elapsed=(now-start)/1000000L;
+                if(elapsed>=lifetime){release=false;probes="Срок аренды истёк.";break;}
+                if(elapsed>=next){
+                    boolean rebind=elapsed>=t2;
+                    if(pending==null || rebind!=broadcast){broadcast=rebind;pending=Dhcp.renew(request,ack,broadcast);}
+                    if(!send(pending,path)){probes="Не удалось отправить продление.";break;}
+                    next=Math.min(broadcast?lifetime:t2,elapsed+Math.max(60000,(broadcast?lifetime:t2)-elapsed)/2);
+                }
+                if(now>=arpAt && path.cached(ack.router,now)==null){
+                    send(path.arp(ack.router,false,null),path);arpAt=now+2_000_000_000L;
+                }
+                if(path.cached(ack.router,now)!=null && !opened && run.onOnline!=null){
+                    opened=true;run.onOnline.run();
+                }
+                if(now>=probeAt && step<4 && path.cached(ack.router,now)!=null){
+                    probeAt=now+1_000_000_000L;
+                    probes=probe(path,step,now);
+                    step++;
+                    run.stage(card(renewals)+"\n"+probes+"\n"+path.stats());
+                }
+                pump(path,now);
+                int n=input.read(buffer,200);
+                if(n<=0)continue;
+                if(path.asksUs(buffer,n)){
+                    byte[] who=Arrays.copyOfRange(buffer,22,28);
+                    byte[] ip=Arrays.copyOfRange(buffer,28,32);
+                    send(path.arp(ip,true,who),path);
+                }
+                byte[] ip=path.unwrap(buffer,n,now);
+                if(ip!=null){
+                    if(step>0 && path.echoReply(ip,ip.length,0x4e53))
+                        probes=probeName(step-1)+" · ответ получен";
+                    else if(step>0 && path.dnsReply(ip,ip.length,0x4e53))
+                        probes="DNS · ответ получен";
+                    if(run.tunnel!=null && run.tunnel.ready()){run.tunnel.write(ip,ip.length);path.delivered();}
+                }
+                if(pending!=null){
+                    Dhcp.Reply reply=Dhcp.parse(buffer,n,pending);
+                    if(reply!=null && reply.direct && reply.type==6){release=false;probes="Продление отклонено (DHCPNAK).";break;}
+                    if(reply!=null && reply.direct && reply.type==5 && Arrays.equals(ack.address,reply.address)){
+                        request=pending;ack=reply;start=now;renewals++;pending=null;
+                        lifetime=ack.duration==0xffffffffL?Long.MAX_VALUE:ack.duration*1000L;
+                        next=ack.t1>0?ack.t1*1000L:lifetime/2;
+                    }
+                }
+            }
+        }catch(RuntimeException e){
+            probes="Сеанс DHCP прерван при обмене по USB.";
+        }finally{
+            if(release)send(Dhcp.message(request,ack,true),path);
+            run.stage(card(renewals)+"\n"+probes+"\n"+path.stats());
+        }
+        return card(renewals)+"\n"+probes+"\n"+path.stats();
+    }
+    private String card(int renewals){
+        return "DHCP · адрес получен\nIP "+run.ipv4+"\nМаска "+run.mask+"\nШлюз "+run.gateway
+            +"\nDNS "+run.dns+"\nСервер "+run.server+"\nПродлений "+renewals;
+    }
+    private String probeName(int step){
+        return step==0?"шлюза":step==1?"1.1.1.1":step==2?"8.8.8.8":"DNS";
+    }
+    private String probe(LanPath path,int step,long now){
+        byte[] dest=step==0?path.gateway:step==1?new byte[]{1,1,1,1}:step==2?new byte[]{8,8,8,8}:path.dns1;
+        String name=probeName(step);
+        if(step==3 && (dest[0]==0))return "DNS · сервер не получен";
+        byte[] ip=step==3?path.dns(dest,0x4e53):path.echo(dest,0x4e53,step+1);
+        byte[] frame=path.wrap(ip,ip.length,now);
+        if(frame==null)return name+" · нет MAC, запрос не отправлен";
+        return send(frame,path)?name+" · запрос передан в USB":name+" · ошибка USB";
+    }
+    private void pump(LanPath path,long now){
+        if(run.tunnel==null || !run.tunnel.ready())return;
+        byte[] packet=new byte[1600];
+        for(int i=0;i<16;i++){
+            int n=run.tunnel.read(packet);
+            if(n<=0)break;
+            path.tunIn++;
+            if(!RoutePlan.dhcp(run.ipv4,path.prefix,path.mtu,run.dns,"").allows(packet,n)){path.drop("обход туннеля");continue;}
+            byte[] frame=path.wrap(packet,n,now);
+            if(frame!=null)send(frame,path);
+        }
+    }
+    private boolean send(byte[] frame,LanPath path){
+        if(frame==null)return false;
+        boolean ok=false;
+        try{ok=output.send(frame)==frame.length;}catch(RuntimeException ignored){}
+        path.sent(ok);
+        if(!ok && path.usbFail==1)LinkHub.note("DHCP-сеть · первая ошибка передачи · "+path.stats());
+        return ok;
+    }
+}

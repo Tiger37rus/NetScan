@@ -46,7 +46,8 @@ final class LinkState {
         else if(kind==Kind.DHCP)s.append("DHCP");
         else if(kind==Kind.STATIC)s.append("Статический IP");
         if(!profile.isEmpty())s.append(" · ").append(profile);
-        if(!operator.isEmpty())s.append(" · ").append(operator);
+        if(operator.startsWith("Маска"))s.append('\n').append(operator);
+        else if(!operator.isEmpty())s.append(" · ").append(operator);
         if(!ipv4.isEmpty())s.append("\nIP · ").append(ipv4);
         if(!link.isEmpty())s.append("\nЛинк · ").append(link);
         if(startedAt>0 && now>=startedAt){

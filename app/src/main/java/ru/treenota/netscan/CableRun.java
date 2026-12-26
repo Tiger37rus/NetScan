@@ -26,7 +26,8 @@ final class CableRun {
     }
     volatile Tunnel tunnel;
     Runnable onOnline;
-    volatile String ipv4="",dns="",peerIp="";
+    volatile String ipv4="",dns="",peerIp="",mask="",gateway="",server="";
+    volatile boolean lan;
     LinkMarks marks;
     volatile int mru=1492;
     volatile boolean keepAcrossPause;
