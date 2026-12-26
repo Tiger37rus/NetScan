@@ -59,4 +59,21 @@ public class UsbCloseTest {
         }
         assertFalse(UsbOwner.busy());
     }
+    @Test public void ownedDhcpStopNeverCallsReleaseInterface(){
+        StringBuilder calls=new StringBuilder();
+        UsbClose.finish(true,true,true,()->fail("releaseInterface"),()->calls.append("close"));
+        assertEquals("close",calls.toString());
+    }
+    @Test public void borrowedHandleRemainsOpen(){
+        StringBuilder calls=new StringBuilder();
+        UsbClose.finish(false,true,true,()->calls.append("release"),()->fail("close"));
+        assertEquals("release",calls.toString());
+    }
+    @Test public void normalExitAndPppKeepReleaseOrder(){
+        for(boolean dhcp:new boolean[]{true,false}){
+            StringBuilder calls=new StringBuilder();
+            UsbClose.finish(true,dhcp,!dhcp,()->calls.append("R"),()->calls.append("C"));
+            assertEquals("RC",calls.toString());
+        }
+    }
 }

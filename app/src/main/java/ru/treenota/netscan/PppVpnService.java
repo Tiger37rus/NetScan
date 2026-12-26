@@ -184,7 +184,7 @@ public final class PppVpnService extends VpnService {
         }finally{
             long begin=System.nanoTime();
             closeTun();
-            if(port!=null)port.close();
+            if(port!=null)port.close(run.lan);
             if(ecm!=null)ecm.close();
             LinkHub.note("Остановка USB/VPN · "+((System.nanoTime()-begin)/1000000L)
                 +" мс · аварийное="+(halt.started()?"да":"нет")
@@ -313,6 +313,7 @@ public final class PppVpnService extends VpnService {
         else LinkHub.set(state(LinkState.Phase.ERROR,reason.isEmpty()?"Сессия завершена.":reason));
     }
     private void fail(String error){
+        LinkHub.note("Ошибка запуска · "+error);
         LinkHub.set(state(LinkState.Phase.ERROR,error));
         LinkHub.clearSecrets();
         UsbOwner.release("link");

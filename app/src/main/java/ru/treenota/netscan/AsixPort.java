@@ -519,7 +519,11 @@ final class AsixPort implements AutoCloseable {
         }
         return (run!=null && run.cancelled())?"Наблюдение остановлено.":"Наблюдение 5 минут завершено.";
     }
-    public void close(){
+    private boolean closed;
+    public void close(){close(false);}
+    synchronized void close(boolean dhcp){
+        if(closed)return;
+        closed=true;
         boolean stop=LinkHub.stopRequested;
         boolean halt=LinkHub.haltIo;
         LinkHub.haltIo=true;
@@ -541,14 +545,19 @@ final class AsixPort implements AutoCloseable {
             if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);
             else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
-        long releaseAt=System.nanoTime();
-        try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
-        mark(diag,started,"releaseInterface · "+((System.nanoTime()-releaseAt)/1000000L)+" мс");
-        if(owned){
+        if(owned && dhcp && (stop || halt))
+            mark(diag,started,"DHCP · прямое закрытие USB без releaseInterface");
+        UsbClose.finish(owned,dhcp,stop || halt,()->{
+            long releaseAt=System.nanoTime();
+            try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
+            mark(diag,started,"releaseInterface · "+((System.nanoTime()-releaseAt)/1000000L)+" мс");
+        },()->{
             long shutAt=System.nanoTime();
-            try{connection.close();}catch(RuntimeException ignored){}
+            try{connection.close();}catch(RuntimeException e){
+                mark(diag,started,"Ошибка connection.close · "+e.getClass().getSimpleName());
+            }
             mark(diag,started,"connection.close · "+((System.nanoTime()-shutAt)/1000000L)+" мс");
-        }
+        });
         mark(diag,started,"Закрытие USB · "+((System.nanoTime()-closeAt)/1000000L)+" мс");
         LinkHub.haltIo=false;
     }
