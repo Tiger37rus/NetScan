@@ -29,7 +29,10 @@ final class AsixPort implements AutoCloseable {
     private int firstTxRc=Integer.MIN_VALUE,firstTxMs=-1,firstTxUsb,firstTxFrame;
     private int savedRx=-1,savedMedium=-1,savedPath=-1;
     private boolean firstTx=true;
+    private AsixAsyncRx async;
+    private boolean rxModeNoted;
     private final long started;
+    static String rxModeText(boolean async){return async?"Асинхронный (UsbRequest)":"Синхронный (BulkTransfer)";}
     AsixPort(UsbDeviceConnection connection,UsbInterface iface,UsbEndpoint input,UsbEndpoint output,
               byte[] mac,String link,boolean forced,boolean owned,StringBuilder diag,Step step,long started){
         this.connection=connection;this.iface=iface;this.input=input;this.output=output;
@@ -364,11 +367,10 @@ final class AsixPort implements AutoCloseable {
     }
     EcmTrial.Input input(){
         return (buffer,timeout)->{
+            noteRxMode();
             while(frameAt>=frames.size()){
                 if(LinkHub.haltIo)return -1;
-                int n;
-                try{n=connection.bulkTransfer(input,pending,pending.length,timeout);}
-                catch(RuntimeException e){rxSilent++;return -1;}
+                int n=LinkHub.asyncRx?readAsync(timeout):readSync(timeout);
                 if(n<0){rxSilent++;silentStreak++;if(LinkHub.stallUsb)noteStall();return n;}
                 if(n==0){rxZero++;return 0;}
                 silentStreak=0;
@@ -391,6 +393,25 @@ final class AsixPort implements AutoCloseable {
             rxFrames++;
             return n;
         };
+    }
+    private void noteRxMode(){
+        if(rxModeNoted)return;
+        rxModeNoted=true;
+        mark(diag,started,"Режим приёма · "+rxModeText(LinkHub.asyncRx));
+    }
+    private int readSync(int timeout){
+        try{return connection.bulkTransfer(input,pending,pending.length,timeout);}
+        catch(RuntimeException e){return -1;}
+    }
+    private int readAsync(int timeout){
+        try{
+            if(async==null)async=new AsixAsyncRx(new AsixUsbPipe(connection,input,pending.length));
+            AsixAsyncRx.Packet packet=async.take(timeout);
+            if(packet.status<0)return -1;
+            int n=Math.min(packet.bytes,pending.length);
+            if(n>0 && packet.data!=null)System.arraycopy(packet.data,0,pending,0,n);
+            return n;
+        }catch(RuntimeException e){return -1;}
     }
     LanMarker.Output output(){
         return frame->{
@@ -439,6 +460,8 @@ final class AsixPort implements AutoCloseable {
                 .append(" · ").append(firstTxMs).append(" мс · кадр ").append(firstTxFrame)
                 .append(" Б · USB ").append(firstTxUsb).append(" Б\n");
             diag.append("Подряд Bulk IN без данных · ").append(silentStreak).append("\n");
+            diag.append("Режим приёма · ").append(rxModeText(LinkHub.asyncRx)).append("\n");
+            if(async!=null)diag.append(async.report()).append("\n");
             diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
             LinkHub.note("Кадры TX "+txFrames+" · RX "+rxFrames+" · ошибки Bulk OUT "+txErrors);
             if(summary!=null)return summary;
@@ -493,6 +516,8 @@ final class AsixPort implements AutoCloseable {
         else s.append("Первый неотправленный кадр · нет\n");
         if(lastRxAt>0)s.append("Последний успешный приём · ").append((System.nanoTime()-lastRxAt)/1000000L).append(" мс назад\n");
         else s.append("Последний успешный приём · нет\n");
+        s.append("Режим приёма · ").append(rxModeText(LinkHub.asyncRx)).append('\n');
+        if(async!=null)s.append(async.report()).append('\n');
         return s.toString();
     }
     private void noteRx(AsixFrame.Rx decoded){
@@ -555,6 +580,11 @@ final class AsixPort implements AutoCloseable {
         boolean stop=LinkHub.stopRequested;
         boolean halt=LinkHub.haltIo;
         LinkHub.haltIo=true;
+        if(async!=null){
+            async.cancelAndClose();
+            mark(diag,started,"Отмена UsbRequest · "+async.cancelMs+" мс");
+            async=null;
+        }
         boolean gone=false;
         if(UsbClose.probeBeforeRelease(stop,halt)){
             try{

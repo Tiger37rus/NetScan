@@ -7,5 +7,6 @@ public class AsixPortTest {
         assertTrue(AsixPort.revision("0200"));
         assertFalse(AsixPort.revision("0100"));
         assertEquals(6,AsixFrame.chip(0x60));
+        assertEquals("Синхронный (BulkTransfer)",AsixPort.rxModeText(false));
     }
 }

@@ -24,6 +24,7 @@ public final class MainActivity extends Activity {
     private final java.util.Map<String,String> revs=new java.util.HashMap<>();
     private final java.util.Map<String,String> macs=new java.util.concurrent.ConcurrentHashMap<>();
     private boolean experimental;
+    private boolean asyncRx;
     private void configuration(String key,int config){
         Integer old=configs.put(key,config);
         if(!Integer.valueOf(config).equals(old))scan();
@@ -1047,6 +1048,7 @@ public final class MainActivity extends Activity {
                 action(extra,"Кадры после восстановления",granted,v->asixDiag(d,Task.ASIX_FRAMES));
                 action(extra,"Проверка DHCP без VPN",granted,v->read(d,Task.LAN_CHECK));
                 action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
+                action(extra,asyncRx?"Приём · Асинхронный (UsbRequest)":"Приём · Синхронный (BulkTransfer)",true,v->{asyncRx=!asyncRx;scan();});
                 action(extra,"Наблюдение USB 5 минут",granted,v->watchUsb(d));
             }
             if(asixClassic){
@@ -1184,7 +1186,7 @@ public final class MainActivity extends Activity {
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             finally {
                 if(login!=null)login.clear();
-                LinkHub.haltIo=false;LinkHub.stopRequested=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.run=null;LinkHub.endRelease();
+                LinkHub.haltIo=false;LinkHub.stopRequested=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.asyncRx=false;LinkHub.run=null;LinkHub.endRelease();
                 UsbOwner.release("diag");
             }
             java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
@@ -1536,6 +1538,8 @@ public final class MainActivity extends Activity {
     private String watchTrial(UsbDevice d,UsbDeviceConnection c,String rev,StringBuilder out,CableRun run){
         if(!AsixPort.revision(rev))return "Это AX88179, не AX88179B. Драйвер для этой ревизии в сборке не включён.";
         if(run==null)return "Наблюдение не запущено.";
+        LinkHub.asyncRx=asyncRx;
+        out.append("Режим приёма · ").append(AsixPort.rxModeText(asyncRx)).append("\n");
         AsixPort port=AsixPort.attach(c,d,experimental,false,out,AsixPort.Step.WATCH);
         if(port==null)return "Не удалось открыть AX88179B для наблюдения.";
         try{
@@ -1579,6 +1583,8 @@ public final class MainActivity extends Activity {
         if(!AsixPort.revision(rev))return "Это AX88179, не AX88179B. Драйвер для этой ревизии в сборке не включён.";
         if(active!=1)return "Нужна конфигурация USB 1.";
         if(run!=null && run.cancelled())return "Проверка остановлена.";
+        LinkHub.asyncRx=asyncRx;
+        out.append("Режим приёма · ").append(AsixPort.rxModeText(asyncRx)).append("\n");
         if(task==Task.ASIX_CLAIM)return AsixPort.diagnose(c,d,experimental,AsixPort.Step.CLAIM,out);
         if(task==Task.ASIX_RECOVER)return AsixPort.diagnose(c,d,experimental,AsixPort.Step.RECOVER,out);
         AsixPort port=AsixPort.attach(c,d,experimental,false,out);

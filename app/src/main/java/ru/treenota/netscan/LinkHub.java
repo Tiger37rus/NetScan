@@ -18,6 +18,7 @@ final class LinkHub {
     static volatile boolean haltIo;
     static volatile boolean stallUsb=true;
     static volatile boolean stopOnTxError;
+    static volatile boolean asyncRx;
     static volatile boolean releasing;
     static volatile long releaseStarted;
     static volatile CableRun run;
