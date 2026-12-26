@@ -69,6 +69,46 @@ public class UsbCloseTest {
         UsbClose.finish(false,()->calls.append("release"),()->fail("close"));
         assertEquals("release",calls.toString());
     }
+    @Test public void hungReleaseKeepsUsbBusyAndShowsElapsed() throws Exception {
+        UsbOwner.reset();
+        LinkHub.endRelease();
+        LinkHub.lastJournal="";
+        assertTrue(UsbOwner.acquire("diag"));
+        java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch finish=new java.util.concurrent.CountDownLatch(1);
+        Thread worker=new Thread(()->{
+            LinkHub.beginRelease();
+            started.countDown();
+            try{finish.await(2,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException ignored){}
+            LinkHub.endRelease();
+            UsbOwner.release("diag");
+        },"usb-release");
+        worker.start();
+        assertTrue(started.await(1,java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(LinkHub.releasing);
+        assertTrue(UsbOwner.busy());
+        assertFalse(UsbOwner.acquire("link"));
+        assertTrue(LinkHub.releaseText(System.nanoTime()).startsWith("Освобождение USB"));
+        String journal=JournalExport.pendingAndStored("",LinkHub.lastJournal);
+        assertTrue(journal.contains("Освобождение USB"));
+        finish.countDown();
+        worker.join(1000);
+        assertFalse(LinkHub.releasing);
+        assertFalse(UsbOwner.busy());
+        LinkHub.lastJournal="";
+    }
+    @Test public void cancelIsRecordedImmediately(){
+        CableRun run=new CableRun(CableRun.Mode.RATE,stage->{});
+        LinkHub.note("Запрос отмены");
+        run.cancel();
+        LinkHub.haltIo=true;
+        assertTrue(run.cancelled());
+        assertTrue(LinkHub.haltIo);
+        run.stage("Освобождение USB · 1 с");
+        assertEquals("Освобождение USB · 1 с",run.lastStage);
+        LinkHub.haltIo=false;
+        LinkHub.lastJournal="";
+    }
     @Test public void closeRunsEvenIfReleaseFails(){
         StringBuilder calls=new StringBuilder();
         try{

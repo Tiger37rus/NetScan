@@ -18,7 +18,16 @@ final class LinkHub {
     static volatile boolean haltIo;
     static volatile boolean stallUsb=true;
     static volatile boolean stopOnTxError;
+    static volatile boolean releasing;
+    static volatile long releaseStarted;
     static volatile CableRun run;
+    static void beginRelease(){releasing=true;releaseStarted=System.nanoTime();note("Освобождение USB");}
+    static void endRelease(){releasing=false;releaseStarted=0;}
+    static String releaseText(long nowNs){
+        if(!releasing)return "";
+        long sec=releaseStarted<=0 || nowNs<releaseStarted?0:(nowNs-releaseStarted)/1_000_000_000L;
+        return "Освобождение USB · "+sec+" с";
+    }
     static volatile int generation=1;
     static synchronized int nextSession(){return ++generation;}
     static synchronized void note(String line){

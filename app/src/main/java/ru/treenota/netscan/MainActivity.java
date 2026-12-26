@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final ExecutorService EXPORT = Executors.newSingleThreadExecutor();
     private final String result = "ru.treenota.netscan.USB." + UUID.randomUUID();
     private UsbManager usb;
     private LinearLayout devices;
@@ -389,7 +390,9 @@ public final class MainActivity extends Activity {
             if(isDestroyed())return;
             devices.postDelayed(this,1000);
             flushJournal();
-            if(activeRun!=null && progressText!=null && (activeRun.mode==CableRun.Mode.CHECK || activeRun.mode==CableRun.Mode.RATE))
+            if(progressText!=null && LinkHub.releasing)
+                progressText.setText(LinkHub.releaseText(System.nanoTime()));
+            else if(activeRun!=null && progressText!=null && (activeRun.mode==CableRun.Mode.CHECK || activeRun.mode==CableRun.Mode.RATE))
                 progressText.setText(activeRun.mode==CableRun.Mode.RATE
                     ?DiagClock.rate(activeRun.uiStarted,SystemClock.elapsedRealtime(),activeRun.lastStage)
                     :DiagClock.line(activeRun.uiStarted,SystemClock.elapsedRealtime(),activeRun.lastStage));
@@ -744,8 +747,12 @@ public final class MainActivity extends Activity {
             bar.setIndeterminate(true);
             box.addView(bar,new LinearLayout.LayoutParams(-1,dp(8)));
         }
-        progressText=label(box,busy?"Подключаемся к адаптеру…":"Разрешите доступ к USB",17);
+        progressText=label(box,LinkHub.releasing?LinkHub.releaseText(System.nanoTime()):busy?"Подключаемся к адаптеру…":"Разрешите доступ к USB",17);
         progressText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if(busy){
+            button(box,"Сохранить журнал",v->exportJournal(false));
+            button(box,"Поделиться журналом",v->exportJournal(true));
+        }
         if(activeRun!=null){
             if(activeRun.profile!=null || activeRun.mode==CableRun.Mode.ONLINE){
                 if(activeRun.mode==CableRun.Mode.ONLINE){
@@ -764,10 +771,12 @@ public final class MainActivity extends Activity {
             }
             if(!activeRun.lastStage.isEmpty())displayStage(activeRun.lastStage);
             button(box,activeRun.mode==CableRun.Mode.CHECK || activeRun.mode==CableRun.Mode.RATE?"Отменить проверку":activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
+                LinkHub.note("Запрос отмены");
                 if(activeRun!=null)activeRun.cancel();
                 LinkHub.haltIo=true;
+                LinkHub.stopRequested=true;
                 v.setEnabled(false);
-                displayStage("Завершаем проверку и освобождаем адаптер…");
+                displayStage(LinkHub.releasing?LinkHub.releaseText(System.nanoTime()):"Завершаем проверку и освобождаем адаптер…");
             });
         }
     }
@@ -1175,7 +1184,7 @@ public final class MainActivity extends Activity {
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             finally {
                 if(login!=null)login.clear();
-                LinkHub.haltIo=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.run=null;
+                LinkHub.haltIo=false;LinkHub.stopRequested=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.run=null;LinkHub.endRelease();
                 UsbOwner.release("diag");
             }
             java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
@@ -1491,7 +1500,7 @@ public final class MainActivity extends Activity {
     }
     private void exportJournal(boolean share){
         final String full=completeJournal();
-        IO.execute(()->{
+        EXPORT.execute(()->{
             java.io.File file=new java.io.File(getCacheDir(),"netscan-journal.txt");
             try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){
                 out.write(full.getBytes(java.nio.charset.StandardCharsets.UTF_8));

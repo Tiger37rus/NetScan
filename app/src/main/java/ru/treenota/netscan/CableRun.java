@@ -57,6 +57,7 @@ final class CableRun {
     void cancel() { cancelled = true; }
     boolean cancelled() { return cancelled; }
     void stage(String stage) {
-        if (!cancelled) {lastStage=stage;progress.accept(stage);}
+        lastStage=stage;
+        if (!cancelled) progress.accept(stage);
     }
 }

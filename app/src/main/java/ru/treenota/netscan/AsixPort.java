@@ -8,13 +8,7 @@ final class AsixPort implements AutoCloseable {
     enum Step { STATE, CLAIM, RECOVER, FRAMES, WATCH, FULL }
     private static final int MAC=0x01, PHY=0x02, NODE=0x10, STATUS=0x05, LINK=0x02;
     private static final int RX=0x0b, MEDIUM=0x22, BULK=0x2e, MONITOR=0x24, PATH=0xb7;
-    static final int RX_START=0x0080|0x0100|0x0020|0x0002|0x0008;
-    static final int TXCOE=0x35, RXCOE=0x34, VLAN=0x2b, BFM=0x0e, CDC_ECM=0xb0;
-    static final int CDC_DELAY=0xb5, PAUSE_LOW=0x54, NEW_PAUSE=0xb8;
-    static final int RX_STATUS_CDC=0x6d, RX_DATA_CDC=0xc0;
-    static final int COE_ON=0x01|0x02|0x04|0x20|0x40;
-    static final byte[] RX_CDC_GIGA={0x78,0x70,0};
-    static final byte[] RX_CDC_10M={(byte)0xfa,0x70,(byte)0xff};
+    private static final int RX_START=0x0080|0x0100|0x0020|0x0002|0x0008;
     final UsbDeviceConnection connection;
     final UsbInterface iface;
     final UsbEndpoint input,output;
@@ -224,18 +218,10 @@ final class AsixPort implements AutoCloseable {
         return false;
     }
     private static boolean startMac(UsbDeviceConnection c,StringBuilder log,long started){
-        boolean ok=write8(c,0xb9,0x02,log,started) && write16(c,RX,0,log,started)
+        return write8(c,0xb9,0x02,log,started) && write16(c,RX,0,log,started)
             && write8(c,0x54,0x04,log,started) && write8(c,0x55,0x10,log,started)
-            && write8(c,VLAN,0,log,started)
             && write8(c,0x41,0xff,log,started) && write8(c,0x43,0,log,started) && write8(c,0x46,0,log,started)
-            && write8(c,0x9e,0,log,started) && write8(c,0xb1,0,log,started)
-            && write8(c,TXCOE,COE_ON,log,started) && write8(c,RXCOE,COE_ON,log,started)
-            && write8(c,0xcc,0,log,started)
-            && write8(c,BFM,0,log,started) && write8(c,CDC_ECM,0,log,started);
-        if(!ok)return false;
-        int medium=read16(c,MEDIUM);
-        if(medium<0)return false;
-        return write16(c,MEDIUM,medium&~0x01,log,started) && write16(c,MEDIUM,medium|0x01,log,started);
+            && write8(c,0x9e,0,log,started) && write8(c,0xb1,0,log,started) && write8(c,0xcc,0,log,started);
     }
     private static boolean configure(UsbDeviceConnection c,String link,StringBuilder log,long started){
         int usb=read8(c,LINK);
@@ -255,20 +241,9 @@ final class AsixPort implements AutoCloseable {
             {7,0,0,0x03,0x3f}
         };
         int medium=0x100|0x20|0x10|(full?0x02:0)|(giga?0x01:0);
-        boolean fast=giga || link.startsWith("100");
-        boolean ok=write16(c,RX,0,log,started) && write8(c,PATH,0,log,started)
-            && write8(c,CDC_DELAY,0xa5,log,started)
-            && write(c,PAUSE_LOW,new byte[]{0x10,0x04},log,started)
-            && write8(c,NEW_PAUSE,0x28|0x01,log,started)
-            && write(c,RX_STATUS_CDC,fast?RX_CDC_GIGA:RX_CDC_10M,log,started)
-            && write8(c,RX_DATA_CDC,fast?0x40:0xfa,log,started)
-            && write8(c,BFM,0,log,started)
-            && write(c,BULK,table[index],log,started) && write16(c,MEDIUM,medium,log,started)
-            && write8(c,MONITOR,0x04,log,started) && write16(c,RX,RX_START,log,started)
-            && write8(c,PATH,0x03,log,started);
-        mark(log,started,"RX_CTL · "+read16(c,RX)+" · PATH · "+read8(c,PATH)
-            +" · TX_HDR · "+read8(c,0xcc)+" · CDC delay · "+read8(c,CDC_DELAY)
-            +" · RX CDC · "+read8(c,RX_DATA_CDC));
+        boolean ok=write(c,BULK,table[index],log,started) && write16(c,MEDIUM,medium,log,started)
+            && write16(c,RX,RX_START,log,started) && write8(c,MONITOR,0x04,log,started) && write8(c,PATH,0x03,log,started);
+        mark(log,started,"RX_CTL · "+read16(c,RX)+" · PATH · "+read8(c,PATH)+" · TX_HDR · "+read8(c,0xcc));
         return ok;
     }
     static String readLink(UsbDeviceConnection c){
@@ -599,8 +574,11 @@ final class AsixPort implements AutoCloseable {
             else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
         UsbClose.finish(owned,()->{
+            LinkHub.beginRelease();
+            mark(diag,started,"Освобождение USB");
             long releaseAt=System.nanoTime();
             try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
+            finally{LinkHub.endRelease();}
             mark(diag,started,"releaseInterface · "+((System.nanoTime()-releaseAt)/1000000L)+" мс");
         },()->{
             long shutAt=System.nanoTime();
