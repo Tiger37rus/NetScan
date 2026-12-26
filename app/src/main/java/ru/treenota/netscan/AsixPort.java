@@ -5,7 +5,7 @@ import java.util.List;
 
 /** AX88179B only. bcdDevice 0100 and chip version other than 6 are refused. */
 final class AsixPort implements AutoCloseable {
-    enum Step { STATE, CLAIM, RECOVER, FRAMES, FULL }
+    enum Step { STATE, CLAIM, RECOVER, FRAMES, WATCH, FULL }
     private static final int MAC=0x01, PHY=0x02, NODE=0x10, STATUS=0x05, LINK=0x02;
     private static final int RX=0x0b, MEDIUM=0x22, BULK=0x2e, MONITOR=0x24, PATH=0xb7;
     private static final int RX_START=0x0080|0x0100|0x0020|0x0002|0x0008;
@@ -145,10 +145,15 @@ final class AsixPort implements AutoCloseable {
                 return new AsixPort(c,iface,in,out,mac==null?new byte[6]:mac,link,forced,owned,log,step,started);
             }
             if(!AsixGuard.networkAllowed(link)){
-                mark(log,started,"Сетевой обмен не запускался: физический линк не восстановлен.");
-                restore(c,log,started,-1,-1,-1);
-                c.releaseInterface(iface);
-                return null;
+                if(step!=Step.WATCH){
+                    mark(log,started,"Сетевой обмен не запускался: физический линк не восстановлен.");
+                    restore(c,log,started,-1,-1,-1);
+                    c.releaseInterface(iface);
+                    return null;
+                }
+                mark(log,started,"Линка нет. Наблюдение USB продолжается без DHCP и PPPoE.");
+                byte[] idleMac=readMac(c);
+                return new AsixPort(c,iface,in,out,idleMac==null?new byte[6]:idleMac,link,forced,owned,log,step,started);
             }
             if(!startMac(c,log,started)){
                 restore(c,log,started,-1,-1,-1);
@@ -440,11 +445,35 @@ final class AsixPort implements AutoCloseable {
         else if("PPPoE-Session".equals(kind))rxPppoeS++;
         else rxOther++;
     }
+    String watch(CableRun run,java.util.function.IntSupplier listed){
+        long end=System.nanoTime()+300_000_000_000L;
+        long next=0;
+        byte[] buffer=new byte[2048];
+        EcmTrial.Input in=input();
+        while(run!=null && !run.cancelled() && !LinkHub.stopRequested && System.nanoTime()<end){
+            try{in.read(buffer,1000);}catch(RuntimeException e){rxErrors++;}
+            if(System.nanoTime()<next)continue;
+            next=System.nanoTime()+5_000_000_000L;
+            String phy=notePhy(connection,diag,"PHY наблюдение",started);
+            noteRegs(connection,diag,"Питание наблюдение",started);
+            int devices=listed==null?-1:listed.getAsInt();
+            diag.append("Наблюдение · устройств ").append(devices)
+                .append(" · ").append(phy)
+                .append(" · TX ").append(txFrames)
+                .append(" · RX ").append(rxFrames)
+                .append(" · Bulk IN без данных ").append(rxSilent)
+                .append(" · отклонённых ").append(rxErrors).append('\n');
+            if(run!=null)run.stage("Наблюдение USB · "+((System.nanoTime()-started)/1000000000L)+" с");
+        }
+        return (run!=null && run.cancelled())?"Наблюдение остановлено.":"Наблюдение 5 минут завершено.";
+    }
     public void close(){
-        boolean gone=false;
+        boolean gone=LinkHub.stopRequested;
         try{
-            int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
-            gone=n<0;
+            if(!gone){
+                int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
+                gone=n<0;
+            }
         }catch(RuntimeException e){gone=true;}
         if(gone){
             mark(diag,started,"USB уже недоступен. Восстановление регистров пропущено.");

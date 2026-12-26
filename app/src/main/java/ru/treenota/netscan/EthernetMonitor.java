@@ -73,6 +73,7 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
 
     @Override public void onLost(Network network) {
         if (!active) return;
+        log.accept("Ethernet Android пропал · "+android.os.SystemClock.elapsedRealtime()+" мс");
         state.lost(network);
         render();
     }

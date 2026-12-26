@@ -20,6 +20,10 @@ final class UsbJournal {
     void add(String line) {
         entries = bounded(entries + LocalTime.now().format(CLOCK) + "  " + line + "\n");
     }
+    void addPrepared(String block){
+        if(block==null || block.isEmpty())return;
+        entries=bounded(entries+(block.endsWith("\n")?block:block+"\n"));
+    }
 
     private String bounded(String value) {
         int room = LIMIT - header.length();

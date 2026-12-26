@@ -33,7 +33,7 @@ final class LinkState {
     String title(){
         if(phase==Phase.CONNECTING)return "NetScan · Подключение…";
         if(phase==Phase.ERROR)return "NetScan · Ошибка подключения";
-        if(phase==Phase.LINK_LOST)return "NetScan · USB-адаптер отключён";
+        if(phase==Phase.LINK_LOST)return "NetScan · USB-адаптер недоступен";
         if(phase==Phase.DISCONNECTING)return "NetScan · Отключение…";
         if(phase==Phase.CONNECTED && kind==Kind.PPPOE)return "NetScan · PPPoE подключено";
         if(phase==Phase.CONNECTED && kind==Kind.DHCP)return "NetScan · DHCP подключено";

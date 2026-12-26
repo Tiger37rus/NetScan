@@ -15,9 +15,17 @@ final class LinkHub {
     static CableRun.Mode pendingMode=CableRun.Mode.ONLINE;
     static volatile boolean stopRequested;
     static volatile CableRun run;
+    static volatile int generation=1;
+    static synchronized int nextSession(){return ++generation;}
     static synchronized void note(String line){
         if(line==null || line.isEmpty())return;
-        lastJournal=(lastJournal==null?"":lastJournal)+line+"\n";
+        String clock=LinkClock.stamp(java.time.LocalTime.now(),"");
+        StringBuilder stamped=new StringBuilder();
+        for(String part:line.split("\n",-1)){
+            if(part.isEmpty())continue;
+            stamped.append(clock).append(part).append('\n');
+        }
+        lastJournal=(lastJournal==null?"":lastJournal)+stamped;
     }
 
     static synchronized LinkState snapshot(){return state;}

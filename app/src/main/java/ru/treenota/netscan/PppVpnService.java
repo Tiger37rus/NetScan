@@ -16,16 +16,17 @@ public final class PppVpnService extends VpnService {
     private FileInputStream tunIn;
     private FileOutputStream tunOut;
     private Thread worker;
-    private volatile boolean stopping,forwarding,internet,usbWatch;
+    private volatile boolean stopping,forwarding,internet,usbWatch,netWatch;
     private long rx,tx,startedAt,shownAt;
     private final Halt halt=new Halt();
+    private ConnectivityManager.NetworkCallback netCallback;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,1000);}};
     private final BroadcastReceiver usbWatchReceiver=new BroadcastReceiver(){
         public void onReceive(Context context,Intent intent){
             if(!UsbManager.ACTION_USB_DEVICE_DETACHED.equals(intent.getAction()))return;
             LinkHub.note("VPNService · USB detach · "+(System.nanoTime()/1000000L)+" мс");
-            haltNow("USB-адаптер отключён");
+            haltNow("USB-адаптер недоступен");
         }
     };
 
@@ -36,6 +37,8 @@ public final class PppVpnService extends VpnService {
         }
         startNotice();
         watchUsb();
+        watchNet();
+        LinkHub.note("Служба запущена · "+SystemClock.elapsedRealtime()+" мс");
         if(worker==null || !worker.isAlive()){
             stopping=false;LinkHub.stopRequested=false;forwarding=false;internet=false;rx=tx=0;halt.reset();
             worker=new Thread(this::work,"netscan-link");
@@ -54,6 +57,8 @@ public final class PppVpnService extends VpnService {
         haltNow("служба остановлена");
         ui.removeCallbacks(tick);
         unwatchUsb();
+        unwatchNet();
+        LinkHub.note("Служба остановлена · "+SystemClock.elapsedRealtime()+" мс");
         super.onDestroy();
     }
     static void requestStop(Context context){
@@ -63,7 +68,7 @@ public final class PppVpnService extends VpnService {
     private void requestStop(){haltNow("остановка");}
     private void haltNow(String reason){
         if(!halt.begin(reason))return;
-        stopping=true;LinkHub.stopRequested=true;
+        stopping=true;LinkHub.stopRequested=true;LinkHub.nextSession();
         LinkHub.note("Аварийное отключение начато · "+reason
             +" · поток "+Thread.currentThread().getName());
         CableRun run=LinkHub.run;
@@ -83,6 +88,29 @@ public final class PppVpnService extends VpnService {
         else registerReceiver(usbWatchReceiver,filter);
         usbWatch=true;
     }
+    private void watchNet(){
+        if(netWatch)return;
+        ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+        if(cm==null)return;
+        try{
+            netCallback=new ConnectivityManager.NetworkCallback(){
+                public void onAvailable(Network network){
+                    LinkHub.note("Сеть Android доступна · "+SystemClock.elapsedRealtime()+" мс");
+                }
+                public void onLost(Network network){
+                    LinkHub.note("Сеть Android пропала · "+SystemClock.elapsedRealtime()+" мс");
+                }
+            };
+            cm.registerDefaultNetworkCallback(netCallback);
+            netWatch=true;
+        }catch(RuntimeException ignored){}
+    }
+    private void unwatchNet(){
+        if(!netWatch || netCallback==null)return;
+        ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+        try{if(cm!=null)cm.unregisterNetworkCallback(netCallback);}catch(RuntimeException ignored){}
+        netWatch=false;netCallback=null;
+    }
     private void unwatchUsb(){
         if(!usbWatch)return;
         try{unregisterReceiver(usbWatchReceiver);}catch(RuntimeException ignored){}
@@ -95,7 +123,7 @@ public final class PppVpnService extends VpnService {
         startedAt=System.currentTimeMillis();
         LinkHub.set(state(LinkState.Phase.CONNECTING,""));
         if(device==null || usb==null || !usb.hasPermission(device)){fail("USB-адаптер недоступен.");return;}
-        LinkHub.lastJournal="USB · устройств "+usb.getDeviceList().size()+" · соединение открывается\n";
+        LinkHub.note("USB · устройств "+usb.getDeviceList().size()+" · соединение открывается");
         boolean asix=device.getVendorId()==0x0B95 && device.getProductId()==0x1790;
         RtlEcm ecm=asix?null:RtlEcm.open(usb,device);
         StringBuilder asixLog=new StringBuilder();
@@ -106,8 +134,10 @@ public final class PppVpnService extends VpnService {
         CableRun run=new CableRun(mode,this::stage,LinkHub.pendingStatic,LinkHub.pendingService);
         run.login=LinkHub.pendingLogin;
         run.target=LinkHub.pendingTarget;
+        run.session=LinkHub.nextSession();
         run.marks=new LinkMarks(System.nanoTime());
         run.marks.mark("Начало подключения");
+        LinkHub.note("Сессия "+run.session+" · "+mode);
         String link=port!=null?port.link:ecm.link;
         byte[] mac=port!=null?port.mac:ecm.mac;
         run.link=link==null?"":link;
@@ -131,11 +161,11 @@ public final class PppVpnService extends VpnService {
                     :new Dhcp(source,sink,run,mac,System::nanoTime);
             if(mode==CableRun.Mode.ONLINE)run.onOnline=()->bringUp(run);
             String result=port!=null?port.run(test):EcmTrial.run(ecm.port(),new StringBuilder(),test);
-            if(run.marks!=null)LinkHub.lastJournal=asixLog+run.marks.report();
-            else if(asixLog.length()>0)LinkHub.lastJournal=asixLog.toString();
-            if(LinkHub.snapshot().phase!=LinkState.Phase.LINK_LOST)finish(result,run);
-            else LinkHub.lastJournal=(LinkHub.lastJournal==null?"":LinkHub.lastJournal)
-                +"USB-адаптер отключён. Повторный вход сам не выполняется.\n";
+            if(asixLog.length()>0)LinkHub.note(asixLog.toString());
+            if(run.marks!=null)LinkHub.note(run.marks.report());
+            if(LinkClock.sameSession(run.session,LinkHub.generation)
+                    && LinkHub.snapshot().phase!=LinkState.Phase.LINK_LOST)finish(result,run);
+            else LinkHub.note("USB-адаптер недоступен. Повторный вход сам не выполняется.");
         }catch(RuntimeException e){
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
         }finally{
@@ -149,8 +179,14 @@ public final class PppVpnService extends VpnService {
             LinkHub.run=null;
             LinkHub.clearSecrets();
             LinkHub.pendingStatic=null;
+            LinkHub.stopRequested=false;
             UsbOwner.release("link");
-            if(LinkHub.snapshot().phase==LinkState.Phase.ERROR || LinkHub.snapshot().phase==LinkState.Phase.LINK_LOST)refresh();
+            LinkHub.note("Блокировка USB снята · владелец "+UsbOwner.holder());
+            if(LinkHub.snapshot().phase==LinkState.Phase.ERROR || LinkHub.snapshot().phase==LinkState.Phase.LINK_LOST
+                    || LinkHub.snapshot().phase==LinkState.Phase.DISCONNECTING){
+                if(LinkHub.snapshot().phase==LinkState.Phase.DISCONNECTING)LinkHub.set(LinkState.idle());
+                refresh();
+            }
             else stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
         }
@@ -245,7 +281,7 @@ public final class PppVpnService extends VpnService {
         closeTun();
         boolean lost=result!=null && (result.contains("USB") || result.contains("адаптер"));
         if(stopping)LinkHub.set(LinkState.idle());
-        else if(lost)LinkHub.set(state(LinkState.Phase.LINK_LOST,"USB-адаптер отключён. Повторный вход сам не выполняется."));
+        else if(lost)LinkHub.set(state(LinkState.Phase.LINK_LOST,"USB-адаптер недоступен. Повторный вход сам не выполняется."));
         else if(result!=null && (result.contains("отклонил") || result.contains("не ") || result.contains("Нет ") || result.contains("Ошибка")))
             LinkHub.set(state(LinkState.Phase.ERROR,plain(result)));
         else LinkHub.set(LinkState.idle());

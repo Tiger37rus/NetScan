@@ -44,7 +44,8 @@ final class PppSession {
             +"\n"+ip.report()+"\nMTU/MRU · "+mru+" Б\n"
             +(run.tunnel!=null && run.tunnel.ready()
                 ?"Интернет Android через NetScan. Доступ ещё проверяется."
-                :"Интернет Android не переключён.");
+                :"Интернет Android не переключён.")
+            +stats();
     }
     String connect(byte[] b,String method){
         boolean pap="PAP".equals(method);
@@ -95,6 +96,7 @@ final class PppSession {
                     }else if(elapsed!=shown){
                         shown=elapsed;
                         run.stage(status(elapsed)+lastPing);
+                        if(elapsed==55 || elapsed==60 || elapsed%15==0)LinkHub.note("PPPoE "+elapsed+" с"+stats());
                     }
                 }
                 if(dns!=null && dns.tick(now,output)){

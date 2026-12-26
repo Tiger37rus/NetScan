@@ -11,7 +11,7 @@ final class UsbSight {
         return State.NO_LINK;
     }
     static String text(State state){
-        if(state==State.DETACHED)return "USB-устройство физически отключено";
+        if(state==State.DETACHED)return "USB-адаптер недоступен";
         if(state==State.USB_ABSENT)return "USB-устройство не найдено";
         if(state==State.NO_PERMISSION)return "USB-разрешение не получено";
         if(state==State.LINK_UP)return "Ethernet-линк установлен";

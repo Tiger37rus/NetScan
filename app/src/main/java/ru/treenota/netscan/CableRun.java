@@ -4,7 +4,7 @@ import java.util.function.Consumer;
 
 /** A single foreground test. USB stays on the worker thread. */
 final class CableRun {
-    enum Mode { ONLINE, SESSION, PPPOE, STATIC, CONNECT, OPERATOR, OFFER, LEASE, GATEWAY }
+    enum Mode { ONLINE, SESSION, PPPOE, STATIC, CONNECT, OPERATOR, OFFER, LEASE, GATEWAY, WATCH }
 
     final Mode mode;
     final String service;
@@ -29,6 +29,8 @@ final class CableRun {
     volatile String ipv4="",dns="",peerIp="";
     LinkMarks marks;
     volatile int mru=1492;
+    volatile boolean keepAcrossPause;
+    volatile int session;
     private volatile Probe probe=Probe.NONE;
     void requestPing(){request(Probe.PEER);}
     void request(Probe next){if(ready && !cancelled && next!=null)probe=next;}

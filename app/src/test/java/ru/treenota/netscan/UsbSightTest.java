@@ -11,6 +11,7 @@ public class UsbSightTest {
         assertEquals(UsbSight.State.DETACHED,UsbSight.of(true,true,true,"1000 Мбит/с · Full Duplex"));
         assertTrue(UsbSight.text(UsbSight.State.NO_LINK).contains("линк отсутствует"));
         assertFalse(UsbSight.text(UsbSight.State.NO_LINK).contains("отключено"));
-        assertTrue(UsbSight.text(UsbSight.State.DETACHED).contains("физически отключено"));
+        assertTrue(UsbSight.text(UsbSight.State.DETACHED).contains("недоступен"));
+        assertFalse(UsbSight.text(UsbSight.State.DETACHED).contains("физически"));
     }
 }

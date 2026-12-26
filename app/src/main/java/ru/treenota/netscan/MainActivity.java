@@ -33,12 +33,12 @@ public final class MainActivity extends Activity {
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
         ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии"),
-        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B");
+        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут");
         final String title;
         Task(String title) { this.title=title; }
     }
     private CableRun activeRun;
-    private TextView progressText;
+    private TextView progressText,liveState;
     private Button repeatPing;
     private final java.util.ArrayList<Button> probeButtons=new java.util.ArrayList<>();
     private String lastPppDevice;
@@ -107,14 +107,14 @@ public final class MainActivity extends Activity {
                 if(detached && (LinkHub.keepsActivity() || UsbOwner.busy())){
                     LinkHub.set(new LinkState(LinkState.Phase.LINK_LOST,LinkHub.snapshot().kind,
                         LinkHub.snapshot().profile,"",LinkHub.snapshot().ipv4,LinkHub.snapshot().dns,
-                        LinkHub.snapshot().link,"USB-адаптер отключён. Повторный вход сам не выполняется.",
+                        LinkHub.snapshot().link,"USB-адаптер недоступен. Повторный вход сам не выполняется.",
                         LinkHub.snapshot().mtu,LinkHub.snapshot().startedAt,LinkHub.snapshot().rx,LinkHub.snapshot().tx,
                         false,LinkHub.snapshot().params,false,false,false));
                     PppVpnService.requestStop(MainActivity.this);
                     log("Аварийное отключение запрошено. Повторный вход сам не выполняется.");
                 }
                 pending = null;
-                log(detached ? "USB-адаптер отключён" : "USB подключён");
+                log(detached ? "USB-адаптер недоступен" : "USB подключён");
             }
             scan();
         }
@@ -302,19 +302,17 @@ public final class MainActivity extends Activity {
             details.setVisibility(open?View.VISIBLE:View.GONE);
             toggle.setText(open?"Скрыть журнал  ▴":"Журнал диагностики  ▾");
         });
-        button(details,"Обновить список USB",v -> scan());
+        button(details,"Обновить список USB",v -> {
+            log("Список USB · устройств "+(usb==null?0:usb.getDeviceList().size())
+                +" · "+SystemClock.elapsedRealtime()+" мс");
+            scan();
+        });
         button(details,"Копировать журнал",v -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(
                     ClipData.newPlainText("NetScan",history.report() + "При копировании: " + monitor.currentStatus()));
             Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();
         });
-        button(details,"Полный журнал испытания",v -> {
-            String full=(trial==null?"":trial.full());
-            if(full.isEmpty())full=history.report();
-            getSystemService(ClipboardManager.class).setPrimaryClip(
-                    ClipData.newPlainText("NetScan полный журнал",full));
-            Toast.makeText(this,"Полный журнал скопирован",Toast.LENGTH_SHORT).show();
-        });
+        button(details,"Полный журнал испытания",v -> exportJournal());
         button(details,"Очистить",v -> { history.clear(); if(trial!=null)trial.clear(); journal.setText(history.report()); });
         journal = label(details,"",13);
         journal.setTypeface(Typeface.MONOSPACE);
@@ -371,13 +369,24 @@ public final class MainActivity extends Activity {
                     if(!busy && pending==null && section!=3)scan();
                 }, this::log);
         monitor.start();
-        LinkHub.listen(linkListener);
         scan();
+        devices.post(clock);
+        log("Экран открыт · "+SystemClock.elapsedRealtime()+" мс");
     }
+    private final Runnable clock=new Runnable(){
+        public void run(){
+            if(isDestroyed())return;
+            devices.postDelayed(this,1000);
+            if(liveState==null)return;
+            liveState.setText(LinkHub.snapshot().detail(System.currentTimeMillis()));
+        }
+    };
     private final java.util.function.Consumer<LinkState> linkListener=state->runOnUiThread(()->{
         if(!isDestroyed() && !isFinishing()){
             if(!LinkHub.lastJournal.isEmpty()){
-                log(LinkHub.lastJournal.trim());
+                history.addPrepared(LinkHub.lastJournal);
+                if(trial!=null)trial.add(LinkHub.lastJournal);
+                if(journal!=null)journal.setText(history.report());
                 LinkHub.lastJournal="";
             }
             long now=SystemClock.elapsedRealtime();
@@ -388,7 +397,8 @@ public final class MainActivity extends Activity {
     });
 
     @Override protected void onStop() {
-        if(activeRun!=null && !LinkHub.keepsActivity())activeRun.cancel();
+        log("Экран скрыт · "+SystemClock.elapsedRealtime()+" мс · USB "+(UsbOwner.busy()?"занят":"свободен"));
+        if(activeRun!=null && !activeRun.keepAcrossPause && !LinkHub.keepsActivity())activeRun.cancel();
         LinkHub.forget(linkListener);
         monitor.stop();
         super.onStop();
@@ -396,13 +406,20 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        log("Экран снова открыт · "+SystemClock.elapsedRealtime()+" мс");
+        LinkHub.listen(linkListener);
         scan();
         polling=true;
         devices.post(poll);
         InstallPrompt.resume(this);
     }
-    @Override protected void onPause() { polling=false; devices.removeCallbacks(poll); InstallPrompt.pause(this); super.onPause(); }
+    @Override protected void onPause() {
+        log("Экран на паузе · "+SystemClock.elapsedRealtime()+" мс");
+        polling=false; devices.removeCallbacks(poll); InstallPrompt.pause(this); super.onPause();
+    }
     protected void onDestroy() {
+        if(devices!=null)devices.removeCallbacks(clock);
+        log("Экран закрыт · "+SystemClock.elapsedRealtime()+" мс");
         if(manualLogin!=null){manualLogin.clear();manualLogin=null;}
         if(linkLogin!=null && !LinkHub.keepsActivity()){linkLogin.clear();linkLogin=null;}
         if (registered) unregisterReceiver(receiver);
@@ -609,8 +626,14 @@ public final class MainActivity extends Activity {
         scan();
     }
     private boolean startHold(UsbDevice device,CableRun.Mode mode,StaticProfile profile,String name){
-        if(device==null || !present(device) || !usb.hasPermission(device) || LinkHub.keepsActivity() || UsbOwner.busy()){
-            Toast.makeText(this,"Сначала завершите текущую проверку или подключение",Toast.LENGTH_LONG).show();
+        if(LinkHub.keepsActivity() || UsbOwner.busy() || busy){
+            Toast.makeText(this,"Предыдущее подключение ещё закрывается. Подождите несколько секунд и повторите.",Toast.LENGTH_LONG).show();
+            return false;
+        }
+        if(device==null || !present(device) || !usb.hasPermission(device)){
+            Toast.makeText(this,usb!=null && usb.getDeviceList().isEmpty()
+                ?"USB-адаптер недоступен. Его нет в списке Android. Извлеките и снова подключите USB."
+                :"USB-адаптер недоступен. Обновите список и разрешите доступ.",Toast.LENGTH_LONG).show();
             return false;
         }
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED)
@@ -629,14 +652,21 @@ public final class MainActivity extends Activity {
         LinkState state=LinkHub.snapshot();
         LinearLayout box=card(devices,surface);
         label(box,state.title().replace("NetScan · ",""),22).setTypeface(Typeface.DEFAULT_BOLD);
-        label(box,state.detail(System.currentTimeMillis()),15);
+        liveState=label(box,state.detail(System.currentTimeMillis()),15);
         if(state.kind==LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
             label(box,"Интернет Android не включён. Сеанс работает внутри NetScan.",14);
         if(state.kind!=LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED)
             label(box,"Передача интернета Android для этого типа подключения будет отдельным этапом.",14);
         label(box,"На Xiaomi разрешите NetScan работу без ограничений батареи, иначе система может остановить фон.",13);
         if(state.active())button(box,"Отключиться",v->PppVpnService.requestStop(this));
-        else button(box,"Закрыть",v->{LinkHub.set(LinkState.idle());scan();});
+        else{
+            button(box,"Закрыть",v->{liveState=null;LinkHub.set(LinkState.idle());scan();});
+            if(state.phase==LinkState.Phase.LINK_LOST){
+                label(box,usb.getDeviceList().isEmpty()
+                    ?"USB-адаптер недоступен. Android не видит его. Без root восстановить можно только физическим переподключением USB."
+                    :"Адаптер снова виден. Можно закрыть это сообщение и начать новое подключение.",14);
+            }
+        }
     }
 
     private void connection(UsbDevice device){
@@ -862,10 +892,13 @@ public final class MainActivity extends Activity {
         resultLabels.clear();
         devices.removeAllViews();
         if (usb == null) { label(devices,"USB Host недоступен",16); return; }
-        if (LinkHub.keepsActivity() || LinkHub.snapshot().phase==LinkState.Phase.ERROR
-                || LinkHub.snapshot().phase==LinkState.Phase.LINK_LOST) {
+        if (LinkHub.keepsActivity()) {
             showLink();
             return;
+        }
+        if (LinkHub.snapshot().phase==LinkState.Phase.ERROR
+                || LinkHub.snapshot().phase==LinkState.Phase.LINK_LOST) {
+            showLink();
         }
         if (busy || pending != null) {
             showProgress();
@@ -951,6 +984,7 @@ public final class MainActivity extends Activity {
                 action(extra,"Захват без записи",granted,v->asixDiag(d,Task.ASIX_CLAIM));
                 action(extra,"Восстановление PHY",granted,v->asixDiag(d,Task.ASIX_RECOVER));
                 action(extra,"Кадры после восстановления",granted,v->asixDiag(d,Task.ASIX_FRAMES));
+                action(extra,"Наблюдение USB 5 минут",granted,v->watchUsb(d));
             }
             action(extra,"Проверить каналы данных",granted,v -> confirmChannels(d));
             {
@@ -1031,7 +1065,8 @@ public final class MainActivity extends Activity {
                 task==Task.LINE?CableRun.Mode.GATEWAY:
                 task==Task.CONNECT?CableRun.Mode.CONNECT:
                 task==Task.OPERATOR?CableRun.Mode.OPERATOR:
-                task==Task.OFFER?CableRun.Mode.OFFER:null;
+                task==Task.OFFER?CableRun.Mode.OFFER:
+                task==Task.ASIX_WATCH?CableRun.Mode.WATCH:null;
         int token=generation;
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
@@ -1039,6 +1074,7 @@ public final class MainActivity extends Activity {
         }),profile,service);
         if(run!=null){
             run.login=login;run.target=target;
+            if(task==Task.ASIX_WATCH)run.keepAcrossPause=true;
             if(mode==CableRun.Mode.ONLINE || mode==CableRun.Mode.SESSION || mode==CableRun.Mode.PPPOE){
                 run.marks=new LinkMarks(System.nanoTime());
                 run.marks.mark("Начало подключения");
@@ -1205,7 +1241,10 @@ public final class MainActivity extends Activity {
     }
 
     private String trial(UsbDevice d,UsbDeviceConnection c,int active,String rev,byte[] raw,StringBuilder out,Task task,CableRun run) {
-        if(id(d).equals("0B95:1790"))return asixTrial(d,c,active,rev,out,run,task);
+        if(id(d).equals("0B95:1790")){
+            if(task==Task.ASIX_WATCH)return watchTrial(d,c,rev,out,run);
+            return asixTrial(d,c,active,rev,out,run,task);
+        }
         String skip="Профиль Realtek не подтверждён. Переключение пропущено.";
         if(!id(d).equals("0BDA:8153") || !"3100".equals(rev) || active!=2 || !EcmTrial.union(raw))return skip;
         UsbInterface zero=null,one=null,control=null;
@@ -1313,6 +1352,42 @@ public final class MainActivity extends Activity {
             return;
         }
         read(d,task);
+    }
+    private void exportJournal(){
+        String text=trial==null?"":trial.full();
+        if(text.isEmpty())text=history.report();
+        final String full=text;
+        IO.execute(()->{
+            java.io.File file=new java.io.File(getExternalFilesDir(null),"netscan-journal.txt");
+            try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){
+                out.write(full.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }catch(Exception ignored){return;}
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("NetScan полный журнал",full));
+                Toast.makeText(this,"Журнал скопирован и сохранён: "+file.getAbsolutePath(),Toast.LENGTH_LONG).show();
+            });
+        });
+    }
+    private void watchUsb(UsbDevice d){
+        if(!experimental){log("Включите экспериментальный захват и повторите.");return;}
+        read(d,Task.ASIX_WATCH);
+        if(activeRun!=null)activeRun.keepAcrossPause=true;
+    }
+    private String watchTrial(UsbDevice d,UsbDeviceConnection c,String rev,StringBuilder out,CableRun run){
+        if(!AsixPort.revision(rev))return "Это AX88179, не AX88179B. Драйвер для этой ревизии в сборке не включён.";
+        if(run==null)return "Наблюдение не запущено.";
+        AsixPort port=AsixPort.attach(c,d,experimental,false,out,AsixPort.Step.WATCH);
+        if(port==null)return "Не удалось открыть AX88179B для наблюдения.";
+        try{
+            out.append("Наблюдение без DHCP, PPPoE и VPN.\n");
+            String result=port.watch(run,()->usb.getDeviceList().size());
+            out.append(port.diag);
+            return result;
+        }finally{
+            port.close();
+            out.append("Интерфейс USB освобождён\n");
+        }
     }
     private String asixTrial(UsbDevice d,UsbDeviceConnection c,int active,String rev,StringBuilder out,CableRun run){
         return asixTrial(d,c,active,rev,out,run,null);

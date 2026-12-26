@@ -29,4 +29,11 @@ public class UsbJournalTest {
         org.junit.Assert.assertTrue(log.report().length() <= UsbJournal.LIMIT);
         org.junit.Assert.assertTrue(java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(log.report()));
     }
+
+    @org.junit.Test public void preparedKeepsEventTime() {
+        UsbJournal log = create(null);
+        log.addPrepared("18:27:28  USB detach\n");
+        org.junit.Assert.assertTrue(log.report().contains("18:27:28  USB detach"));
+        org.junit.Assert.assertFalse(log.report().contains("18:28:08"));
+    }
 }
