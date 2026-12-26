@@ -520,14 +520,20 @@ final class AsixPort implements AutoCloseable {
         return (run!=null && run.cancelled())?"Наблюдение остановлено.":"Наблюдение 5 минут завершено.";
     }
     public void close(){
+        boolean stop=LinkHub.stopRequested;
+        boolean halt=LinkHub.haltIo;
         LinkHub.haltIo=true;
         boolean gone=false;
-        try{
-            int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
-            gone=n<0;
-        }catch(RuntimeException e){gone=true;}
+        if(UsbClose.probeBeforeRelease(stop,halt)){
+            try{
+                int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
+                gone=n<0;
+            }catch(RuntimeException e){gone=true;}
+        }
         long closeAt=System.nanoTime();
-        if(gone){
+        if(stop || halt){
+            mark(diag,started,"Остановка. USB освобождается без дополнительных запросов.");
+        }else if(UsbClose.usbGoneMessage(stop,halt,gone)){
             mark(diag,started,"USB уже недоступен. Восстановление регистров пропущено.");
         }else try{
             notePhy(connection,diag,"PHY перед освобождением",started);
@@ -535,8 +541,14 @@ final class AsixPort implements AutoCloseable {
             if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);
             else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
+        long releaseAt=System.nanoTime();
         try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
-        if(owned)try{connection.close();}catch(RuntimeException ignored){}
+        mark(diag,started,"releaseInterface · "+((System.nanoTime()-releaseAt)/1000000L)+" мс");
+        if(owned){
+            long shutAt=System.nanoTime();
+            try{connection.close();}catch(RuntimeException ignored){}
+            mark(diag,started,"connection.close · "+((System.nanoTime()-shutAt)/1000000L)+" мс");
+        }
         mark(diag,started,"Закрытие USB · "+((System.nanoTime()-closeAt)/1000000L)+" мс");
         LinkHub.haltIo=false;
     }
