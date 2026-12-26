@@ -31,6 +31,8 @@ final class CableRun {
     LinkMarks marks;
     volatile int mru=1492;
     volatile boolean keepAcrossPause;
+    volatile long deadlineNs;
+    volatile long uiStarted;
     volatile int session;
     private volatile Probe probe=Probe.NONE;
     void requestPing(){request(Probe.PEER);}

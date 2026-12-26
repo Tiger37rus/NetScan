@@ -22,6 +22,7 @@ final class AsixPort implements AutoCloseable {
     private int frameAt;
     private int rxFrames,txFrames,rxSilent,rxZero,rxOk,rxBytes,rxErrors,txErrors,rxNotes;
     private int rxArp,rxIpv4,rxIpv6,rxDhcp,rxOther,rxPppoeD,rxPppoeS;
+    private int rxBroadcast,rxOwn,rxForeign;
     private long lastRxAt,lastTxAt;
     private int silentStreak;
     private boolean stallNoted,rxRearmed;
@@ -425,6 +426,8 @@ final class AsixPort implements AutoCloseable {
                 .append(" · PPPoE Discovery ").append(rxPppoeD)
                 .append(" · PPPoE Session ").append(rxPppoeS)
                 .append(" · прочие ").append(rxOther).append("\n");
+            diag.append("Нам ").append(rxOwn).append(" · широковещание ").append(rxBroadcast)
+                .append(" · чужие ").append(rxForeign).append("\n");
             if(lastRxAt>0)diag.append("Последний входящий кадр · ").append((System.nanoTime()-lastRxAt)/1000000L).append(" мс назад\n");
             if(lastTxAt>0)diag.append("Последний исходящий кадр · ").append((System.nanoTime()-lastTxAt)/1000000L).append(" мс назад\n");
             diag.append("Подряд Bulk IN без данных · ").append(silentStreak).append("\n");
@@ -438,9 +441,13 @@ final class AsixPort implements AutoCloseable {
         if(stallNoted || silentStreak<20)return;
         stallNoted=true;
         int rx=read16(connection,RX);
+        int medium=read16(connection,MEDIUM);
+        byte[] node=new byte[6];
+        int nodeRc=connection.controlTransfer(0xc0,MAC,NODE,6,node,6,800);
         String phy=notePhy(connection,diag,"PHY при отсутствии RX",started);
         mark(diag,started,"RX остановился · подряд без данных "+silentStreak
-            +" · RX_CTL "+rx+" · последний RX "
+            +" · RX_CTL "+rx+" · MEDIUM "+medium+" · MAC "
+            +(nodeRc==6?macText(node):"чтение "+nodeRc)+" · последний RX "
             +(lastRxAt==0?"нет":((System.nanoTime()-lastRxAt)/1000000L)+" мс назад")
             +" · последний TX "
             +(lastTxAt==0?"нет":((System.nanoTime()-lastTxAt)/1000000L)+" мс назад")
@@ -468,6 +475,16 @@ final class AsixPort implements AutoCloseable {
             .append("\n");
     }
     private void countKind(byte[] frame){
+        if(frame!=null && frame.length>=6){
+            boolean all=true;
+            for(int i=0;i<6;i++)if(frame[i]!=(byte)0xff)all=false;
+            if(all || (frame[0]&1)!=0)rxBroadcast++;
+            else{
+                boolean own=true;
+                for(int i=0;i<6 && own;i++)if(frame[i]!=mac[i])own=false;
+                if(own)rxOwn++;else rxForeign++;
+            }
+        }
         String kind=AsixFrame.kind(frame);
         lastRxAt=System.nanoTime();
         if("ARP".equals(kind))rxArp++;

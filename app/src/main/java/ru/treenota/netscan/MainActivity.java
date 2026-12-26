@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
     private boolean usbGone;
     private long shownLink;
     private void displayStage(String stage){
+        if(progressText==null)return;
         progressText.setText(stage);
         if(repeatPing!=null && activeRun!=null){
             repeatPing.setEnabled(activeRun.ready && !activeRun.cancelled());
@@ -308,13 +309,14 @@ public final class MainActivity extends Activity {
                 +" · "+SystemClock.elapsedRealtime()+" мс");
             scan();
         });
-        button(details,"Копировать журнал",v -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(
-                    ClipData.newPlainText("NetScan",history.report() + "При копировании: " + monitor.currentStatus()));
-            Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();
-        });
-        button(details,"Полный журнал испытания",v -> exportJournal());
-        button(details,"Очистить",v -> { history.clear(); if(trial!=null)trial.clear(); journal.setText(history.report()); });
+        button(details,"Сохранить журнал",v -> exportJournal(false));
+        button(details,"Поделиться журналом",v -> exportJournal(true));
+        button(details,"Копировать последнее испытание",v -> copyLastTrial());
+        button(details,"Очистить журнал",v -> new AlertDialog.Builder(this)
+            .setTitle("Очистить журнал?")
+            .setMessage("Будут удалены записи на этом телефоне. Пароли туда не записываются.")
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Очистить",(d,i)->{ history.clear(); if(trial!=null)trial.clear(); journal.setText(history.report()); }).show());
         journal = label(details,"",13);
         journal.setTypeface(Typeface.MONOSPACE);
         journal.setTextIsSelectable(true);
@@ -387,6 +389,8 @@ public final class MainActivity extends Activity {
             if(isDestroyed())return;
             devices.postDelayed(this,1000);
             flushJournal();
+            if(activeRun!=null && activeRun.mode==CableRun.Mode.CHECK && progressText!=null)
+                progressText.setText(DiagClock.line(activeRun.uiStarted,SystemClock.elapsedRealtime(),activeRun.lastStage));
             LinkState nowState=LinkHub.snapshot();
             if(liveTitle!=null)liveTitle.setText(nowState.title().replace("NetScan · ",""));
             if(liveState!=null)liveState.setText(nowState.detail(System.currentTimeMillis()));
@@ -417,6 +421,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         log("Экран снова открыт · "+SystemClock.elapsedRealtime()+" мс");
+        ApkCleanup.afterStart(this,BuildConfig.VERSION_CODE);
         LinkHub.listen(linkListener);
         LinkHub.listenJournal(journalFlush);
         flushJournal();
@@ -1120,6 +1125,11 @@ public final class MainActivity extends Activity {
         if(run!=null){
             run.login=login;run.target=target;
             if(task==Task.ASIX_WATCH || task==Task.LAN_CHECK)run.keepAcrossPause=true;
+            if(task==Task.LAN_CHECK){
+                run.deadlineNs=System.nanoTime()+55_000_000_000L;
+                run.uiStarted=SystemClock.elapsedRealtime();
+                log("=== Испытание "+System.currentTimeMillis());
+            }
             if(task==Task.CONNECT && d.getVendorId()==0x0B95 && d.getProductId()==0x1790)run.lan=true;
             if(mode==CableRun.Mode.ONLINE || mode==CableRun.Mode.SESSION || mode==CableRun.Mode.PPPOE){
                 run.marks=new LinkMarks(System.nanoTime());
@@ -1166,6 +1176,8 @@ public final class MainActivity extends Activity {
                                 ? UsbOutcome.describe(detail,task!=Task.INFO) : verdict.toString());
                     }
                     log(detail);
+                    if(task==Task.LAN_CHECK)log(JournalExport.header(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,
+                        String.valueOf(token),time(),"сейчас",verdict.toString(),detail));
                 }
                 scan();
                 if(manualLogin!=null && task==Task.PPPOE){
@@ -1404,20 +1416,41 @@ public final class MainActivity extends Activity {
         }
         read(d,task);
     }
-    private void exportJournal(){
-        String text=trial==null?"":trial.full();
-        if(text.isEmpty())text=history.report();
-        final String full=text;
+    private String completeJournal(){
+        flushJournal();
+        String stored=trial==null?"":trial.full();
+        String body=JournalExport.pendingAndStored(stored,LinkHub.lastJournal);
+        if(body.contains("NetScan "+BuildConfig.VERSION_NAME))return body;
+        return JournalExport.header(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,"журнал",time(),"","экспорт",body)+body;
+    }
+    private void copyLastTrial(){
+        String text=JournalExport.lastTrial(completeJournal());
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("NetScan",text));
+        Toast.makeText(this,text.isEmpty()?"Журнал пуст":"Последнее испытание скопировано",Toast.LENGTH_SHORT).show();
+    }
+    private void exportJournal(boolean share){
+        final String full=completeJournal();
         IO.execute(()->{
-            java.io.File file=new java.io.File(getExternalFilesDir(null),"netscan-journal.txt");
+            java.io.File file=new java.io.File(getCacheDir(),"netscan-journal.txt");
             try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){
                 out.write(full.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }catch(Exception ignored){return;}
-            runOnUiThread(()->{
-                if(isDestroyed())return;
-                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("NetScan полный журнал",full));
-                Toast.makeText(this,"Журнал скопирован и сохранён: "+file.getAbsolutePath(),Toast.LENGTH_LONG).show();
-            });
+                android.net.Uri uri=ApkCleanup.publish(this,file,"netscan-journal-"+System.currentTimeMillis()+".txt");
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    Toast.makeText(this,"Журнал сохранён: Загрузки/NetScan",Toast.LENGTH_LONG).show();
+                    if(share)startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(Intent.EXTRA_STREAM,uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"Поделиться журналом"));
+                });
+            }catch(Exception ignored){
+                java.io.File fallback=new java.io.File(getExternalFilesDir(null),"netscan-journal.txt");
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(fallback)){
+                    out.write(full.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,"Журнал сохранён: "+fallback.getAbsolutePath(),Toast.LENGTH_LONG).show();});
+                }catch(Exception second){
+                    runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,"Не удалось сохранить журнал",Toast.LENGTH_LONG).show();});
+                }
+            }
         });
     }
     private void holdScreen(boolean keep){

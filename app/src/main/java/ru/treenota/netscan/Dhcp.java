@@ -481,6 +481,10 @@ final class Dhcp implements EcmTrial.Input {
         int last=0;
         for(int k=0;k<2048;k++){
             // After REQUEST wait for the ACK even on cancellation so we can release it.
+            if(run.mode==Mode.CHECK && run.deadlineNs>0 && clock.getAsLong()>=run.deadlineNs){
+                result="Проверка завершена по пределу 60 с.";
+                return last;
+            }
             if(selected==null && run.cancelled()){
                 result=collect() && !offers.isEmpty()?describeOffers((clock.getAsLong()-first)/1000000)+"\nПроверка остановлена.":"Проверка остановлена.";
                 return last;

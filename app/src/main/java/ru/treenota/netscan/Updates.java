@@ -98,6 +98,7 @@ final class Updates {
                 if(android.os.Build.VERSION.SDK_INT>=29) {
                     try {
                         Uri ready=publishDownload(a,file,version);
+                        ApkCleanup.remember(a,ready.toString(),version);
                         a.runOnUiThread(()->InstallPrompt.ready(ready));
                     } catch(Exception e) {
                         report(a,"Не удалось сохранить APK в «Загрузки». Проверьте свободное место.");

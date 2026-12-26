@@ -24,7 +24,7 @@ final class LanCheck {
         run.server=ack.server==null?"":Dhcp.ip(ack.server,0);
         run.dns=ack.dns==null?"":ack.dns;
         String[] result={"","","","",""};
-        int step=0;
+        int step=0,gwReplies=0,own=0,broadcast=0,other=0;
         boolean released=false;
         long stepAt=clock.getAsLong();
         long lastRx=stepAt;
@@ -34,14 +34,19 @@ final class LanCheck {
             sendArp(path,ack.router);
             result[0]="ARP · запрос отправлен";
             show(started,result);
-            while(!run.cancelled() && clock.getAsLong()-started<LIMIT_NS){
+            long limit=run.deadlineNs>0?run.deadlineNs:started+LIMIT_NS;
+            while(!run.cancelled() && clock.getAsLong()<limit){
                 long now=clock.getAsLong();
-                if(now-started>=LIMIT_NS)break;
+                if(now>=limit)break;
                 int n=input.read(buffer,200);
                 now=clock.getAsLong();
                 if(n>0){
                     lastRx=now;
                     silentNoted=false;
+                    String who=dest(buffer,n,path.mac);
+                    if("broadcast".equals(who))broadcast++;
+                    else if("own".equals(who))own++;
+                    else other++;
                     if(path.asksUs(buffer,n)){
                         send(path.arp(Arrays.copyOfRange(buffer,28,32),true,Arrays.copyOfRange(buffer,22,28)),path);
                         note("ARP · ответ на запрос к нашему адресу");
@@ -57,11 +62,13 @@ final class LanCheck {
                         byte[] ip=path.unwrap(buffer,n,now);
                         if(ip!=null){
                             if(step>=1 && step<=3 && path.echoReply(ip,ip.length,0x4e53)){
-                                result[step]="Ping "+name(step-1)+" · ответ получен";
+                                if(step==1)gwReplies++;
+                                result[step]="Ping "+name(step-1)+" · ответ получен · USB отдельно";
                                 note(result[step]+" · id 20051");
-                                step++;stepAt=now;
-                                if(step<=3)result[step]=sendProbe(path,step-1,now);
-                                else result[4]=sendDns(path,now);
+                                if(step==1 && now-started<25_000_000_000L){stepAt=now;result[1]=sendProbe(path,0,now);}
+                                else{step++;stepAt=now;
+                                    if(step<=3)result[step]=sendProbe(path,step-1,now);
+                                    else result[4]=sendDns(path,now);}
                                 show(started,result);
                             }else if(step==4 && path.dnsReply(ip,ip.length,0x4e53)){
                                 result[4]="DNS · ответ получен · id 20051";
@@ -78,6 +85,12 @@ final class LanCheck {
                     note("Входящих кадров нет · "+((now-lastRx)/1000000L)+" мс");
                 }
                 if(step<5 && now-stepAt>=4_000_000_000L){
+                    if(step==1 && now-started<25_000_000_000L){
+                        result[1]=sendProbe(path,0,now);
+                        stepAt=now;
+                        show(started,result);
+                        continue;
+                    }
                     if(step==0)result[0]="ARP · ответ не получен";
                     else if(step<4)result[step]="Ping "+name(step-1)+" · ответ не получен";
                     else result[4]="DNS · ответ не получен";
@@ -95,8 +108,10 @@ final class LanCheck {
             released=send(Dhcp.message(request,ack,true),path);
         }
         String why=run.cancelled()?"Проверка отменена."
-            :clock.getAsLong()-started>=LIMIT_NS?"Проверка завершена по пределу 60 с."
+            :clock.getAsLong()>=(run.deadlineNs>0?run.deadlineNs:started+LIMIT_NS)?"Проверка завершена по пределу 60 с."
             :"Проверка завершена.";
+        if(gwReplies>0)why+=" · ответов шлюза "+gwReplies;
+        why+="\nНам "+own+" · широковещание "+broadcast+" · чужие "+other;
         return finish(why+(released?" DHCPRELEASE передан в USB.":" DHCPRELEASE не отправлен."),path,started,true,result);
     }
     private String sendProbe(LanPath path,int ping,long now){
@@ -151,6 +166,16 @@ final class LanCheck {
         StringBuilder s=new StringBuilder();
         for(String line:result)if(line!=null && !line.isEmpty())s.append(line).append('\n');
         return s.toString().trim();
+    }
+    private static String dest(byte[] frame,int n,byte[] mac){
+        if(frame==null || n<6)return "short";
+        boolean multi=(frame[0]&1)!=0;
+        boolean all=true;
+        for(int i=0;i<6;i++)if(frame[i]!=(byte)0xff)all=false;
+        if(all)return "broadcast";
+        if(multi)return "multicast";
+        for(int i=0;i<6;i++)if(frame[i]!=mac[i])return "foreign";
+        return "own";
     }
     private static String name(int ping){return ping==0?"шлюза":ping==1?"1.1.1.1":"8.8.8.8";}
     private long elapsed(long started){return Math.max(0,(clock.getAsLong()-started)/1000000000L);}
