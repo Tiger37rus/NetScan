@@ -21,6 +21,7 @@ final class AsixPort implements AutoCloseable {
     private List<byte[]> frames=java.util.List.of();
     private int frameAt;
     private int rxFrames,txFrames,rxSilent,rxZero,rxOk,rxBytes,rxErrors,txErrors,rxNotes;
+    private int rxArp,rxIpv4,rxIpv6,rxDhcp,rxOther;
     private int savedRx=-1,savedMedium=-1,savedPath=-1;
     private boolean firstTx=true;
     private final long started;
@@ -208,7 +209,7 @@ final class AsixPort implements AutoCloseable {
         return write8(c,0xb9,0x02,log,started) && write16(c,RX,0,log,started)
             && write8(c,0x54,0x04,log,started) && write8(c,0x55,0x10,log,started)
             && write8(c,0x41,0xff,log,started) && write8(c,0x43,0,log,started) && write8(c,0x46,0,log,started)
-            && write8(c,0x9e,0,log,started) && write8(c,0xb1,0,log,started) && write8(c,0xcc,1,log,started);
+            && write8(c,0x9e,0,log,started) && write8(c,0xb1,0,log,started) && write8(c,0xcc,0,log,started);
     }
     private static boolean configure(UsbDeviceConnection c,String link,StringBuilder log,long started){
         int usb=read8(c,LINK);
@@ -342,6 +343,7 @@ final class AsixPort implements AutoCloseable {
                 noteRx(decoded);
             }
             byte[] frame=frames.get(frameAt++);
+            countKind(frame);
             int n=Math.min(frame.length,buffer.length);
             System.arraycopy(frame,0,buffer,0,n);
             rxFrames++;
@@ -350,12 +352,13 @@ final class AsixPort implements AutoCloseable {
     }
     LanMarker.Output output(){
         return frame->{
-            if(firstTx){
-                notePhy(connection,diag,"PHY перед первым кадром",started);
-                firstTx=false;
-            }
+            if(firstTx)notePhy(connection,diag,"PHY перед первым кадром",started);
             byte[] usb=AsixFrame.transmit(frame,frame.length);
             if(usb==null){txErrors++;return -1;}
+            if(firstTx){
+                diag.append("TX header · ").append(AsixFrame.txHeaderHex(usb)).append(" · ").append(usb.length).append(" Б\n");
+                firstTx=false;
+            }
             int n=connection.bulkTransfer(output,usb,usb.length,1200);
             if(n!=usb.length){txErrors++;return -1;}
             txFrames++;
@@ -375,6 +378,9 @@ final class AsixPort implements AutoCloseable {
                 .append(" · Bulk IN без данных ").append(rxSilent)
                 .append(" · отклонённых Bulk IN ").append(rxErrors)
                 .append(" · ошибки Bulk OUT ").append(txErrors).append("\n");
+            diag.append("Кадры ARP ").append(rxArp).append(" · IPv4 ").append(rxIpv4)
+                .append(" · IPv6 ").append(rxIpv6).append(" · DHCP ").append(rxDhcp)
+                .append(" · прочие ").append(rxOther).append("\n");
             diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
             if(summary!=null)return summary;
             return n>0?"Получено по USB: "+n+" Б.":"Данные не получены.";
@@ -385,8 +391,17 @@ final class AsixPort implements AutoCloseable {
         rxNotes++;
         diag.append(decoded.brief())
             .append(" · trailer ").append(AsixFrame.trailerHex(pending,decoded.bytes))
+            .append(" · tail4 ").append(AsixFrame.tail4Hex(pending,decoded.bytes))
             .append(" · desc ").append(AsixFrame.descHex(pending,decoded.bytes))
             .append("\n");
+    }
+    private void countKind(byte[] frame){
+        String kind=AsixFrame.kind(frame);
+        if("ARP".equals(kind))rxArp++;
+        else if("DHCP".equals(kind)){rxDhcp++;rxIpv4++;}
+        else if("IPv4".equals(kind))rxIpv4++;
+        else if("IPv6".equals(kind))rxIpv6++;
+        else rxOther++;
     }
     public void close(){
         try{
