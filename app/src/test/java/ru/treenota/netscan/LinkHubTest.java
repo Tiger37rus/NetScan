@@ -12,7 +12,7 @@ public class LinkHubTest {
     }
     @Test public void noteStampsEventTime(){
         LinkHub.note("USB detach");
-        assertTrue(LinkHub.lastJournal.matches("(?s).*[0-9]{2}:[0-9]{2}:[0-9]{2}  USB detach\\n"));
+        assertTrue(LinkHub.lastJournal.matches("(?s).*[0-9]{2}:[0-9]{2}:[0-9]{2} · [0-9]+ мс · s[0-9]+ · USB detach\\n"));
     }
     @Test public void haltDuringHoldReleasesOwner(){
         assertTrue(UsbOwner.acquire("link"));

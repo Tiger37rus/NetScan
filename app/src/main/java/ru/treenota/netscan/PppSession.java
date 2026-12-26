@@ -14,7 +14,9 @@ final class PppSession {
     final byte[] peer;
     final int sid;
     final Ipcp ip=new Ipcp();
-    private int rxEth,rxSess,rxLcp,rxAuth,rxIpcp,rxIp,drop,echoTx,echoRx;
+    private int rxEth,rxSess,rxLcp,rxAuth,rxIpcp,rxIp,drop,echoTx,echoRx,txFail;
+    private int dropPeer,dropSid,dropType,dropShort;
+    private String dropWhy="";
     private long lastIn;
     boolean remote;
     String concentrator="";
@@ -31,7 +33,10 @@ final class PppSession {
         frame[22]=(byte)code;frame[23]=(byte)id;put(frame,24,4+data.length);
         System.arraycopy(data,0,frame,26,data.length);
         try{
-            if(output.send(frame)!=frame.length)throw new IllegalStateException();
+            if(output.send(frame)!=frame.length){
+                txFail++;
+                LinkHub.note("PPPoE TX не удался · протокол "+protocol+" · ошибок "+txFail);
+            }
         }finally{
             if(protocol==PAP || protocol==CHAP){Arrays.fill(frame,(byte)0);Arrays.fill(data,(byte)0);}
         }
@@ -110,15 +115,18 @@ final class PppSession {
                 if(online && run.tunnel!=null && run.tunnel.ready())pump(b);
                 int n=input.read(b,online && run.tunnel!=null?40:200);
                 if(run.cancelled())break;
-                if(n<=0 && clock.getAsLong()-now<5000000L){
-                    if(++errors>=6)return "Ошибка чтения USB."+stats();
+                if(UsbRead.immediateMiss(n,clock.getAsLong()-now)){
+                    errors++;
+                    if(errors==1)LinkHub.note("PPPoE · пустой ответ USB пришёл сразу. Сеанс не останавливается.");
                 }else errors=0;
                 if(n>0){rxEth++;lastIn=clock.getAsLong();}
-                if(!PppoeTrial.peer(b,n,peer) || word(b,16)!=sid){if(n>0)drop++;continue;}
+                if(n>0 && !PppoeTrial.peer(b,n,peer)){drop++;dropPeer++;noteDrop("MAC или заголовок PPPoE");continue;}
+                if(n>0 && word(b,16)!=sid){drop++;dropSid++;noteDrop("другой Session ID");continue;}
+                if(n<=0)continue;
                 if(word(b,12)==0x8863 && (b[15]&255)==0xa7){
                     remote=true;return "Провайдер завершил сеанс PPPoE."+stats();
                 }
-                if(word(b,12)!=0x8864 || b[15]!=0 || word(b,18)<6){drop++;continue;}
+                if(word(b,12)!=0x8864 || b[15]!=0 || word(b,18)<6){drop++;dropType++;noteDrop("не PPPoE Session");continue;}
                 rxSess++;
                 if(word(b,20)==0x21){
                     rxIp++;
@@ -131,7 +139,7 @@ final class PppSession {
                     continue;
                 }
                 int proto=word(b,20),code=b[22]&255,id=b[23]&255,end=22+word(b,24);
-                if(end<26 || end>20+word(b,18)){drop++;continue;}
+                if(end<26 || end>20+word(b,18)){drop++;dropShort++;noteDrop("обрезанный PPP");continue;}
                 if(proto==LCP)rxLcp++;
                 else if(proto==PAP || proto==CHAP)rxAuth++;
                 else if(proto==IPCP)rxIpcp++;
@@ -195,7 +203,14 @@ final class PppSession {
         return "\nEthernet RX "+rxEth+" · Session "+rxSess+" · LCP "+rxLcp
             +" · Echo TX "+echoTx+" · Echo RX "+echoRx
             +" · вход "+rxAuth+" · IPCP "+rxIpcp+" · IPv4 "+rxIp+" · отброшено "+drop
+            +" · TX ошибок "+txFail
+            +(drop==0?"":" · причины "+dropPeer+"/"+dropSid+"/"+dropType+"/"+dropShort
+                +(dropWhy.isEmpty()?"":" · "+dropWhy))
             +(lastIn==0?"":" · последний вход "+((clock.getAsLong()-lastIn)/1000000L)+" мс назад");
+    }
+    private void noteDrop(String why){
+        dropWhy=why;
+        if(drop<=4)LinkHub.note("PPPoE кадр отброшен · "+why);
     }
     private void pump(byte[] scratch){
         byte[] packet=new byte[1600];
@@ -204,7 +219,14 @@ final class PppSession {
             if(n<=0)break;
             if(PppWrap.ipv6(packet,n) || !((packet[0]&0xf0)==0x40))continue;
             byte[] frame=PppWrap.session(peer,sid,packet,n,mru);
-            if(frame!=null && output.send(frame)==frame.length && run.marks!=null)run.marks.mark("Первый исходящий IPv4");
+            if(frame!=null){
+                if(output.send(frame)==frame.length){
+                    if(run.marks!=null)run.marks.mark("Первый исходящий IPv4");
+                }else{
+                    txFail++;
+                    if(txFail==1)LinkHub.note("Первая ошибка исходящего IPv4 в USB");
+                }
+            }
         }
     }
 }

@@ -413,8 +413,9 @@ final class Dhcp implements EcmTrial.Input {
                     int wait=(int)Math.min(300,next-elapsed);
                     long before=clock.getAsLong();
                     int n=input.read(buffer,wait);
-                    if(n<=0 && wait>=50 && clock.getAsLong()-before<5000000L){
-                        if(++fastErrors>=8){result="USB не отвечает. Сеанс завершён.";return;}
+                    if(UsbRead.immediateMiss(n,clock.getAsLong()-before)){
+                        fastErrors++;
+                        if(fastErrors==1)run.stage("DHCP · пустой ответ USB пришёл сразу. Сеанс не останавливается.");
                     }else fastErrors=0;
                     if(n<=0 || pending==null)continue;
                     Reply r=parse(buffer,n,pending);

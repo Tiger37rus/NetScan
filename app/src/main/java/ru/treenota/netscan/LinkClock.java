@@ -15,5 +15,8 @@ final class LinkClock {
     static String stamp(LocalTime time,String line){
         return CLOCK.format(time)+"  "+(line==null?"":line);
     }
+    static String event(LocalTime time,long monoMs,int session,String line){
+        return CLOCK.format(time)+" · "+monoMs+" мс · s"+session+" · "+(line==null?"":line);
+    }
     static boolean sameSession(int token,int current){return token>0 && token==current;}
 }

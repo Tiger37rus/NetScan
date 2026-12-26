@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 final class LinkHub {
     private static LinkState state=LinkState.idle();
     private static final CopyOnWriteArrayList<Consumer<LinkState>> listeners=new CopyOnWriteArrayList<>();
+    private static final CopyOnWriteArrayList<Runnable> journals=new CopyOnWriteArrayList<>();
     static PppLogin pendingLogin;
     static String pendingDevice="",pendingService="",pendingProfile="";
     static PppTarget pendingTarget;
@@ -19,14 +20,17 @@ final class LinkHub {
     static synchronized int nextSession(){return ++generation;}
     static synchronized void note(String line){
         if(line==null || line.isEmpty())return;
-        String clock=LinkClock.stamp(java.time.LocalTime.now(),"");
+        long mono=System.nanoTime()/1000000L;
         StringBuilder stamped=new StringBuilder();
         for(String part:line.split("\n",-1)){
             if(part.isEmpty())continue;
-            stamped.append(clock).append(part).append('\n');
+            stamped.append(LinkClock.event(java.time.LocalTime.now(),mono,generation,part)).append('\n');
         }
         lastJournal=(lastJournal==null?"":lastJournal)+stamped;
+        for(Runnable journal:journals)journal.run();
     }
+    static void listenJournal(Runnable listener){if(listener!=null)journals.add(listener);}
+    static void forgetJournal(Runnable listener){journals.remove(listener);}
 
     static synchronized LinkState snapshot(){return state;}
     static void listen(Consumer<LinkState> listener){listeners.add(listener);}

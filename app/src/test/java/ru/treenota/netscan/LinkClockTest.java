@@ -15,6 +15,13 @@ public class LinkClockTest {
         assertTrue(line.contains("USB detach"));
         assertFalse(line.contains("18:28:08"));
     }
+    @Test public void eventKeepsMonoAndSession(){
+        String line=LinkClock.event(LocalTime.of(19,59,45),225415164L,12,"USB detach");
+        assertTrue(line.contains("19:59:45"));
+        assertTrue(line.contains("225415164 мс"));
+        assertTrue(line.contains("s12"));
+        assertTrue(line.contains("USB detach"));
+    }
     @Test public void lateCallbackIsRejected(){
         assertTrue(LinkClock.sameSession(3,3));
         assertFalse(LinkClock.sameSession(2,3));

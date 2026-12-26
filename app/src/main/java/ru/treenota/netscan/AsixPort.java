@@ -348,9 +348,9 @@ final class AsixPort implements AutoCloseable {
         log.append("+").append((System.nanoTime()-started)/1000000L).append(" мс · ").append(text).append("\n");
     }
     private static void restore(UsbDeviceConnection c,StringBuilder log,long started,int rx,int medium,int path){
-        write16(c,RX,0,log,started);
-        if(medium>=0)write16(c,MEDIUM,medium,log,started);
-        if(path>=0)write8(c,PATH,path,log,started);
+        if(!write16(c,RX,0,log,started))return;
+        if(medium>=0 && !write16(c,MEDIUM,medium,log,started))return;
+        if(path>=0 && !write8(c,PATH,path,log,started))return;
         byte[] on={0x02};
         int n=c.controlTransfer(0x40,0x31,0,0,on,1,800);
         mark(log,started,"PHY оставлен включённым · rc="+n);
@@ -388,15 +388,15 @@ final class AsixPort implements AutoCloseable {
         return frame->{
             if(firstTx)notePhy(connection,diag,"PHY перед первым кадром",started);
             byte[] usb=AsixFrame.transmit(frame,frame.length);
-            if(usb==null){txErrors++;return -1;}
+            if(usb==null){txErrors++;noteTx(-1,0,frame.length);return -1;}
             if(firstTx){
                 diag.append("TX header · ").append(AsixFrame.txHeaderHex(usb)).append(" · ").append(usb.length).append(" Б\n");
                 firstTx=false;
             }
             int n;
             try{n=connection.bulkTransfer(output,usb,usb.length,1200);}
-            catch(RuntimeException e){txErrors++;return -1;}
-            if(n!=usb.length){txErrors++;return -1;}
+            catch(RuntimeException e){txErrors++;noteTx(-1,usb.length,frame.length);return -1;}
+            if(n!=usb.length){txErrors++;noteTx(n,usb.length,frame.length);return -1;}
             txFrames++;
             return frame.length;
         };
@@ -424,6 +424,13 @@ final class AsixPort implements AutoCloseable {
             if(summary!=null)return summary;
             return n>0?"Получено по USB: "+n+" Б.":"Данные не получены.";
         }finally{java.util.Arrays.fill(buffer,(byte)0);}
+    }
+    private void noteTx(int rc,int usbLen,int frameLen){
+        if(txErrors!=1)return;
+        diag.append("Первая ошибка Bulk OUT · rc=").append(rc)
+            .append(" · USB ").append(usbLen).append(" Б · кадр ").append(frameLen)
+            .append(" Б · PHY ").append(link).append('\n');
+        LinkHub.note("Первая ошибка Bulk OUT · rc="+rc+" · USB "+usbLen+" Б · кадр "+frameLen+" Б");
     }
     private void noteRx(AsixFrame.Rx decoded){
         if(rxNotes>=8)return;
@@ -475,6 +482,7 @@ final class AsixPort implements AutoCloseable {
                 gone=n<0;
             }
         }catch(RuntimeException e){gone=true;}
+        long closeAt=System.nanoTime();
         if(gone){
             mark(diag,started,"USB уже недоступен. Восстановление регистров пропущено.");
         }else try{
@@ -483,6 +491,7 @@ final class AsixPort implements AutoCloseable {
             if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);
             else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
+        mark(diag,started,"Закрытие USB · "+((System.nanoTime()-closeAt)/1000000L)+" мс");
         try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
         if(!gone)try{notePhy(connection,diag,"PHY после освобождения",started);}catch(RuntimeException ignored){}
         if(owned)try{connection.close();}catch(RuntimeException ignored){}

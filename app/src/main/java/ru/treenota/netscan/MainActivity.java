@@ -38,7 +38,8 @@ public final class MainActivity extends Activity {
         Task(String title) { this.title=title; }
     }
     private CableRun activeRun;
-    private TextView progressText,liveState;
+    private TextView progressText,liveState,liveTitle;
+    private LinkState.Phase shownPhase;
     private Button repeatPing;
     private final java.util.ArrayList<Button> probeButtons=new java.util.ArrayList<>();
     private String lastPppDevice;
@@ -377,21 +378,21 @@ public final class MainActivity extends Activity {
         public void run(){
             if(isDestroyed())return;
             devices.postDelayed(this,1000);
-            if(liveState==null)return;
-            liveState.setText(LinkHub.snapshot().detail(System.currentTimeMillis()));
+            flushJournal();
+            LinkState nowState=LinkHub.snapshot();
+            if(liveTitle!=null)liveTitle.setText(nowState.title().replace("NetScan · ",""));
+            if(liveState!=null)liveState.setText(nowState.detail(System.currentTimeMillis()));
+            if(nowState.phase!=shownPhase){shownPhase=nowState.phase;scan();}
         }
     };
     private final java.util.function.Consumer<LinkState> linkListener=state->runOnUiThread(()->{
         if(!isDestroyed() && !isFinishing()){
-            if(!LinkHub.lastJournal.isEmpty()){
-                history.addPrepared(LinkHub.lastJournal);
-                if(trial!=null)trial.add(LinkHub.lastJournal);
-                if(journal!=null)journal.setText(history.report());
-                LinkHub.lastJournal="";
-            }
+            flushJournal();
             long now=SystemClock.elapsedRealtime();
-            if(state!=null && state.phase==LinkState.Phase.CONNECTED && now-shownLink<800)return;
+            boolean phaseChanged=state!=null && state.phase!=shownPhase;
+            if(!phaseChanged && state!=null && state.phase==LinkState.Phase.CONNECTED && now-shownLink<800)return;
             shownLink=now;
+            if(state!=null)shownPhase=state.phase;
             scan();
         }
     });
@@ -400,6 +401,7 @@ public final class MainActivity extends Activity {
         log("Экран скрыт · "+SystemClock.elapsedRealtime()+" мс · USB "+(UsbOwner.busy()?"занят":"свободен"));
         if(activeRun!=null && !activeRun.keepAcrossPause && !LinkHub.keepsActivity())activeRun.cancel();
         LinkHub.forget(linkListener);
+        LinkHub.forgetJournal(journalFlush);
         monitor.stop();
         super.onStop();
     }
@@ -408,6 +410,8 @@ public final class MainActivity extends Activity {
         super.onResume();
         log("Экран снова открыт · "+SystemClock.elapsedRealtime()+" мс");
         LinkHub.listen(linkListener);
+        LinkHub.listenJournal(journalFlush);
+        flushJournal();
         scan();
         polling=true;
         devices.post(poll);
@@ -420,6 +424,7 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         holdScreen(false);
         if(devices!=null)devices.removeCallbacks(clock);
+        LinkHub.forgetJournal(journalFlush);
         log("Экран закрыт · "+SystemClock.elapsedRealtime()+" мс");
         if(manualLogin!=null){manualLogin.clear();manualLogin=null;}
         if(linkLogin!=null && !LinkHub.keepsActivity()){linkLogin.clear();linkLogin=null;}
@@ -427,6 +432,14 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private final Runnable journalFlush=()->runOnUiThread(this::flushJournal);
+    private void flushJournal(){
+        if(history==null || LinkHub.lastJournal==null || LinkHub.lastJournal.isEmpty())return;
+        history.addPrepared(LinkHub.lastJournal);
+        if(trial!=null)trial.add(LinkHub.lastJournal);
+        if(journal!=null)journal.setText(history.report());
+        LinkHub.lastJournal="";
+    }
     private void log(String line) {
         history.add(line);
         if(trial!=null)trial.add(java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))+"  "+line);
@@ -652,7 +665,8 @@ public final class MainActivity extends Activity {
     private void showLink(){
         LinkState state=LinkHub.snapshot();
         LinearLayout box=card(devices,surface);
-        label(box,state.title().replace("NetScan · ",""),22).setTypeface(Typeface.DEFAULT_BOLD);
+        liveTitle=label(box,state.title().replace("NetScan · ",""),22);
+        liveTitle.setTypeface(Typeface.DEFAULT_BOLD);
         liveState=label(box,state.detail(System.currentTimeMillis()),15);
         if(state.kind==LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
             label(box,"Интернет Android не включён. Сеанс работает внутри NetScan.",14);
@@ -661,7 +675,7 @@ public final class MainActivity extends Activity {
         label(box,"На Xiaomi разрешите NetScan работу без ограничений батареи, иначе система может остановить фон.",13);
         if(state.active())button(box,"Отключиться",v->PppVpnService.requestStop(this));
         else{
-            button(box,"Закрыть",v->{liveState=null;LinkHub.set(LinkState.idle());scan();});
+            button(box,"Закрыть",v->{liveState=null;liveTitle=null;LinkHub.set(LinkState.idle());scan();});
             if(state.phase==LinkState.Phase.LINK_LOST){
                 label(box,usb.getDeviceList().isEmpty()
                     ?"USB-адаптер недоступен. Android не видит его. Без root восстановить можно только физическим переподключением USB."
