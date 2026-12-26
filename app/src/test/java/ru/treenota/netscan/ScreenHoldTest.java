@@ -6,6 +6,7 @@ public class ScreenHoldTest {
     @Test public void onlyUsbWatchKeepsScreen(){
         assertTrue(ScreenHold.forWatch(CableRun.Mode.WATCH));
         assertTrue(ScreenHold.forWatch(CableRun.Mode.CHECK));
+        assertTrue(ScreenHold.forWatch(CableRun.Mode.RATE));
         assertFalse(ScreenHold.forWatch(CableRun.Mode.CONNECT));
         assertFalse(ScreenHold.forWatch(CableRun.Mode.ONLINE));
         assertFalse(ScreenHold.forWatch(CableRun.Mode.PPPOE));

@@ -51,7 +51,7 @@ public final class PppVpnService extends VpnService {
         return START_NOT_STICKY;
     }
     private void beginWorker(){
-        stopping=false;LinkHub.stopRequested=false;LinkHub.haltIo=false;forwarding=false;internet=false;rx=tx=0;halt.reset();
+        stopping=false;LinkHub.stopRequested=false;LinkHub.haltIo=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;forwarding=false;internet=false;rx=tx=0;halt.reset();
         worker=new Thread(this::work,"netscan-link");
         worker.start();
         ui.post(tick);

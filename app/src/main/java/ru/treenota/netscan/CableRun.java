@@ -4,7 +4,7 @@ import java.util.function.Consumer;
 
 /** A single foreground test. USB stays on the worker thread. */
 final class CableRun {
-    enum Mode { ONLINE, SESSION, PPPOE, STATIC, CONNECT, CHECK, OPERATOR, OFFER, LEASE, GATEWAY, WATCH }
+    enum Mode { ONLINE, SESSION, PPPOE, STATIC, CONNECT, CHECK, RATE, OPERATOR, OFFER, LEASE, GATEWAY, WATCH }
 
     final Mode mode;
     final String service;

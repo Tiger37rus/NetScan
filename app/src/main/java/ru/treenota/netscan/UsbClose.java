@@ -1,12 +1,10 @@
 package ru.treenota.netscan;
 
-/** Only the owner can release the usbfs claim by closing the descriptor. */
+/** Release the interface first, then close the owned descriptor. */
 final class UsbClose {
-    static void finish(boolean owned,boolean dhcp,boolean stopping,Runnable release,Runnable close){
-        // Android releaseInterface also asks the kernel to rebind the driver.
-        // On a subsequent claim force may be false because the driver stayed detached.
+    static void finish(boolean owned,Runnable release,Runnable close){
         try{
-            if(!owned || !dhcp || !stopping)release.run();
+            release.run();
         }finally{
             if(owned)close.run();
         }

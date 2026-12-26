@@ -1,0 +1,100 @@
+package ru.treenota.netscan;
+import org.junit.Test;
+import java.util.ArrayList;
+import java.util.List;
+import static org.junit.Assert.*;
+
+public class UsbRateCheckTest {
+    private static final byte[] CLIENT={0x02,0,0,0,0,1};
+    private static final byte[] GWMAC={(byte)0xdc,(byte)0x8e,(byte)0x8d,(byte)0xb2,0x1a,0x17};
+    @Test public void sendsThreeRatesAndCountsReplies(){
+        List<byte[]> sent=new ArrayList<>();
+        long[] time={0};
+        CableRun run=new CableRun(CableRun.Mode.RATE,stage->{});
+        byte[][] last={null};
+        UsbRateCheck check=new UsbRateCheck((buf,timeout)->{
+            time[0]+=Math.max(timeout,1)*1_000_000L;
+            if(last[0]==null)return -1;
+            byte[] reply=reply(last[0]);
+            if(reply==null)return -1;
+            System.arraycopy(reply,0,buf,0,reply.length);
+            return reply.length;
+        },frame->{sent.add(frame);last[0]=frame;return frame.length;},run,()->time[0],new int[]{1,1,1},new int[]{1,5,20});
+        String text=check.open(new byte[2048],request(),ack(),CLIENT,0);
+        assertTrue(text.contains("Испытание USB завершено"));
+        assertTrue(text.contains("Успешных отправок 26"));
+        assertTrue(text.contains("ответов 26"));
+        assertEquals(1+1+5+20+1,sent.size());
+    }
+    @Test public void firstBulkOutErrorStopsFurtherSends(){
+        List<byte[]> sent=new ArrayList<>();
+        long[] time={0};
+        CableRun run=new CableRun(CableRun.Mode.RATE,stage->{});
+        byte[][] last={null};
+        int[] icmp={0};
+        UsbRateCheck check=new UsbRateCheck((buf,timeout)->{
+            time[0]+=Math.max(timeout,1)*1_000_000L;
+            if(last[0]==null)return -1;
+            byte[] reply=reply(last[0]);
+            if(reply==null)return -1;
+            System.arraycopy(reply,0,buf,0,reply.length);
+            return reply.length;
+        },frame->{
+            sent.add(frame);
+            last[0]=frame;
+            if(frame.length>=34 && Dhcp.word(frame,12)==0x0800 && frame[23]==1){
+                icmp[0]++;
+                if(icmp[0]==1)return -1;
+            }
+            return frame.length;
+        },run,()->time[0],new int[]{2,2,2},new int[]{1,5,20});
+        String text=check.open(new byte[2048],request(),ack(),CLIENT,0);
+        assertTrue(text.contains("первой ошибки Bulk OUT"));
+        assertEquals(1,icmp[0]);
+        assertTrue(text.contains("Успешных отправок 0"));
+    }
+    private static byte[] request(){
+        byte[] b=new byte[300];
+        System.arraycopy(CLIENT,0,b,6,6);
+        return b;
+    }
+    private static Dhcp.Reply ack(){
+        Dhcp.Reply r=new Dhcp.Reply();
+        r.address=new byte[]{10,0,0,88};
+        r.mask=new byte[]{(byte)255,(byte)255,(byte)255,0};
+        r.router=new byte[]{10,0,0,1};
+        r.server=new byte[]{10,0,0,1};
+        r.mac=GWMAC.clone();
+        r.dns="10.0.0.1";
+        r.duration=3600;
+        return r;
+    }
+    private static byte[] reply(byte[] frame){
+        if(frame==null || frame.length<42)return null;
+        if(Dhcp.word(frame,12)==0x0806){
+            byte[] b=frame.clone();
+            System.arraycopy(CLIENT,0,b,0,6);
+            System.arraycopy(GWMAC,0,b,6,6);
+            b[21]=2;
+            System.arraycopy(GWMAC,0,b,22,6);
+            System.arraycopy(frame,38,b,28,4);
+            System.arraycopy(CLIENT,0,b,32,6);
+            System.arraycopy(frame,28,b,38,4);
+            return b;
+        }
+        if(frame.length>=34 && Dhcp.word(frame,12)==0x0800 && frame[23]==1 && frame[34]==8){
+            byte[] b=frame.clone();
+            System.arraycopy(frame,6,b,0,6);
+            System.arraycopy(GWMAC,0,b,6,6);
+            System.arraycopy(frame,30,b,26,4);
+            System.arraycopy(frame,26,b,30,4);
+            b[34]=0;
+            Dhcp.put(b,24,0);
+            Dhcp.put(b,24,~Dhcp.sum(b,14,20,0));
+            Dhcp.put(b,36,0);
+            Dhcp.put(b,36,~Dhcp.sum(b,34,8,0));
+            return b;
+        }
+        return null;
+    }
+}

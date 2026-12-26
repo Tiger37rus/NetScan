@@ -59,21 +59,23 @@ public class UsbCloseTest {
         }
         assertFalse(UsbOwner.busy());
     }
-    @Test public void ownedDhcpStopNeverCallsReleaseInterface(){
+    @Test public void ownedStopStillReleasesThenCloses(){
         StringBuilder calls=new StringBuilder();
-        UsbClose.finish(true,true,true,()->fail("releaseInterface"),()->calls.append("close"));
-        assertEquals("close",calls.toString());
+        UsbClose.finish(true,()->calls.append("release"),()->calls.append("close"));
+        assertEquals("releaseclose",calls.toString());
     }
     @Test public void borrowedHandleRemainsOpen(){
         StringBuilder calls=new StringBuilder();
-        UsbClose.finish(false,true,true,()->calls.append("release"),()->fail("close"));
+        UsbClose.finish(false,()->calls.append("release"),()->fail("close"));
         assertEquals("release",calls.toString());
     }
-    @Test public void normalExitAndPppKeepReleaseOrder(){
-        for(boolean dhcp:new boolean[]{true,false}){
-            StringBuilder calls=new StringBuilder();
-            UsbClose.finish(true,dhcp,!dhcp,()->calls.append("R"),()->calls.append("C"));
-            assertEquals("RC",calls.toString());
+    @Test public void closeRunsEvenIfReleaseFails(){
+        StringBuilder calls=new StringBuilder();
+        try{
+            UsbClose.finish(true,()->{throw new RuntimeException("release");},()->calls.append("close"));
+            fail("release");
+        }catch(RuntimeException expected){
+            assertEquals("close",calls.toString());
         }
     }
 }

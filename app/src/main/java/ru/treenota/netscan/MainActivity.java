@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
         ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии"),
-        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут"), LAN_CHECK("проверка DHCP без VPN");
+        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут"), LAN_CHECK("проверка DHCP без VPN"), USB_RATE("испытание USB без VPN");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -389,8 +389,10 @@ public final class MainActivity extends Activity {
             if(isDestroyed())return;
             devices.postDelayed(this,1000);
             flushJournal();
-            if(activeRun!=null && activeRun.mode==CableRun.Mode.CHECK && progressText!=null)
-                progressText.setText(DiagClock.line(activeRun.uiStarted,SystemClock.elapsedRealtime(),activeRun.lastStage));
+            if(activeRun!=null && progressText!=null && (activeRun.mode==CableRun.Mode.CHECK || activeRun.mode==CableRun.Mode.RATE))
+                progressText.setText(activeRun.mode==CableRun.Mode.RATE
+                    ?DiagClock.rate(activeRun.uiStarted,SystemClock.elapsedRealtime(),activeRun.lastStage)
+                    :DiagClock.line(activeRun.uiStarted,SystemClock.elapsedRealtime(),activeRun.lastStage));
             LinkState nowState=LinkHub.snapshot();
             if(liveTitle!=null)liveTitle.setText(nowState.title().replace("NetScan · ",""));
             if(liveState!=null)liveState.setText(nowState.detail(System.currentTimeMillis()));
@@ -761,7 +763,7 @@ public final class MainActivity extends Activity {
                 }
             }
             if(!activeRun.lastStage.isEmpty())displayStage(activeRun.lastStage);
-            button(box,activeRun.mode==CableRun.Mode.CHECK?"Отменить проверку":activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
+            button(box,activeRun.mode==CableRun.Mode.CHECK || activeRun.mode==CableRun.Mode.RATE?"Отменить проверку":activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
                 if(activeRun!=null)activeRun.cancel();
                 LinkHub.haltIo=true;
                 v.setEnabled(false);
@@ -1034,6 +1036,7 @@ public final class MainActivity extends Activity {
                 action(extra,"Восстановление PHY",granted,v->asixDiag(d,Task.ASIX_RECOVER));
                 action(extra,"Кадры после восстановления",granted,v->asixDiag(d,Task.ASIX_FRAMES));
                 action(extra,"Проверка DHCP без VPN",granted,v->read(d,Task.LAN_CHECK));
+                action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
                 action(extra,"Наблюдение USB 5 минут",granted,v->watchUsb(d));
             }
             action(extra,"Проверить каналы данных",granted,v -> confirmChannels(d));
@@ -1117,7 +1120,8 @@ public final class MainActivity extends Activity {
                 task==Task.OPERATOR?CableRun.Mode.OPERATOR:
                 task==Task.OFFER?CableRun.Mode.OFFER:
                 task==Task.ASIX_WATCH?CableRun.Mode.WATCH:
-                task==Task.LAN_CHECK?CableRun.Mode.CHECK:null;
+                task==Task.LAN_CHECK?CableRun.Mode.CHECK:
+                task==Task.USB_RATE?CableRun.Mode.RATE:null;
         int token=generation;
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
@@ -1125,11 +1129,15 @@ public final class MainActivity extends Activity {
         }),profile,service);
         if(run!=null){
             run.login=login;run.target=target;
-            if(task==Task.ASIX_WATCH || task==Task.LAN_CHECK)run.keepAcrossPause=true;
+            if(task==Task.ASIX_WATCH || task==Task.LAN_CHECK || task==Task.USB_RATE)run.keepAcrossPause=true;
             if(task==Task.LAN_CHECK){
                 run.deadlineNs=System.nanoTime()+55_000_000_000L;
                 run.uiStarted=SystemClock.elapsedRealtime();
                 log("=== Испытание "+System.currentTimeMillis());
+            }
+            if(task==Task.USB_RATE){
+                run.uiStarted=SystemClock.elapsedRealtime();
+                log("=== Испытание USB "+System.currentTimeMillis());
             }
             if(task==Task.CONNECT && d.getVendorId()==0x0B95 && d.getProductId()==0x1790)run.lan=true;
             if(mode==CableRun.Mode.ONLINE || mode==CableRun.Mode.SESSION || mode==CableRun.Mode.PPPOE){
@@ -1138,6 +1146,9 @@ public final class MainActivity extends Activity {
             }
         }
         LinkHub.haltIo=false;
+        LinkHub.stallUsb=task!=Task.USB_RATE;
+        LinkHub.stopOnTxError=task==Task.USB_RATE;
+        if(run!=null)LinkHub.run=run;
         if(!UsbOwner.acquire("diag")){
             if(login!=null)login.clear();
             log("USB занят активным подключением NetScan");
@@ -1155,7 +1166,11 @@ public final class MainActivity extends Activity {
             StringBuilder link=new StringBuilder();
             try { inspect(d,task,out,verdict,run,link,token); }
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
-            finally {if(login!=null)login.clear();LinkHub.haltIo=false;UsbOwner.release("diag");}
+            finally {
+                if(login!=null)login.clear();
+                LinkHub.haltIo=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.run=null;
+                UsbOwner.release("diag");
+            }
             java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing()) {
@@ -1178,7 +1193,7 @@ public final class MainActivity extends Activity {
                                 ? UsbOutcome.describe(detail,task!=Task.INFO) : verdict.toString());
                     }
                     log(detail);
-                    if(task==Task.LAN_CHECK)log(JournalExport.header(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,
+                    if(task==Task.LAN_CHECK || task==Task.USB_RATE)log(JournalExport.header(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,
                         String.valueOf(token),time(),"сейчас",verdict.toString(),detail));
                 }
                 scan();
@@ -1286,10 +1301,12 @@ public final class MainActivity extends Activity {
             }
             if(task!=Task.CHANNELS) {
                 verdict.append(trial(d,c,active,rev,raw,out,task,run));
-                String after=freshLink(d,c,rev,active,raw,out,asixB);
-                link.setLength(0);
-                link.append(after);
-                out.append("PHY после проверки · ").append(after).append(" · свежее чтение\n");
+                if(task!=Task.USB_RATE){
+                    String after=freshLink(d,c,rev,active,raw,out,asixB);
+                    link.setLength(0);
+                    link.append(after);
+                    out.append("PHY после проверки · ").append(after).append(" · свежее чтение\n");
+                }
                 out.append("\n").append(verdict);
                 return;
             }
@@ -1300,8 +1317,40 @@ public final class MainActivity extends Activity {
             },out));
             out.append("\n").append(verdict);
         } finally {
+            long shutAt=System.nanoTime();
             c.close();
             out.append("\nСоединение закрыто");
+            if(task==Task.USB_RATE){
+                out.append(" · connection.close · ").append((System.nanoTime()-shutAt)/1000000L).append(" мс");
+                boolean listed=present(d);
+                out.append("\nАдаптер в списке Android · ").append(listed?"да":"нет");
+                out.append("\n").append(reopen(d));
+            }
+        }
+    }
+
+    private String reopen(UsbDevice d){
+        if(!present(d))return "Повторное открытие · адаптер отсутствует в списке";
+        UsbDevice now=usb.getDeviceList().get(d.getDeviceName());
+        if(now==null || !usb.hasPermission(now))return "Повторное открытие · нет устройства или разрешения";
+        UsbDeviceConnection again=usb.openDevice(now);
+        if(again==null)return "Повторное открытие · openDevice не удалось";
+        try{
+            UsbInterface target=null;
+            for(int i=0;i<now.getInterfaceCount();i++){
+                UsbInterface candidate=now.getInterface(i);
+                if(candidate.getId()==0){target=candidate;break;}
+            }
+            if(target==null)return "Повторное открытие · интерфейс 0 не найден";
+            boolean claimed=again.claimInterface(target,false);
+            if(!claimed && experimental)claimed=again.claimInterface(target,true);
+            if(!claimed)return "Повторное открытие · захват интерфейса не удался";
+            again.releaseInterface(target);
+            return "Повторное открытие · удалось";
+        }catch(RuntimeException e){
+            return "Повторное открытие · ошибка";
+        }finally{
+            again.close();
         }
     }
 
@@ -1522,10 +1571,12 @@ public final class MainActivity extends Activity {
             }
             String result=port.run(test);
             if(run.marks!=null)out.append(run.marks.report());
+            if(task==Task.USB_RATE)out.append(port.rateReport());
             return result;
         }finally{
             port.close();
             out.append("Интерфейс USB освобождён\n");
+            if(task==Task.USB_RATE)out.append(port.diag);
         }
     }
 }

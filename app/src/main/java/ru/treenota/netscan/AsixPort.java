@@ -25,7 +25,8 @@ final class AsixPort implements AutoCloseable {
     private int rxBroadcast,rxOwn,rxForeign;
     private long lastRxAt,lastTxAt;
     private int silentStreak;
-    private boolean stallNoted,rxRearmed;
+    private boolean stallNoted,rxRearmed,txFrozen;
+    private int firstTxRc=Integer.MIN_VALUE,firstTxMs=-1,firstTxUsb,firstTxFrame;
     private int savedRx=-1,savedMedium=-1,savedPath=-1;
     private boolean firstTx=true;
     private final long started;
@@ -368,7 +369,7 @@ final class AsixPort implements AutoCloseable {
                 int n;
                 try{n=connection.bulkTransfer(input,pending,pending.length,timeout);}
                 catch(RuntimeException e){rxSilent++;return -1;}
-                if(n<0){rxSilent++;silentStreak++;noteStall();return n;}
+                if(n<0){rxSilent++;silentStreak++;if(LinkHub.stallUsb)noteStall();return n;}
                 if(n==0){rxZero++;return 0;}
                 silentStreak=0;
                 rxOk++;
@@ -393,18 +394,19 @@ final class AsixPort implements AutoCloseable {
     }
     LanMarker.Output output(){
         return frame->{
-            if(LinkHub.haltIo){txErrors++;return -1;}
+            if(LinkHub.haltIo || txFrozen)return -1;
             if(firstTx)notePhy(connection,diag,"PHY перед первым кадром",started);
             byte[] usb=AsixFrame.transmit(frame,frame.length);
-            if(usb==null){txErrors++;noteTx(-1,0,frame.length);return -1;}
+            if(usb==null){failTx(-1,0,frame.length,0);return -1;}
             if(firstTx){
                 diag.append("TX header · ").append(AsixFrame.txHeaderHex(usb)).append(" · ").append(usb.length).append(" Б\n");
                 firstTx=false;
             }
             int n;
+            long txAt=System.nanoTime();
             try{n=connection.bulkTransfer(output,usb,usb.length,1200);}
-            catch(RuntimeException e){txErrors++;noteTx(-1,usb.length,frame.length);return -1;}
-            if(n!=usb.length){txErrors++;noteTx(n,usb.length,frame.length);return -1;}
+            catch(RuntimeException e){failTx(-1,usb.length,frame.length,(System.nanoTime()-txAt)/1000000L);return -1;}
+            if(n!=usb.length){failTx(n,usb.length,frame.length,(System.nanoTime()-txAt)/1000000L);return -1;}
             txFrames++;
             lastTxAt=System.nanoTime();
             return frame.length;
@@ -431,7 +433,11 @@ final class AsixPort implements AutoCloseable {
             diag.append("Нам ").append(rxOwn).append(" · широковещание ").append(rxBroadcast)
                 .append(" · чужие ").append(rxForeign).append("\n");
             if(lastRxAt>0)diag.append("Последний входящий кадр · ").append((System.nanoTime()-lastRxAt)/1000000L).append(" мс назад\n");
+            else diag.append("Последний входящий кадр · нет\n");
             if(lastTxAt>0)diag.append("Последний исходящий кадр · ").append((System.nanoTime()-lastTxAt)/1000000L).append(" мс назад\n");
+            if(firstTxMs>=0)diag.append("Первый неудачный Bulk OUT · rc=").append(firstTxRc)
+                .append(" · ").append(firstTxMs).append(" мс · кадр ").append(firstTxFrame)
+                .append(" Б · USB ").append(firstTxUsb).append(" Б\n");
             diag.append("Подряд Bulk IN без данных · ").append(silentStreak).append("\n");
             diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
             LinkHub.note("Кадры TX "+txFrames+" · RX "+rxFrames+" · ошибки Bulk OUT "+txErrors);
@@ -460,12 +466,34 @@ final class AsixPort implements AutoCloseable {
             mark(diag,started,"RX_CTL снова включён известным значением · "+read16(connection,RX));
         }
     }
-    private void noteTx(int rc,int usbLen,int frameLen){
+    private void failTx(int rc,int usbLen,int frameLen,long ms){
+        txErrors++;
+        noteTx(rc,usbLen,frameLen,ms);
+        if(!LinkHub.stopOnTxError)return;
+        txFrozen=true;
+        LinkHub.haltIo=true;
+        CableRun run=LinkHub.run;
+        if(run!=null)run.cancel();
+        mark(diag,started,"Первая ошибка Bulk OUT. Новые кадры остановлены.");
+    }
+    private void noteTx(int rc,int usbLen,int frameLen,long ms){
         if(txErrors!=1)return;
+        firstTxRc=rc;firstTxMs=(int)Math.max(0,ms);firstTxUsb=usbLen;firstTxFrame=frameLen;
         diag.append("Первая ошибка Bulk OUT · rc=").append(rc)
+            .append(" · ").append(firstTxMs).append(" мс")
             .append(" · USB ").append(usbLen).append(" Б · кадр ").append(frameLen)
             .append(" Б · PHY ").append(link).append('\n');
-        LinkHub.note("Первая ошибка Bulk OUT · rc="+rc+" · USB "+usbLen+" Б · кадр "+frameLen+" Б");
+        LinkHub.note("Первая ошибка Bulk OUT · rc="+rc+" · "+firstTxMs+" мс · кадр "+frameLen+" Б · USB "+usbLen+" Б");
+    }
+    String rateReport(){
+        StringBuilder s=new StringBuilder();
+        s.append("Успешных Bulk OUT ").append(txFrames).append(" · ошибок Bulk OUT ").append(txErrors).append('\n');
+        if(firstTxMs>=0)s.append("Первый неотправленный кадр · ").append(firstTxFrame)
+            .append(" Б · Bulk OUT rc=").append(firstTxRc).append(" · ").append(firstTxMs).append(" мс\n");
+        else s.append("Первый неотправленный кадр · нет\n");
+        if(lastRxAt>0)s.append("Последний успешный приём · ").append((System.nanoTime()-lastRxAt)/1000000L).append(" мс назад\n");
+        else s.append("Последний успешный приём · нет\n");
+        return s.toString();
     }
     private void noteRx(AsixFrame.Rx decoded){
         if(rxNotes>=8)return;
@@ -545,9 +573,7 @@ final class AsixPort implements AutoCloseable {
             if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);
             else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
-        if(owned && dhcp && (stop || halt))
-            mark(diag,started,"DHCP · прямое закрытие USB без releaseInterface");
-        UsbClose.finish(owned,dhcp,stop || halt,()->{
+        UsbClose.finish(owned,()->{
             long releaseAt=System.nanoTime();
             try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
             mark(diag,started,"releaseInterface · "+((System.nanoTime()-releaseAt)/1000000L)+" мс");
