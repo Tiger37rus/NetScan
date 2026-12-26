@@ -22,7 +22,9 @@ final class AsixPort implements AutoCloseable {
     private int frameAt;
     private int rxFrames,txFrames,rxSilent,rxZero,rxOk,rxBytes,rxErrors,txErrors,rxNotes;
     private int rxArp,rxIpv4,rxIpv6,rxDhcp,rxOther,rxPppoeD,rxPppoeS;
-    private long lastRxAt;
+    private long lastRxAt,lastTxAt;
+    private int silentStreak;
+    private boolean stallNoted,rxRearmed;
     private int savedRx=-1,savedMedium=-1,savedPath=-1;
     private boolean firstTx=true;
     private final long started;
@@ -364,8 +366,9 @@ final class AsixPort implements AutoCloseable {
                 int n;
                 try{n=connection.bulkTransfer(input,pending,pending.length,timeout);}
                 catch(RuntimeException e){rxSilent++;return -1;}
-                if(n<0){rxSilent++;return n;}
+                if(n<0){rxSilent++;silentStreak++;noteStall();return n;}
                 if(n==0){rxZero++;return 0;}
+                silentStreak=0;
                 rxOk++;
                 rxBytes+=n;
                 AsixFrame.Rx decoded=AsixFrame.decode(pending,n);
@@ -400,6 +403,7 @@ final class AsixPort implements AutoCloseable {
             catch(RuntimeException e){txErrors++;noteTx(-1,usb.length,frame.length);return -1;}
             if(n!=usb.length){txErrors++;noteTx(n,usb.length,frame.length);return -1;}
             txFrames++;
+            lastTxAt=System.nanoTime();
             return frame.length;
         };
     }
@@ -422,11 +426,30 @@ final class AsixPort implements AutoCloseable {
                 .append(" · PPPoE Session ").append(rxPppoeS)
                 .append(" · прочие ").append(rxOther).append("\n");
             if(lastRxAt>0)diag.append("Последний входящий кадр · ").append((System.nanoTime()-lastRxAt)/1000000L).append(" мс назад\n");
+            if(lastTxAt>0)diag.append("Последний исходящий кадр · ").append((System.nanoTime()-lastTxAt)/1000000L).append(" мс назад\n");
+            diag.append("Подряд Bulk IN без данных · ").append(silentStreak).append("\n");
             diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
             LinkHub.note("Кадры TX "+txFrames+" · RX "+rxFrames+" · ошибки Bulk OUT "+txErrors);
             if(summary!=null)return summary;
             return n>0?"Получено по USB: "+n+" Б.":"Данные не получены.";
         }finally{java.util.Arrays.fill(buffer,(byte)0);}
+    }
+    private void noteStall(){
+        if(stallNoted || silentStreak<20)return;
+        stallNoted=true;
+        int rx=read16(connection,RX);
+        String phy=notePhy(connection,diag,"PHY при отсутствии RX",started);
+        mark(diag,started,"RX остановился · подряд без данных "+silentStreak
+            +" · RX_CTL "+rx+" · последний RX "
+            +(lastRxAt==0?"нет":((System.nanoTime()-lastRxAt)/1000000L)+" мс назад")
+            +" · последний TX "
+            +(lastTxAt==0?"нет":((System.nanoTime()-lastTxAt)/1000000L)+" мс назад")
+            +" · "+phy);
+        if(!rxRearmed && rx>=0 && (rx&0x0080)==0){
+            rxRearmed=true;
+            write16(connection,RX,RX_START,diag,started);
+            mark(diag,started,"RX_CTL снова включён известным значением · "+read16(connection,RX));
+        }
     }
     private void noteTx(int rc,int usbLen,int frameLen){
         if(txErrors!=1)return;
@@ -478,12 +501,10 @@ final class AsixPort implements AutoCloseable {
         return (run!=null && run.cancelled())?"Наблюдение остановлено.":"Наблюдение 5 минут завершено.";
     }
     public void close(){
-        boolean gone=LinkHub.stopRequested;
+        boolean gone=false;
         try{
-            if(!gone){
-                int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
-                gone=n<0;
-            }
+            int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
+            gone=n<0;
         }catch(RuntimeException e){gone=true;}
         long closeAt=System.nanoTime();
         if(gone){

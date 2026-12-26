@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
         ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии"),
-        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут");
+        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут"), LAN_CHECK("проверка DHCP без VPN");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -756,7 +756,7 @@ public final class MainActivity extends Activity {
                 }
             }
             if(!activeRun.lastStage.isEmpty())displayStage(activeRun.lastStage);
-            button(box,activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
+            button(box,activeRun.mode==CableRun.Mode.CHECK?"Отменить проверку":activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
                 if(activeRun!=null)activeRun.cancel();
                 v.setEnabled(false);
                 displayStage("Завершаем проверку и освобождаем адаптер…");
@@ -1027,7 +1027,7 @@ public final class MainActivity extends Activity {
                 action(extra,"Захват без записи",granted,v->asixDiag(d,Task.ASIX_CLAIM));
                 action(extra,"Восстановление PHY",granted,v->asixDiag(d,Task.ASIX_RECOVER));
                 action(extra,"Кадры после восстановления",granted,v->asixDiag(d,Task.ASIX_FRAMES));
-                action(extra,"Проверка DHCP без VPN",granted,v->read(d,Task.CONNECT));
+                action(extra,"Проверка DHCP без VPN",granted,v->read(d,Task.LAN_CHECK));
                 action(extra,"Наблюдение USB 5 минут",granted,v->watchUsb(d));
             }
             action(extra,"Проверить каналы данных",granted,v -> confirmChannels(d));
@@ -1110,7 +1110,8 @@ public final class MainActivity extends Activity {
                 task==Task.CONNECT?CableRun.Mode.CONNECT:
                 task==Task.OPERATOR?CableRun.Mode.OPERATOR:
                 task==Task.OFFER?CableRun.Mode.OFFER:
-                task==Task.ASIX_WATCH?CableRun.Mode.WATCH:null;
+                task==Task.ASIX_WATCH?CableRun.Mode.WATCH:
+                task==Task.LAN_CHECK?CableRun.Mode.CHECK:null;
         int token=generation;
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
@@ -1118,7 +1119,7 @@ public final class MainActivity extends Activity {
         }),profile,service);
         if(run!=null){
             run.login=login;run.target=target;
-            if(task==Task.ASIX_WATCH)run.keepAcrossPause=true;
+            if(task==Task.ASIX_WATCH || task==Task.LAN_CHECK)run.keepAcrossPause=true;
             if(task==Task.CONNECT && d.getVendorId()==0x0B95 && d.getProductId()==0x1790)run.lan=true;
             if(mode==CableRun.Mode.ONLINE || mode==CableRun.Mode.SESSION || mode==CableRun.Mode.PPPOE){
                 run.marks=new LinkMarks(System.nanoTime());

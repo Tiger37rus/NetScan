@@ -176,7 +176,9 @@ public final class PppVpnService extends VpnService {
             if(run.marks!=null)LinkHub.note(run.marks.report());
             if(LinkClock.sameSession(run.session,LinkHub.generation)
                     && LinkHub.snapshot().phase!=LinkState.Phase.LINK_LOST)finish(result,run);
-            else LinkHub.note("USB-адаптер недоступен. Повторный вход сам не выполняется.");
+            else if(find(usb,LinkHub.pendingDevice)==null)
+                LinkHub.note("USB-адаптер недоступен. Повторный вход сам не выполняется.");
+            else LinkHub.note("Сессия остановлена. USB-адаптер остаётся в списке Android.");
         }catch(RuntimeException e){
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
         }finally{

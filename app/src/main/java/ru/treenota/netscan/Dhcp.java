@@ -476,7 +476,7 @@ final class Dhcp implements EcmTrial.Input {
         result="Подходящего предложения DHCP не получено.";
         long first=start,firstUsb=0;
         int discoverNo=1;
-        boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT;
+        boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT || run.mode==Mode.CHECK;
         if(operator)result="Оператор не определён. Нет подходящего предложения DHCP.";
         int last=0;
         for(int k=0;k<2048;k++){
@@ -533,7 +533,9 @@ final class Dhcp implements EcmTrial.Input {
             if(!Arrays.equals(selected.server,r.server) || !r.direct || !Arrays.equals(selected.mac,r.mac))continue;
             if(r.type==6){result="Сервер отклонил запрос аренды (DHCPNAK).";return n;}
             if(r.type!=5 || !Arrays.equals(selected.address,r.address) || r.duration==0)continue;
-            if(run.mode==Mode.CONNECT){
+            if(run.mode==Mode.CHECK){
+                result=new LanCheck(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),first);
+            }else if(run.mode==Mode.CONNECT){
                 if(run.lan && r.router!=null && r.mask!=null)
                     result=new LanSession(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),start);
                 else hold(b,request,r,start);

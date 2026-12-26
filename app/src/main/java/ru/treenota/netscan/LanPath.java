@@ -126,7 +126,9 @@ final class LanPath {
         if((frame[14]&0xf0)!=0x40){drop("не IPv4");return null;}
         int total=word(frame,16);
         if(total<20 || 14+total>n){drop("обрезанный IPv4");return null;}
-        if(!Arrays.equals(Arrays.copyOfRange(frame,30,34),local)){drop("чужой IPv4");return null;}
+        byte[] dest=Arrays.copyOfRange(frame,30,34);
+        if(broadcast(dest)){drop("широковещательный IPv4");return null;}
+        if(!Arrays.equals(dest,local)){drop("чужой IPv4");return null;}
         learn(Arrays.copyOfRange(frame,26,30),Arrays.copyOfRange(frame,6,12),now);
         ipv4In++;
         return Arrays.copyOfRange(frame,14,14+total);
@@ -141,6 +143,17 @@ final class LanPath {
     boolean asksUs(byte[] frame,int n){
         return n>=42 && word(frame,12)==0x0806 && word(frame,20)==1
             && Arrays.equals(Arrays.copyOfRange(frame,38,42),local);
+    }
+    private boolean broadcast(byte[] ip){
+        if(ip==null)return false;
+        if((ip[0]&255)==255 && (ip[1]&255)==255 && (ip[2]&255)==255 && (ip[3]&255)==255)return true;
+        if(prefix<=0)return false;
+        for(int i=0;i<4;i++){
+            int bits=Math.min(8,Math.max(0,prefix-i*8));
+            int keep=bits==0?0:(0xff<<(8-bits))&255;
+            if(((ip[i]|keep)&255)!=255)return false;
+        }
+        return true;
     }
     void sent(boolean ok){if(ok)usbOk++;else {usbFail++;if(usbFail==1)dropWhy="первая ошибка USB";}}
     void delivered(){tunOut++;}
