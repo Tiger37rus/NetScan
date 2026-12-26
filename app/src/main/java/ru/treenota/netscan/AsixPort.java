@@ -5,7 +5,8 @@ import java.util.List;
 
 /** AX88179B only. bcdDevice 0100 and chip version other than 6 are refused. */
 final class AsixPort implements AutoCloseable {
-    private static final int MAC=0x01, NODE=0x10, STATUS=0x05, LINK=0x02;
+    enum Step { STATE, CLAIM, RECOVER, FRAMES, FULL }
+    private static final int MAC=0x01, PHY=0x02, NODE=0x10, STATUS=0x05, LINK=0x02;
     private static final int RX=0x0b, MEDIUM=0x22, BULK=0x2e, MONITOR=0x24, PATH=0xb7;
     private static final int RX_START=0x0080|0x0100|0x0020|0x0002|0x0008;
     final UsbDeviceConnection connection;
@@ -15,17 +16,20 @@ final class AsixPort implements AutoCloseable {
     final String link;
     final boolean forced,owned;
     final StringBuilder diag;
+    final Step step;
     private final byte[] pending=new byte[48*1024];
     private List<byte[]> frames=java.util.List.of();
     private int frameAt;
-    private int rxFrames,txFrames,rxErrors,txErrors;
+    private int rxFrames,txFrames,rxSilent,rxErrors,txErrors;
     private int savedRx=-1,savedMedium=-1,savedPath=-1;
     private boolean firstTx=true;
+    private final long started;
     AsixPort(UsbDeviceConnection connection,UsbInterface iface,UsbEndpoint input,UsbEndpoint output,
-              byte[] mac,String link,boolean forced,boolean owned,StringBuilder diag){
+              byte[] mac,String link,boolean forced,boolean owned,StringBuilder diag,Step step,long started){
         this.connection=connection;this.iface=iface;this.input=input;this.output=output;
         this.mac=mac;this.link=link;this.forced=forced;this.owned=owned;
         this.diag=diag==null?new StringBuilder():diag;
+        this.step=step;this.started=started;
     }
     static boolean revision(String rev){return "0200".equals(rev);}
     static AsixPort open(UsbManager usb,UsbDevice device,boolean allowForce){
@@ -43,16 +47,56 @@ final class AsixPort implements AutoCloseable {
         return attach(c,device,allowForce,owned,new StringBuilder());
     }
     static AsixPort attach(UsbDeviceConnection c,UsbDevice device,boolean allowForce,boolean owned,StringBuilder log){
+        return attach(c,device,allowForce,owned,log,Step.FULL);
+    }
+    static String diagnose(UsbDeviceConnection c,UsbDevice device,boolean allowForce,Step step,StringBuilder log){
+        if(step==Step.STATE)return readState(c,device,log);
+        if(step!=Step.CLAIM && step!=Step.RECOVER)return "Неизвестный диагностический шаг.";
+        AsixPort port=attach(c,device,allowForce,false,log,step);
+        if(port==null)return allowForce
+            ?"Не удалось открыть AX88179B даже с экспериментальным захватом."
+            :"Обычный захват USB отклонён. Включите экспериментальный захват и повторите.";
+        try{
+            if(step==Step.CLAIM){
+                for(int i=0;i<4;i++){
+                    notePhy(c,log,"PHY наблюдение после захвата",port.started);
+                    if(!pause(250))break;
+                }
+                return "Захват выполнен без записи регистров. "+port.link;
+            }
+            return port.link.contains("Мбит/с")
+                ?"Линк после восстановления · "+port.link
+                :"Линк после восстановления не появился · "+port.link;
+        }finally{
+            port.close();
+            log.append("Интерфейс USB освобождён\n");
+        }
+    }
+    static String readState(UsbDeviceConnection c,UsbDevice device,StringBuilder log){
+        long started=System.nanoTime();
+        byte[] raw=c.getRawDescriptors();
+        String rev=Probe.revision(raw,device.getVendorId(),device.getProductId());
+        mark(log,started,"Модель · "+AsixGuard.model(rev)+" · bcdDevice 0x"+rev);
+        notePhy(c,log,"PHY без захвата",started);
+        noteRegs(c,log,"Регистры без захвата",started);
+        byte[] mac=readMac(c);
+        if(mac!=null)mark(log,started,"MAC адаптера прочитан");
+        return "Состояние прочитано без захвата интерфейса.";
+    }
+    static AsixPort attach(UsbDeviceConnection c,UsbDevice device,boolean allowForce,boolean owned,StringBuilder log,Step step){
         if(log==null)log=new StringBuilder();
+        long started=System.nanoTime();
         if(c==null || device==null || device.getVendorId()!=0x0B95 || device.getProductId()!=0x1790)return null;
+        UsbInterface iface=null;
+        boolean claimed=false;
         try{
             byte[] raw=c.getRawDescriptors();
             String rev=Probe.revision(raw,device.getVendorId(),device.getProductId());
-            log.append("Модель · ").append(AsixGuard.model(rev)).append(" · bcdDevice 0x").append(rev).append("\n");
-            if(!revision(rev))return null;
-            if(query(c,0x80,8,0)!=1)return null;
-            notePhy(c,log,"PHY до захвата");
-            UsbInterface iface=null;UsbEndpoint in=null,out=null;
+            mark(log,started,"Модель · "+AsixGuard.model(rev)+" · bcdDevice 0x"+rev);
+            if(!revision(rev) || query(c,0x80,8,0)!=1)return null;
+            notePhy(c,log,"PHY до захвата",started);
+            noteRegs(c,log,"Регистры до захвата",started);
+            UsbEndpoint in=null,out=null;
             for(int k=0;k<device.getConfigurationCount();k++){
                 UsbConfiguration cfg=device.getConfiguration(k);
                 if(cfg.getId()!=1)continue;
@@ -74,83 +118,101 @@ final class AsixPort implements AutoCloseable {
                 if(!allowForce || !c.claimInterface(iface,true))return null;
                 forced=true;
             }
-            log.append(forced?"Экспериментальный захват USB\n":"Захват USB без force\n");
-            String afterClaim=notePhy(c,log,"PHY после захвата");
+            claimed=true;
+            mark(log,started,forced?"Экспериментальный захват USB":"Захват USB без force");
+            String afterClaim=notePhy(c,log,"PHY сразу после захвата",started);
+            noteRegs(c,log,"Регистры сразу после захвата",started);
             int chip=read8(c,STATUS);
-            log.append("Версия чипа · ").append(chip<0?"чтение не удалось":Probe.hex(AsixFrame.chip(chip),1)).append("\n");
+            mark(log,started,"Версия чипа · "+(chip<0?"чтение не удалось":Probe.hex(AsixFrame.chip(chip),1)));
             if(AsixFrame.chip(chip)!=6){
                 c.releaseInterface(iface);
                 return null;
             }
-            boolean linkUp=afterClaim.contains("Мбит/с");
-            if(!start(c,log,linkUp)){
-                restore(c,log,-1,-1,-1);
+            if(step==Step.CLAIM){
+                byte[] mac=readMac(c);
+                return new AsixPort(c,iface,in,out,mac==null?new byte[6]:mac,afterClaim,forced,owned,log,step,started);
+            }
+            if(!afterClaim.contains("Мбит/с") && !recover(c,log,started))
+                mark(log,started,"Восстановление линка не подтверждено.");
+            String link=notePhy(c,log,"PHY после восстановления",started);
+            if(step==Step.RECOVER){
+                byte[] mac=readMac(c);
+                return new AsixPort(c,iface,in,out,mac==null?new byte[6]:mac,link,forced,owned,log,step,started);
+            }
+            if(!AsixGuard.networkAllowed(link)){
+                mark(log,started,"Сетевой обмен не запускался: физический линк не восстановлен.");
+                restore(c,log,started,-1,-1,-1);
                 c.releaseInterface(iface);
                 return null;
             }
-            byte[] mac=new byte[6];
-            int macRead=c.controlTransfer(0xc0,MAC,NODE,6,mac,6,800);
-            log.append("Чтение MAC · bytes=").append(macRead).append("\n");
-            if(macRead!=6 || !EcmAddress.unicast(mac)){
-                restore(c,log,-1,-1,-1);
+            if(!startMac(c,log,started)){
+                restore(c,log,started,-1,-1,-1);
                 c.releaseInterface(iface);
                 return null;
             }
-            String link=notePhy(c,log,"PHY после инициализации");
+            byte[] mac=readMac(c);
+            mark(log,started,"Чтение MAC · "+(mac==null?"не удалось":"OK"));
+            if(mac==null){
+                restore(c,log,started,-1,-1,-1);
+                c.releaseInterface(iface);
+                return null;
+            }
             int savedRx=read16(c,RX),savedMedium=read16(c,MEDIUM),savedPath=read8(c,PATH);
-            if(!RtlLink.DOWN.equals(link) && !link.startsWith("Скорость") && !link.startsWith("Нет доступа")
-                    && !link.startsWith("Ошибка") && !configure(c,link,log)){
-                restore(c,log,savedRx,savedMedium,savedPath);
+            if(!configure(c,link,log,started)){
+                restore(c,log,started,savedRx,savedMedium,savedPath);
                 c.releaseInterface(iface);
                 return null;
             }
-            notePhy(c,log,"PHY после настройки приёма");
-            AsixPort port=new AsixPort(c,iface,in,out,mac,link,forced,owned,log);
+            notePhy(c,log,"PHY после настройки приёма",started);
+            AsixPort port=new AsixPort(c,iface,in,out,mac,link,forced,owned,log,step,started);
             port.savedRx=savedRx;port.savedMedium=savedMedium;port.savedPath=savedPath;
             return port;
         }catch(RuntimeException e){
-            log.append("Ошибка USB · ").append(e.getClass().getSimpleName()).append("\n");
+            mark(log,started,"Ошибка USB · "+e.getClass().getSimpleName());
+            if(claimed && iface!=null)try{c.releaseInterface(iface);}catch(RuntimeException ignored){}
             return null;
         }
     }
-    private static boolean start(UsbDeviceConnection c,StringBuilder log,boolean linkUp){
-        if(!AsixGuard.rewriteFirmware(linkUp)){
-            log.append("Линк уже есть. Режим прошивки и питание PHY не меняются.\n");
-            return write8(c,0xb9,0x02,log) && write16(c,RX,0,log);
-        }
-        log.append("Линка нет. Выполняется ограниченная подготовка PHY.\n");
-        int fw=c.controlTransfer(0x40,0x08,0x01,0,null,0,800);
-        log.append("FW_MODE · rc=").append(fw).append("\n");
-        if(fw<0)return false;
-        if(AsixGuard.powerCyclePhy(linkUp)){
-            byte[] off={0};
-            int down=c.controlTransfer(0x40,0x31,0,0,off,1,800);
-            log.append("PHY power off · rc=").append(down).append("\n");
-            if(down!=1)return false;
-            if(!pause(250))return false;
-        }
-        byte[] on={0x02};
-        int up=c.controlTransfer(0x40,0x31,0,0,on,1,800);
-        log.append("PHY power on · rc=").append(up).append("\n");
-        if(up!=1 || !pause(250))return false;
-        notePhy(c,log,"PHY после включения питания");
-        if(!waitLink(c,log))log.append("Линк не появился за ограниченное ожидание.\n");
-        return write8(c,0xb9,0x02,log) && write16(c,RX,0,log)
-            && write8(c,0x54,0x04,log) && write8(c,0x55,0x10,log)
-            && write8(c,0x41,0xff,log) && write8(c,0x43,0,log) && write8(c,0x46,0,log)
-            && write8(c,0x9e,0,log) && write8(c,0xb1,0,log) && write8(c,0xcc,0,log);
-    }
-    private static boolean waitLink(UsbDeviceConnection c,StringBuilder log){
-        for(int i=0;i<8;i++){
-            String state=notePhy(c,log,"PHY ожидание линка");
-            if(state.contains("Мбит/с"))return true;
+    static boolean recover(UsbDeviceConnection c,StringBuilder log,long started){
+        long begin=System.nanoTime();
+        int power=readPower(c);
+        mark(log,started,"PHY power · "+power);
+        if(AsixPhy.needsPower(power) || power<0){
+            byte[] on={0x02};
+            int n=c.controlTransfer(0x40,0x31,0,0,on,1,800);
+            mark(log,started,"PHY power on · rc="+n);
+            if(n!=1 || !pause(250))return false;
+        }else mark(log,started,"PHY уже включён. Повторное выключение не выполняется.");
+        notePhy(c,log,"PHY после включения питания",started);
+        int bmcr=readPhy(c,AsixPhy.BMCR);
+        int bmsr=readPhy(c,AsixPhy.BMSR);
+        mark(log,started,"BMCR · "+bmcr+" · BMSR · "+bmsr);
+        if(bmcr<0)return false;
+        if(!writePhy(c,AsixPhy.BMCR,AsixPhy.restartAutoneg(bmcr),log,started))return false;
+        int detach=c.controlTransfer(0x40,0xc0,0x0501,0,null,0,800);
+        mark(log,started,"AUTODETACH · rc="+detach);
+        for(int i=0;i<12;i++){
+            bmsr=readPhy(c,AsixPhy.BMSR);
+            String state=notePhy(c,log,"PHY ожидание автосогласования",started);
+            mark(log,started,"BMSR · "+bmsr);
+            if(AsixPhy.linked(bmsr) || state.contains("Мбит/с")){
+                mark(log,started,"Автосогласование · "+((System.nanoTime()-begin)/1000000L)+" мс");
+                return true;
+            }
             if(!pause(500))return false;
         }
+        mark(log,started,"Автосогласование не завершилось за ограниченное ожидание.");
         return false;
     }
-    private static boolean configure(UsbDeviceConnection c,String link,StringBuilder log){
+    private static boolean startMac(UsbDeviceConnection c,StringBuilder log,long started){
+        return write8(c,0xb9,0x02,log,started) && write16(c,RX,0,log,started)
+            && write8(c,0x54,0x04,log,started) && write8(c,0x55,0x10,log,started)
+            && write8(c,0x41,0xff,log,started) && write8(c,0x43,0,log,started) && write8(c,0x46,0,log,started)
+            && write8(c,0x9e,0,log,started) && write8(c,0xb1,0,log,started) && write8(c,0xcc,0,log,started);
+    }
+    private static boolean configure(UsbDeviceConnection c,String link,StringBuilder log,long started){
         int usb=read8(c,LINK);
-        log.append("USB link status · ").append(usb).append("\n");
+        mark(log,started,"USB link status · "+usb);
         int index=0;
         boolean giga=link.startsWith("1000");
         boolean full=link.contains("Full");
@@ -166,23 +228,28 @@ final class AsixPort implements AutoCloseable {
             {7,0,0,0x03,0x3f}
         };
         int medium=0x100|0x20|0x10|(full?0x02:0)|(giga?0x01:0);
-        return write(c,BULK,table[index],log) && write16(c,MEDIUM,medium,log)
-            && write16(c,RX,RX_START,log) && write8(c,MONITOR,0x04,log) && write8(c,PATH,0x03,log);
+        return write(c,BULK,table[index],log,started) && write16(c,MEDIUM,medium,log,started)
+            && write16(c,RX,RX_START,log,started) && write8(c,MONITOR,0x04,log,started) && write8(c,PATH,0x03,log,started);
     }
     static String readLink(UsbDeviceConnection c){
-        return notePhy(c,new StringBuilder(),"PHY");
+        return notePhy(c,new StringBuilder(),"PHY",System.nanoTime());
     }
     static String notePhy(UsbDeviceConnection c,StringBuilder log,String stage){
+        return notePhy(c,log,stage,System.nanoTime());
+    }
+    static String notePhy(UsbDeviceConnection c,StringBuilder log,String stage,long started){
         byte[] raw=new byte[2];
         int n;
-        try{n=c.controlTransfer(0xc0,0x02,3,0x11,raw,2,800);}
+        try{n=c.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,raw,2,800);}
         catch(RuntimeException e){n=-1;}
-        int v=n==2?(raw[0]&255)|((raw[1]&255)<<8):-1;
-        String state=AsixGuard.phyStatus(n,v<0?0:v);
-        log.append(stage).append(" · bytes=").append(n);
-        if(n==2)log.append(" · ").append(Probe.hex(v,4));
-        log.append(" · ").append(state).append("\n");
+        int v=n==2?(raw[0]&255)|((raw[1]&255)<<8):0;
+        String state=AsixGuard.phyStatus(n,v);
+        mark(log,started,stage+" · bytes="+n+(n==2?" · "+Probe.hex(v,4):"")+" · "+state);
         return state;
+    }
+    static void noteRegs(UsbDeviceConnection c,StringBuilder log,String stage,long started){
+        mark(log,started,stage+" · power="+readPower(c)+" · BMCR="+readPhy(c,AsixPhy.BMCR)
+            +" · BMSR="+readPhy(c,AsixPhy.BMSR)+" · chip="+read8(c,STATUS));
     }
     static String macText(byte[] mac){
         if(mac==null || mac.length!=6)return "";
@@ -197,6 +264,23 @@ final class AsixPort implements AutoCloseable {
         byte[] mac=new byte[6];
         return c.controlTransfer(0xc0,MAC,NODE,6,mac,6,800)==6 && EcmAddress.unicast(mac)?mac:null;
     }
+    private static int readPower(UsbDeviceConnection c){
+        byte[] raw=new byte[1];
+        return c.controlTransfer(0xc0,0x31,0,0,raw,1,800)==1?raw[0]&255:-1;
+    }
+    private static int readPhy(UsbDeviceConnection c,int reg){
+        byte[] raw=new byte[2];
+        int n=c.controlTransfer(0xc0,PHY,3,reg,raw,2,800);
+        if(n!=2)return -1;
+        int v=(raw[0]&255)|((raw[1]&255)<<8);
+        return v==65535?-2:v;
+    }
+    private static boolean writePhy(UsbDeviceConnection c,int reg,int value,StringBuilder log,long started){
+        byte[] raw={(byte)value,(byte)(value>>>8)};
+        int n=c.controlTransfer(0x40,PHY,3,reg,raw,2,800);
+        mark(log,started,"Запись PHY 0x"+Probe.hex(reg,2)+" · rc="+n);
+        return n==2;
+    }
     private static int read8(UsbDeviceConnection c,int reg){
         byte[] raw=new byte[1];
         return c.controlTransfer(0xc0,MAC,reg,1,raw,1,800)==1?raw[0]&255:-1;
@@ -205,21 +289,15 @@ final class AsixPort implements AutoCloseable {
         byte[] raw=new byte[2];
         return c.controlTransfer(0xc0,MAC,reg,2,raw,2,800)==2?(raw[0]&255)|((raw[1]&255)<<8):-1;
     }
-    private static boolean write8(UsbDeviceConnection c,int reg,int value){
-        return write(c,reg,new byte[]{(byte)value},null);
+    private static boolean write8(UsbDeviceConnection c,int reg,int value,StringBuilder log,long started){
+        return write(c,reg,new byte[]{(byte)value},log,started);
     }
-    private static boolean write8(UsbDeviceConnection c,int reg,int value,StringBuilder log){
-        return write(c,reg,new byte[]{(byte)value},log);
+    private static boolean write16(UsbDeviceConnection c,int reg,int value,StringBuilder log,long started){
+        return write(c,reg,new byte[]{(byte)value,(byte)(value>>>8)},log,started);
     }
-    private static boolean write16(UsbDeviceConnection c,int reg,int value){
-        return write(c,reg,new byte[]{(byte)value,(byte)(value>>>8)},null);
-    }
-    private static boolean write16(UsbDeviceConnection c,int reg,int value,StringBuilder log){
-        return write(c,reg,new byte[]{(byte)value,(byte)(value>>>8)},log);
-    }
-    private static boolean write(UsbDeviceConnection c,int reg,byte[] data,StringBuilder log){
+    private static boolean write(UsbDeviceConnection c,int reg,byte[] data,StringBuilder log,long started){
         int n=c.controlTransfer(0x40,MAC,reg,data.length,data,data.length,800);
-        if(log!=null)log.append("Запись MAC 0x").append(Probe.hex(reg,2)).append(" · rc=").append(n).append("\n");
+        if(log!=null)mark(log,started,"Запись MAC 0x"+Probe.hex(reg,2)+" · rc="+n);
         return n==data.length;
     }
     private static int query(UsbDeviceConnection c,int type,int request,int index){
@@ -230,28 +308,28 @@ final class AsixPort implements AutoCloseable {
         try{Thread.sleep(ms);return true;}
         catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
     }
-    private static void restore(UsbDeviceConnection c,StringBuilder log,int rx,int medium,int path){
-        write16(c,RX,0,log);
-        if(medium>=0)write16(c,MEDIUM,medium,log);
-        if(path>=0)write8(c,PATH,path,log);
-        else write8(c,PATH,0x03,log);
-        if(rx>=0)write16(c,RX,rx,log);
-        if(AsixGuard.keepPhyPowered()){
-            byte[] on={0x02};
-            int n=c.controlTransfer(0x40,0x31,0,0,on,1,800);
-            if(log!=null)log.append("PHY оставлен включённым · rc=").append(n).append("\n");
-        }
-        notePhy(c,log==null?new StringBuilder():log,"PHY после восстановления");
+    private static void mark(StringBuilder log,long started,String text){
+        if(log==null)return;
+        log.append("+").append((System.nanoTime()-started)/1000000L).append(" мс · ").append(text).append("\n");
+    }
+    private static void restore(UsbDeviceConnection c,StringBuilder log,long started,int rx,int medium,int path){
+        write16(c,RX,0,log,started);
+        if(medium>=0)write16(c,MEDIUM,medium,log,started);
+        if(path>=0)write8(c,PATH,path,log,started);
+        byte[] on={0x02};
+        int n=c.controlTransfer(0x40,0x31,0,0,on,1,800);
+        mark(log,started,"PHY оставлен включённым · rc="+n);
+        notePhy(c,log,"PHY после восстановления",started);
     }
     EcmTrial.Input input(){
         return (buffer,timeout)->{
             while(frameAt>=frames.size()){
                 int n=connection.bulkTransfer(input,pending,pending.length,timeout);
-                if(n<0){rxErrors++;return n;}
+                if(n<0){rxSilent++;return n;}
                 if(n==0)return 0;
                 frames=AsixFrame.receive(pending,n);
                 frameAt=0;
-                if(frames.isEmpty())return 0;
+                if(frames.isEmpty()){rxErrors++;return 0;}
             }
             byte[] frame=frames.get(frameAt++);
             int n=Math.min(frame.length,buffer.length);
@@ -263,7 +341,7 @@ final class AsixPort implements AutoCloseable {
     LanMarker.Output output(){
         return frame->{
             if(firstTx){
-                notePhy(connection,diag,"PHY перед первым кадром");
+                notePhy(connection,diag,"PHY перед первым кадром",started);
                 firstTx=false;
             }
             byte[] usb=AsixFrame.transmit(frame,frame.length);
@@ -281,19 +359,22 @@ final class AsixPort implements AutoCloseable {
             int n=test.read(buffer,5000);
             String summary=test.summary();
             diag.append("Кадры TX ").append(txFrames).append(" · RX ").append(rxFrames)
-                .append(" · ошибки Bulk OUT ").append(txErrors)
-                .append(" · ошибки Bulk IN ").append(rxErrors).append("\n");
+                .append(" · Bulk IN без данных ").append(rxSilent)
+                .append(" · пустые или повреждённые Bulk IN ").append(rxErrors)
+                .append(" · ошибки Bulk OUT ").append(txErrors).append("\n");
+            diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
             if(summary!=null)return summary;
             return n>0?"Получено по USB: "+n+" Б.":"Данные не получены.";
         }finally{java.util.Arrays.fill(buffer,(byte)0);}
     }
     public void close(){
         try{
-            notePhy(connection,diag,"PHY перед освобождением");
-            restore(connection,diag,savedRx,savedMedium,savedPath);
+            notePhy(connection,diag,"PHY перед освобождением",started);
+            if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);
+            else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
         try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
-        try{notePhy(connection,diag,"PHY после освобождения");}catch(RuntimeException ignored){}
+        try{notePhy(connection,diag,"PHY после освобождения",started);}catch(RuntimeException ignored){}
         if(owned)try{connection.close();}catch(RuntimeException ignored){}
     }
 }

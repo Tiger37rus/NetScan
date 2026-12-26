@@ -1,6 +1,6 @@
 # Исследование USB-Ethernet
 
-Сборка 39 сохраняет экспериментальный драйвер AX88179B для `0B95:1790` / `bcdDevice 0200`. На сборке 38 линк пропадал после проверки. Сборка 39 не сбрасывает уже поднятый PHY и восстанавливает состояние после проверки. Классический AX88179 с ревизией `0100` этот драйвер не использует. Рабочий режим Realtek ECM сохраняется.
+Сборка 40 сохраняет экспериментальный драйвер AX88179B для `0B95:1790` / `bcdDevice 0200`. На сборке 39 линк пропадал сразу после принудительного захвата USB. Сборка 40 после потери линка включает питание PHY и перезапускает автосогласование. Классический AX88179 с ревизией `0100` этот драйвер не использует. Рабочий режим Realtek ECM сохраняется. Исходники сторонних драйверов в репозиторий не копируются.
 
 По данным двух испытанных экземпляров. Другие ревизии сверять отдельно.
 
@@ -17,3 +17,13 @@
 4. RX и TX проверять раздельно со вторым узлом, известным кадром и тайм-аутом. Затем проверять сетевые протоколы.
 
 Справка — [USB Host](https://developer.android.com/develop/connectivity/usb/host), [UsbDeviceConnection](https://developer.android.com/reference/android/hardware/usb/UsbDeviceConnection), [драйверы Linux](https://github.com/torvalds/linux/tree/master/drivers/net/usb).
+
+## Источники для сборки 40
+
+Исходники ниже только изучались. В репозиторий NetScan они не копировались.
+
+- Linux `ax88179_178a.c`, классический AX88179: `ax88179_unbind` останавливает приём и выключает PHY через `AX_PHYPWR_RSTCTL`; `ax88179_reset` включает PHY и вызывает `mii_nway_restart`.
+- Публичная серия Linux AX88179A v19/v21, функции `ax88179a_bind`, `ax88179a_unbind`, `ax88179a_reset`, `ax88179a_stop`: питание PHY регистром `0x31` значением `0x02`, пауза 250 мс, при unbind/stop запись `0`. Серия на дату проверки в mainline не влита.
+- Официальный драйвер ASIX `asix-usb-nic-linux-driver`, файлы `ax88179a_772d.c` и `ax88179a_772d.h`: `ax88179a_set_phy_power`, `ax88179a_stop` выключает PHY, reset пишет BMCR `ANENABLE|ANRESTART` и `AUTODETACH`.
+- Android `UsbDeviceConnection.claimInterface(intf, true)`: при занятости интерфейса JNI вызывает `USBDEVFS_DISCONNECT`, затем повторный claim. `releaseInterface` вызывает `USBDEVFS_CONNECT`.
+- Отличия ревизий: AX88179 `bcdDevice 0100`, AX88179A/B `0200`, версия чипа 6. Кадры AX88179B используют 8-байтовый заголовок AX179A.

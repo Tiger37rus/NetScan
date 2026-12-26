@@ -11,6 +11,7 @@ public class AsixGuardTest {
         assertEquals("Нет доступа к PHY",AsixGuard.phyStatus(-1,0));
         assertEquals("Ошибка чтения регистра PHY",AsixGuard.phyStatus(2,65535));
         assertEquals(RtlLink.DOWN,AsixGuard.phyStatus(2,0));
+        assertEquals("Линк не установлен · признаки скорости есть",AsixGuard.phyStatus(2,0x9000));
         assertEquals("1000 Мбит/с · Full Duplex",AsixGuard.phyStatus(2,0xa400));
     }
     @Test public void liveLinkIsNotReset(){
@@ -18,8 +19,15 @@ public class AsixGuardTest {
         assertFalse(AsixGuard.powerCyclePhy(true));
         assertTrue(AsixGuard.keepPhyPowered());
     }
-    @Test public void downLinkMayPreparePhyOnce(){
-        assertTrue(AsixGuard.rewriteFirmware(false));
-        assertTrue(AsixGuard.powerCyclePhy(false));
+    @Test public void downLinkDoesNotPowerCycle(){
+        assertFalse(AsixGuard.rewriteFirmware(false));
+        assertFalse(AsixGuard.powerCyclePhy(false));
+    }
+    @Test public void networkWaitsForLink(){
+        assertTrue(AsixGuard.networkAllowed("1000 Мбит/с · Full Duplex"));
+        assertFalse(AsixGuard.networkAllowed(RtlLink.DOWN));
+        assertFalse(AsixGuard.networkAllowed("Линк не установлен · признаки скорости есть"));
+        assertFalse(AsixGuard.claimWrites(true));
+        assertTrue(AsixGuard.claimWrites(false));
     }
 }

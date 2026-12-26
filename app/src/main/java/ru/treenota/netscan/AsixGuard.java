@@ -10,9 +10,13 @@ final class AsixGuard {
     static String phyStatus(int bytes,int value){
         if(bytes!=2)return "Нет доступа к PHY";
         if(value==65535)return "Ошибка чтения регистра PHY";
-        return AsixFrame.phy(value);
+        return AsixPhy.physr(value);
     }
     static boolean keepPhyPowered(){return true;}
-    static boolean rewriteFirmware(boolean linkUp){return !linkUp;}
-    static boolean powerCyclePhy(boolean linkUp){return !linkUp;}
+    static boolean rewriteFirmware(boolean linkUp){return false;}
+    static boolean powerCyclePhy(boolean linkUp){return false;}
+    static boolean networkAllowed(String link){
+        return link!=null && link.contains("Мбит/с");
+    }
+    static boolean claimWrites(boolean diagnostic){return !diagnostic;}
 }

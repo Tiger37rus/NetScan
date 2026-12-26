@@ -14,6 +14,7 @@ public class AdapterLinkTest {
         assertEquals("100 Мбит/с · Half Duplex",asix(0x4400));
         assertEquals("10 Мбит/с · Full Duplex",asix(0x2400));
         assertEquals(RtlLink.DOWN,asix(0x2000));
+        assertEquals("Линк не установлен · признаки скорости есть",asix(0x9000));
         assertEquals("Ошибка чтения регистра PHY",asix(65535));
     }
     @Test public void realtekBothModes(){

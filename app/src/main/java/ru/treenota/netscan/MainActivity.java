@@ -31,7 +31,8 @@ public final class MainActivity extends Activity {
     private UsbDevice pending;
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
-        ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии");
+        ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии"),
+        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -429,7 +430,7 @@ public final class MainActivity extends Activity {
         String status=links.getOrDefault(key,"Проверяем линк…");
         String[] parts=status.split(" · ",2);
         boolean up=parts[0].contains("Мбит/с");
-        boolean down=status.equals(RtlLink.DOWN);
+        boolean down=status.equals(RtlLink.DOWN) || status.startsWith("Линк не установлен");
         int color=up?0xff70f1ce:down?0xffffc277:0xffc8ebf5;
         views[2].setText(up?"●  Линк активен":"●");
         views[2].setTextColor(color);
@@ -867,6 +868,12 @@ public final class MainActivity extends Activity {
             action(extra,"Проверить линию с арендой",direct,v -> lineDialog(d));
             action(extra,"Проверить PPPoE",direct,v->pppoeTest(d,""));
             action(extra,"Обновить линк",granted,v -> read(d,Task.INFO));
+            if(asix){
+                action(extra,"Состояние без захвата",granted,v->read(d,Task.ASIX_STATE));
+                action(extra,"Захват без записи",granted,v->asixDiag(d,Task.ASIX_CLAIM));
+                action(extra,"Восстановление PHY",granted,v->asixDiag(d,Task.ASIX_RECOVER));
+                action(extra,"Кадры после восстановления",granted,v->asixDiag(d,Task.ASIX_FRAMES));
+            }
             action(extra,"Проверить каналы данных",granted,v -> confirmChannels(d));
             {
                 action(extra,"Проверить обмен с ПК",rtl,v -> new AlertDialog.Builder(this)
@@ -968,9 +975,7 @@ public final class MainActivity extends Activity {
         scan();
         IO.execute(() -> {
             StringBuilder out = new StringBuilder(id(d)).append(" · ")
-                    .append(AsixGuard.model(revs.get(d.getDeviceName()))!=null && id(d).equals("0B95:1790")
-                        ?AsixGuard.model(revs.getOrDefault(d.getDeviceName(),""))
-                        :Probe.family(d.getVendorId(),d.getProductId())).append("\n");
+                    .append(journalModel(d)).append("\n");
             StringBuilder verdict = new StringBuilder();
             StringBuilder link=new StringBuilder();
             try { inspect(d,task,out,verdict,run,link,token); }
@@ -1062,12 +1067,23 @@ public final class MainActivity extends Activity {
                     (type,req,val,idx,buf,ms)->c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
             link.append(status);
             if(run!=null)run.link=status;
-            if(run!=null && status.equals(RtlLink.DOWN)){
+            boolean asixB="0B95:1790".equals(id(d)) && "0200".equals(rev);
+            if(run!=null && status.equals(RtlLink.DOWN) && !asixB){
                 verdict.append("Нет линка. Подключите кабель и дождитесь согласования скорости.");
                 out.append(verdict);
                 return;
             }
             verdict.append("Конфигурация USB ").append(active).append(". ");
+            if (task==Task.ASIX_STATE) {
+                verdict.append(AsixPort.readState(c,d,out));
+                String after=AdapterLink.read(id(d),rev,active,false,
+                    (type,req,val,idx,buf,ms)->c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
+                link.setLength(0);
+                link.append(after);
+                out.append("PHY после проверки · ").append(after).append("\n");
+                out.append("\n").append(verdict);
+                return;
+            }
             if (task==Task.INFO) {
                 if("0200".equals(rev) && active==1){
                     byte[] mac=AsixPort.readMac(c);
@@ -1107,7 +1123,7 @@ public final class MainActivity extends Activity {
     }
 
     private String trial(UsbDevice d,UsbDeviceConnection c,int active,String rev,byte[] raw,StringBuilder out,Task task,CableRun run) {
-        if(id(d).equals("0B95:1790"))return asixTrial(d,c,active,rev,out,run);
+        if(id(d).equals("0B95:1790"))return asixTrial(d,c,active,rev,out,run,task);
         String skip="Профиль Realtek не подтверждён. Переключение пропущено.";
         if(!id(d).equals("0BDA:8153") || !"3100".equals(rev) || active!=2 || !EcmTrial.union(raw))return skip;
         UsbInterface zero=null,one=null,control=null;
@@ -1185,21 +1201,51 @@ public final class MainActivity extends Activity {
             public boolean release(){return c.releaseInterface(idle);}
         },out,test);}finally{if(selected!=null)out.append(trace.report());}
     }
+    private String journalModel(UsbDevice d){
+        if(id(d).equals("0B95:1790")){
+            String rev=revs.get(d.getDeviceName());
+            return rev==null?"ASIX":AsixGuard.model(rev);
+        }
+        return Probe.family(d.getVendorId(),d.getProductId());
+    }
+    private void asixDiag(UsbDevice d,Task task){
+        if(!experimental){
+            log("Включите экспериментальный захват и повторите.");
+            return;
+        }
+        read(d,task);
+    }
     private String asixTrial(UsbDevice d,UsbDeviceConnection c,int active,String rev,StringBuilder out,CableRun run){
+        return asixTrial(d,c,active,rev,out,run,null);
+    }
+    private String asixTrial(UsbDevice d,UsbDeviceConnection c,int active,String rev,StringBuilder out,CableRun run,Task task){
         if(!AsixPort.revision(rev))return "Это AX88179, не AX88179B. Драйвер для этой ревизии в сборке не включён.";
         if(active!=1)return "Нужна конфигурация USB 1.";
         if(run!=null && run.cancelled())return "Проверка остановлена.";
+        if(task==Task.ASIX_CLAIM)return AsixPort.diagnose(c,d,experimental,AsixPort.Step.CLAIM,out);
+        if(task==Task.ASIX_RECOVER)return AsixPort.diagnose(c,d,experimental,AsixPort.Step.RECOVER,out);
         AsixPort port=AsixPort.attach(c,d,experimental,false,out);
-        if(port==null)return experimental
-            ?"Не удалось открыть AX88179B даже с экспериментальным захватом."
-            :"Обычный захват USB отклонён. Включите экспериментальный захват и повторите.";
+        if(port==null){
+            if(out.toString().contains("физический линк не восстановлен"))
+                return "Физический линк не восстановлен. Сетевой обмен не запускался.";
+            return experimental
+                ?"Не удалось открыть AX88179B даже с экспериментальным захватом."
+                :"Обычный захват USB отклонён. Включите экспериментальный захват и повторите.";
+        }
         try{
             String mac=AsixPort.macText(port.mac);
             out.append("MAC адаптера · ").append(mac).append("\n");
             macs.put(d.getDeviceName(),mac);
+            if(!AsixGuard.networkAllowed(port.link))
+                return "Физический линк не восстановлен. Сетевой обмен не запускался.";
             EcmTrial.Input source=port.input();
             LanMarker.Output sink=port.output();
             EcmTrial.Input test;
+            if(task==Task.ASIX_FRAMES){
+                CableRun frames=new CableRun(CableRun.Mode.OFFER,stage->{},null,"");
+                test=new Dhcp(source,sink,frames,port.mac,System::nanoTime);
+                return port.run(test);
+            }
             if(run==null)return "Обмен не запускался.";
             if(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)
                 test=new PppoeDiscovery(source,sink,run,port.mac,System::nanoTime);
