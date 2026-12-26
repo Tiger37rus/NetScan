@@ -13,11 +13,9 @@ final class AdapterLink {
         try {n=port.read(0xc0,2,3,0x11,raw,800);}
         catch(RuntimeException e){n=-1;}
         int v=(raw[0]&255)|((raw[1]&255)<<8);
-        log.append("AX88179 PHY 11 · bytes=").append(n).append(" · ").append(Probe.hex(v,4)).append("\n");
-        if(n!=2 || v==65535)return unknown;
-        if((v&0x400)==0)return RtlLink.DOWN;
-        int speed=new int[]{10,100,1000,0}[v>>>14];
-        if(speed==0)return "Линк есть · скорость неизвестна";
-        return speed+" Мбит/с · "+((v&0x2000)!=0?"Full Duplex":"Half Duplex");
+        log.append("AX88179B PHY 11 · bytes=").append(n);
+        if(n==2)log.append(" · ").append(Probe.hex(v,4));
+        log.append("\n");
+        return AsixGuard.phyStatus(n,v);
     }
 }

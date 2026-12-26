@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
     private Button operator;
     private final java.util.Map<String,Integer> configs=new java.util.HashMap<>();
     private final java.util.Map<String,String> revs=new java.util.HashMap<>();
+    private final java.util.Map<String,String> macs=new java.util.concurrent.ConcurrentHashMap<>();
     private boolean experimental;
     private void configuration(String key,int config){
         Integer old=configs.put(key,config);
@@ -91,7 +92,7 @@ public final class MainActivity extends Activity {
                 }
             } else {
                 generation++;
-                lastPppDevice=null; configs.clear(); results.clear(); links.clear(); checkedAt.clear(); stale.clear();
+                lastPppDevice=null; configs.clear(); revs.clear(); macs.clear(); results.clear(); links.clear(); checkedAt.clear(); stale.clear();
                 if(activeRun!=null)activeRun.cancel();
                 if(LinkHub.keepsActivity()){
                     LinkHub.set(new LinkState(LinkState.Phase.LINK_LOST,LinkHub.snapshot().kind,
@@ -811,6 +812,8 @@ public final class MainActivity extends Activity {
             boolean nativeMode=granted && configs.getOrDefault(key,0)==1;
             if("0200".equals(revs.get(key)))name="ASIX AX88179B";
             else if("0100".equals(revs.get(key)))name="ASIX AX88179";
+            String mac=macs.get(key);
+            if(mac!=null)label(box,"MAC адаптера · "+mac,14);
             if(granted && section==0){
                 LinearLayout hero=card(box,0xff123752);
                 ((LinearLayout.LayoutParams)hero.getLayoutParams()).topMargin=dp(4);
@@ -965,7 +968,9 @@ public final class MainActivity extends Activity {
         scan();
         IO.execute(() -> {
             StringBuilder out = new StringBuilder(id(d)).append(" · ")
-                    .append(Probe.family(d.getVendorId(),d.getProductId())).append("\n");
+                    .append(AsixGuard.model(revs.get(d.getDeviceName()))!=null && id(d).equals("0B95:1790")
+                        ?AsixGuard.model(revs.getOrDefault(d.getDeviceName(),""))
+                        :Probe.family(d.getVendorId(),d.getProductId())).append("\n");
             StringBuilder verdict = new StringBuilder();
             StringBuilder link=new StringBuilder();
             try { inspect(d,task,out,verdict,run,link,token); }
@@ -1063,13 +1068,29 @@ public final class MainActivity extends Activity {
                 return;
             }
             verdict.append("Конфигурация USB ").append(active).append(". ");
-            if (task==Task.INFO) { verdict.append("Сведения получены."); return; }
+            if (task==Task.INFO) {
+                if("0200".equals(rev) && active==1){
+                    byte[] mac=AsixPort.readMac(c);
+                    if(mac!=null){
+                        String text=AsixPort.macText(mac);
+                        out.append("MAC адаптера · ").append(text).append("\n");
+                        runOnUiThread(()->{if(!isDestroyed() && token==generation && present(d))macs.put(d.getDeviceName(),text);});
+                    }else out.append("MAC адаптера недоступен\n");
+                }
+                verdict.append("Сведения получены.");
+                return;
+            }
             if (!present(d) || queryByte(c,0x80,8,0)!=active) {
                 verdict.append("Устройство изменилось. Повторите проверку.");
                 return;
             }
             if(task!=Task.CHANNELS) {
                 verdict.append(trial(d,c,active,rev,raw,out,task,run));
+                String after=AdapterLink.read(id(d),rev,active,active==2 && EcmTrial.union(raw),
+                    (type,req,val,idx,buf,ms)->c.controlTransfer(type,req,val,idx,buf,buf.length,ms),out);
+                link.setLength(0);
+                link.append(after);
+                out.append("PHY после проверки · ").append(after).append("\n");
                 out.append("\n").append(verdict);
                 return;
             }
@@ -1168,13 +1189,14 @@ public final class MainActivity extends Activity {
         if(!AsixPort.revision(rev))return "Это AX88179, не AX88179B. Драйвер для этой ревизии в сборке не включён.";
         if(active!=1)return "Нужна конфигурация USB 1.";
         if(run!=null && run.cancelled())return "Проверка остановлена.";
-        AsixPort port=AsixPort.attach(c,d,experimental,false);
+        AsixPort port=AsixPort.attach(c,d,experimental,false,out);
         if(port==null)return experimental
             ?"Не удалось открыть AX88179B даже с экспериментальным захватом."
             :"Обычный захват USB отклонён. Включите экспериментальный захват и повторите.";
         try{
-            out.append(port.forced?"Экспериментальный захват USB\n":"Захват USB без force\n");
-            out.append("MAC адаптера получен\n");
+            String mac=AsixPort.macText(port.mac);
+            out.append("MAC адаптера · ").append(mac).append("\n");
+            macs.put(d.getDeviceName(),mac);
             EcmTrial.Input source=port.input();
             LanMarker.Output sink=port.output();
             EcmTrial.Input test;

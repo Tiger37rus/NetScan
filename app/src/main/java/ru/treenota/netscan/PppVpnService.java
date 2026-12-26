@@ -66,7 +66,8 @@ public final class PppVpnService extends VpnService {
         if(device==null || usb==null || !usb.hasPermission(device)){fail("USB-адаптер недоступен.");return;}
         boolean asix=device.getVendorId()==0x0B95 && device.getProductId()==0x1790;
         RtlEcm ecm=asix?null:RtlEcm.open(usb,device);
-        AsixPort port=asix?AsixPort.open(usb,device,LinkHub.allowForce):null;
+        StringBuilder asixLog=new StringBuilder();
+        AsixPort port=asix?AsixPort.open(usb,device,LinkHub.allowForce,asixLog):null;
         if(ecm==null && port==null){fail(asix?(LinkHub.allowForce?"Не удалось открыть AX88179B.":"Не удалось открыть AX88179B. Если обычный захват отклонён, включите экспериментальный захват."):"Не удалось открыть Realtek ECM.");return;}
         try{
         CableRun.Mode mode=LinkHub.pendingMode==null?CableRun.Mode.ONLINE:LinkHub.pendingMode;
@@ -91,7 +92,8 @@ public final class PppVpnService extends VpnService {
                     :new Dhcp(source,sink,run,mac,System::nanoTime);
             if(mode==CableRun.Mode.ONLINE)run.onOnline=()->bringUp(run);
             String result=port!=null?port.run(test):EcmTrial.run(ecm.port(),new StringBuilder(),test);
-            if(run.marks!=null)LinkHub.lastJournal=run.marks.report();
+            if(run.marks!=null)LinkHub.lastJournal=asixLog+run.marks.report();
+            else if(asixLog.length()>0)LinkHub.lastJournal=asixLog.toString();
             if(LinkHub.snapshot().phase!=LinkState.Phase.LINK_LOST)finish(result,run);
         }catch(RuntimeException e){
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
