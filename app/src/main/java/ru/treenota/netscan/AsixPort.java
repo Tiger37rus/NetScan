@@ -10,6 +10,7 @@ final class AsixPort implements AutoCloseable {
     private static final int RX=0x0b, MEDIUM=0x22, BULK=0x2e, MONITOR=0x24, PATH=0xb7;
     private static final int RX_START=0x0080|0x0100|0x0020|0x0002|0x0008;
     final UsbDeviceConnection connection;
+    final UsbDevice device;
     final UsbInterface iface;
     final UsbEndpoint input,output;
     final byte[] mac;
@@ -33,9 +34,9 @@ final class AsixPort implements AutoCloseable {
     private boolean rxModeNoted;
     private final long started;
     static String rxModeText(boolean async){return async?"Асинхронный (UsbRequest)":"Синхронный (BulkTransfer)";}
-    AsixPort(UsbDeviceConnection connection,UsbInterface iface,UsbEndpoint input,UsbEndpoint output,
+    AsixPort(UsbDeviceConnection connection,UsbDevice device,UsbInterface iface,UsbEndpoint input,UsbEndpoint output,
               byte[] mac,String link,boolean forced,boolean owned,StringBuilder diag,Step step,long started){
-        this.connection=connection;this.iface=iface;this.input=input;this.output=output;
+        this.connection=connection;this.device=device;this.iface=iface;this.input=input;this.output=output;
         this.mac=mac;this.link=link;this.forced=forced;this.owned=owned;
         this.diag=diag==null?new StringBuilder():diag;
         this.step=step;this.started=started;
@@ -104,6 +105,7 @@ final class AsixPort implements AutoCloseable {
             String rev=Probe.revision(raw,device.getVendorId(),device.getProductId());
             mark(log,started,"Модель · "+AsixGuard.model(rev)+" · bcdDevice 0x"+rev);
             if(!revision(rev) || query(c,0x80,8,0)!=1)return null;
+            AsixSnapStore.keep(AsixSnap.capture("до захвата интерфейса",device,c,false));
             notePhy(c,log,"PHY до захвата",started);
             noteRegs(c,log,"Регистры до захвата",started);
             keepUsb(c,log,started);
@@ -139,9 +141,10 @@ final class AsixPort implements AutoCloseable {
                 c.releaseInterface(iface);
                 return null;
             }
+            AsixSnapStore.keep(AsixSnap.capture("после захвата, до инициализации",device,c,true));
             if(step==Step.CLAIM){
                 byte[] mac=readMac(c);
-                return new AsixPort(c,iface,in,out,mac==null?new byte[6]:mac,afterClaim,forced,owned,log,step,started);
+                return new AsixPort(c,device,iface,in,out,mac==null?new byte[6]:mac,afterClaim,forced,owned,log,step,started);
             }
             if(!afterClaim.contains("Мбит/с") && !recover(c,log,started))
                 mark(log,started,"Восстановление линка не подтверждено.");
@@ -149,7 +152,7 @@ final class AsixPort implements AutoCloseable {
             String link=notePhy(c,log,"PHY после восстановления",started);
             if(step==Step.RECOVER){
                 byte[] mac=readMac(c);
-                return new AsixPort(c,iface,in,out,mac==null?new byte[6]:mac,link,forced,owned,log,step,started);
+                return new AsixPort(c,device,iface,in,out,mac==null?new byte[6]:mac,link,forced,owned,log,step,started);
             }
             if(!AsixGuard.networkAllowed(link)){
                 if(step!=Step.WATCH){
@@ -160,7 +163,7 @@ final class AsixPort implements AutoCloseable {
                 }
                 mark(log,started,"Линка нет. Наблюдение USB продолжается без DHCP и PPPoE.");
                 byte[] idleMac=readMac(c);
-                return new AsixPort(c,iface,in,out,idleMac==null?new byte[6]:idleMac,link,forced,owned,log,step,started);
+                return new AsixPort(c,device,iface,in,out,idleMac==null?new byte[6]:idleMac,link,forced,owned,log,step,started);
             }
             if(!startMac(c,log,started)){
                 restore(c,log,started,-1,-1,-1);
@@ -181,7 +184,8 @@ final class AsixPort implements AutoCloseable {
                 return null;
             }
             notePhy(c,log,"PHY после настройки приёма",started);
-            AsixPort port=new AsixPort(c,iface,in,out,mac,link,forced,owned,log,step,started);
+            AsixSnapStore.keep(AsixSnap.capture("после инициализации",device,c,true));
+            AsixPort port=new AsixPort(c,device,iface,in,out,mac,link,forced,owned,log,step,started);
             port.savedRx=savedRx;port.savedMedium=savedMedium;port.savedPath=savedPath;
             return port;
         }catch(RuntimeException e){
@@ -433,6 +437,13 @@ final class AsixPort implements AutoCloseable {
             return frame.length;
         };
     }
+    void snapshotDuringTrial(String stage){
+        AsixSnap snap=AsixSnap.capture(stage,device,connection,true);
+        AsixSnap.software(snap,txFrames,rxFrames,rxOk,rxSilent,rxErrors,txErrors,
+            lastRxAt<=0?-1:(System.nanoTime()-lastRxAt)/1000000L,
+            lastTxAt<=0?-1:(System.nanoTime()-lastTxAt)/1000000L);
+        AsixSnapStore.keep(snap);
+    }
     String run(EcmTrial.Input test){
         if(test==null)return "Обмен не запускался.";
         byte[] buffer=new byte[2048];
@@ -598,6 +609,11 @@ final class AsixPort implements AutoCloseable {
         }else if(UsbClose.usbGoneMessage(stop,halt,gone)){
             mark(diag,started,"USB уже недоступен. Восстановление регистров пропущено.");
         }else try{
+            AsixSnap snap=AsixSnap.capture("перед освобождением интерфейса",device,connection,true);
+            AsixSnap.software(snap,txFrames,rxFrames,rxOk,rxSilent,rxErrors,txErrors,
+                lastRxAt<=0?-1:(System.nanoTime()-lastRxAt)/1000000L,
+                lastTxAt<=0?-1:(System.nanoTime()-lastTxAt)/1000000L);
+            AsixSnapStore.keep(snap);
             notePhy(connection,diag,"PHY перед освобождением",started);
             keepUsb(connection,diag,started);
             if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);
