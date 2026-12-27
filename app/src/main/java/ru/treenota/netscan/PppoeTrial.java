@@ -123,7 +123,7 @@ final class PppoeTrial {
                     if(run.cancelled()){info="Проверка остановлена.";break;}
                     lcp.receive(b,got,clock.getAsLong());
                     info=lcp.report();
-                    if(lcp.done() && run.mode==CableRun.Mode.ONLINE){
+                    if(lcp.done() && (run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.AUTH)){
                         PppSession session=new PppSession(run,input,output,clock,r,sid);
                         session.concentrator=run.chosenName==null||run.chosenName.isEmpty()?
                             (run.target==null?"":run.target.ac):run.chosenName;

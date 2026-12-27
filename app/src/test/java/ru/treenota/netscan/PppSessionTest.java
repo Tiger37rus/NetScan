@@ -67,6 +67,28 @@ public class PppSessionTest {
         if(method.equals("CHAP-MD5"))queue.add(packet(0xc223,1,7,new byte[]{3,1,2,3}));
         return new PppSession(run,this::read,this::send,()->now,peer,123).connect(new byte[2048],method);
     }
+    @Test public void diagnosticAuthStopsAfterAddress(){
+        CableRun check=new CableRun(CableRun.Mode.AUTH,stages::add);
+        check.login=new PppLogin("a","b",true);
+        PppSessionTest host=this;
+        String s=new PppSession(check,host::read,host::send,()->now,peer,123).connect(new byte[2048],"PAP");
+        assertTrue(s.contains("Авторизация успешна"));
+        assertTrue(s.contains("10.0.0.9"));
+        assertTrue(s.contains("Интернет телефону не предоставлялся"));
+        assertTrue(s.contains("Сессия завершена после проверки"));
+        assertEquals(0,pings);
+        assertEquals(0,echo);
+        assertEquals(0,check.login.password[0]);
+    }
+    @Test public void diagnosticAuthDoesNotRetryAfterReject(){
+        deny=true;
+        CableRun check=new CableRun(CableRun.Mode.AUTH,stages::add);
+        check.login=new PppLogin("a","b",false);
+        queue.add(packet(0xc223,1,7,new byte[]{3,1,2,3}));
+        String s=new PppSession(check,this::read,this::send,()->now,peer,123).connect(new byte[2048],"CHAP-MD5");
+        assertTrue(s.contains("отклонил"));
+        assertEquals(1,auth);
+    }
     @Test public void chapToPing(){
         String s=start("CHAP-MD5",false);
         assertTrue(s.contains("10.0.0.9"));assertTrue(s.contains("1.1.1.1, 8.8.8.8"));

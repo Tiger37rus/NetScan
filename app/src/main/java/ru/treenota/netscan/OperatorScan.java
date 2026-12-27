@@ -12,6 +12,10 @@ final class OperatorScan implements EcmTrial.Input {
 
     public int read(byte[] b,int timeout){
         int first=dhcp.read(b,timeout);
+        if(dhcp.lanEarly()){
+            result=dhcp.summary();
+            return first;
+        }
         if(run.cancelled()){
             result=OperatorMatch.report(OperatorBook.current,dhcp.collected(),ppp.concentrators(),
                 run.link,dhcp.summary(),ppp.summary()==null?"PPPoE · проверка остановлена":ppp.summary());

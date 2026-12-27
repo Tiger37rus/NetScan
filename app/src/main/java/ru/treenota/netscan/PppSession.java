@@ -192,6 +192,11 @@ final class PppSession {
                     run.dns=Ipcp.ip(ip.dns1)+(Ipcp.valid(ip.dns2)?", "+Ipcp.ip(ip.dns2):"");
                     run.mru=mru;
                     if(run.marks!=null)run.marks.mark("IPv4");
+                    if(run.mode==CableRun.Mode.AUTH){
+                        run.stage("Авторизация успешна · параметры получены");
+                        return "Авторизация успешна.\n"+ip.report()
+                            +"\nИнтернет телефону не предоставлялся.\nСессия завершена после проверки."+stats();
+                    }
                     if(run.onOnline!=null)run.onOnline.run();
                     run.stage(status(0));
                 }

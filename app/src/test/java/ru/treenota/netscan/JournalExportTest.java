@@ -15,4 +15,10 @@ public class JournalExportTest {
         assertTrue(text.contains("Завершение 22:01:00"));
         assertTrue(text.contains("Проверка завершена."));
     }
+    @Test public void fullExportKeepsTechnicalTail(){
+        String full=JournalExport.pendingAndStored("USB detach\n","кадр 60 Б\nreleaseInterface · 371 мс\n");
+        assertTrue(full.contains("USB detach"));
+        assertTrue(full.contains("releaseInterface"));
+        assertTrue(UiPolicy.journalClearNeedsConfirm());
+    }
 }

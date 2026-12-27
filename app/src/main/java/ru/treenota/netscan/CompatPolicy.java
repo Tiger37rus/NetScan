@@ -30,7 +30,8 @@ final class CompatPolicy {
     }
 
     static boolean longAllowed(Mode mode){return mode!=Mode.DIAGNOSTIC;}
-    static boolean pppoeAuthAllowed(Mode mode){return mode!=Mode.DIAGNOSTIC;}
+    static boolean pppoeAuthAllowed(Mode mode){return true;}
+    static boolean diagnosticPppoe(Mode mode){return mode==Mode.DIAGNOSTIC;}
     static boolean speedtestAllowed(Mode mode){return mode!=Mode.DIAGNOSTIC;}
 
     static boolean forceClaim(int vendor,int product,String revision,Mode mode){
@@ -41,7 +42,7 @@ final class CompatPolicy {
         if(mode!=Mode.DIAGNOSTIC)return true;
         if(task==null)return false;
         return task.equals("INFO") || task.equals("OFFER") || task.equals("OPERATOR")
-            || task.equals("PPPOE") || task.equals("ASIX_STATE") || task.equals("CHANNELS");
+            || task.equals("PPPOE") || task.equals("AUTH") || task.equals("ASIX_STATE") || task.equals("CHANNELS");
     }
 
     static String title(Mode mode){
@@ -53,7 +54,7 @@ final class CompatPolicy {
     static String explain(Mode mode){
         if(mode==Mode.SYSTEM)return "Сетью управляет Android.";
         if(mode==Mode.DIAGNOSTIC)
-            return LIMITED+". Доступны сведения об адаптере, скорость и Duplex, проверка DHCP без аренды, определение провайдера и поиск концентраторов PPPoE.";
+            return "Ограниченная совместимость с устройством";
         return "Работает собственный драйвер NetScan.";
     }
 

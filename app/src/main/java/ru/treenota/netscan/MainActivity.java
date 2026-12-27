@@ -34,7 +34,7 @@ public final class MainActivity extends Activity {
     private UsbDevice pending;
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
-        ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии"),
+        ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), AUTH("проверка PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии"),
         ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут"), LAN_CHECK("проверка DHCP без VPN"), USB_RATE("испытание USB без VPN");
         final String title;
         Task(String title) { this.title=title; }
@@ -162,7 +162,7 @@ public final class MainActivity extends Activity {
     private int section;
     private ScrollView scroll;
     private TextView heading;
-    private LinearLayout tools,profiles,net;
+    private LinearLayout tools,profiles,net,dev;
     private boolean wide;
     private NavIcon icon(int kind,int color,int size){
         NavIcon d=new NavIcon(kind,color);d.setBounds(0,0,dp(size),dp(size));return d;
@@ -307,22 +307,32 @@ public final class MainActivity extends Activity {
             details.setVisibility(open?View.VISIBLE:View.GONE);
             toggle.setText(open?"Скрыть журнал  ▴":"Журнал диагностики  ▾");
         });
-        button(details,"Обновить список USB",v -> {
-            log("Список USB · устройств "+(usb==null?0:usb.getDeviceList().size())
-                +" · "+SystemClock.elapsedRealtime()+" мс");
-            scan();
-        });
-        button(details,"Сохранить журнал",v -> exportJournal(false));
-        button(details,"Поделиться журналом",v -> exportJournal(true));
-        button(details,"Копировать последнее испытание",v -> copyLastTrial());
-        button(details,"Очистить журнал",v -> new AlertDialog.Builder(this)
+        LinearLayout journalActions=new LinearLayout(this);
+        journalActions.setOrientation(LinearLayout.HORIZONTAL);
+        details.addView(journalActions);
+        Button share=button(journalActions,"Поделиться",v -> exportJournal(true));
+        share.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        Button clear=button(journalActions,"Очистить",v -> new AlertDialog.Builder(this)
             .setTitle("Очистить журнал?")
             .setMessage("Будут удалены записи на этом телефоне. Пароли туда не записываются.")
             .setNegativeButton("Отмена",null)
             .setPositiveButton("Очистить",(d,i)->{ history.clear(); if(trial!=null)trial.clear(); journal.setText(history.report()); }).show());
+        clear.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         journal = label(details,"",13);
         journal.setTypeface(Typeface.MONOSPACE);
         journal.setTextIsSelectable(true);
+        label(tools,"Инструменты разработчика",19);
+        label(tools,"Технические проверки не запускаются сами. Используйте их только при исследовании адаптера.",13);
+        action(tools,"Сохранить журнал",true,v -> exportJournal(false));
+        action(tools,"Копировать последнее испытание",true,v -> copyLastTrial());
+        action(tools,"Обновить список USB",true,v -> {
+            log("Список USB · устройств "+(usb==null?0:usb.getDeviceList().size())
+                +" · "+SystemClock.elapsedRealtime()+" мс");
+            scan();
+        });
+        dev=new LinearLayout(this);
+        dev.setOrientation(LinearLayout.VERTICAL);
+        tools.addView(dev);
         history = new UsbJournal(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
                 Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT,
                 state == null ? null : state.getString("usbLog"));
@@ -515,16 +525,15 @@ public final class MainActivity extends Activity {
         TextView[] views=indicators.get(key);
         if(views==null)return;
         String status=links.getOrDefault(key,"Проверяем линк…");
-        String[] parts=status.split(" · ",2);
-        boolean up=parts[0].contains("Мбит/с");
-        boolean down=status.equals(RtlLink.DOWN) || status.startsWith("Линк не установлен");
+        boolean up=LinkSight.physicalUp(status);
+        boolean down=LinkSight.physicalDown(status);
         int color=up?0xff70f1ce:down?0xffffc277:0xffc8ebf5;
-        views[2].setText(up?"●  Линк активен":"●");
+        views[2].setText(up?"●  Линк активен":down?"●  Нет линка":"●");
         views[2].setTextColor(color);
         views[0].setTextSize(up?32:22);
-        views[0].setText(down?"Нет линка":parts[0]);
+        views[0].setText(LinkSight.speed(status));
         views[0].setTextColor(up?0xff70f1ce:down?0xffffc277:Color.WHITE);
-        views[1].setText(parts.length>1?parts[1]:down?"Проверьте кабель и порт роутера":"Ethernet");
+        views[1].setText(LinkSight.duplex(status));
     }
     private final Runnable poll=new Runnable(){
         public void run(){
@@ -589,11 +598,8 @@ public final class MainActivity extends Activity {
     private String manualService;
     private PppLogin manualLogin;
     private void openPppoe(UsbDevice device){
-        if(!CompatPolicy.pppoeAuthAllowed(compat(device,revs.get(device.getDeviceName())))){
-            limited();
-            return;
-        }
-        new PppoeProfiles(this,service->pppoeTest(device,service),(service,login)->choosePpp(device,service,login)).show();
+        boolean diagnostic=CompatPolicy.diagnosticPppoe(compat(device,revs.get(device.getDeviceName())));
+        new PppoeProfiles(this,diagnostic?null:service->pppoeTest(device,service),(service,login)->choosePpp(device,service,login),diagnostic).show();
     }
     private void choosePpp(UsbDevice device,String service,PppLogin login){
         String[] pref=getSharedPreferences("pppoe_profiles",0).getString("preferred","\n").split("\n",-1);
@@ -607,7 +613,7 @@ public final class MainActivity extends Activity {
                     Toast.makeText(this,"Сначала укажите AC-Name в профиле",Toast.LENGTH_LONG).show();
                     login.clear();return;
                 }
-                offerInternet(device,service,login,new PppTarget(i==0?PppTarget.Mode.AUTO:PppTarget.Mode.PREFERRED,ac,mac));
+                startPpp(device,service,login,new PppTarget(i==0?PppTarget.Mode.AUTO:PppTarget.Mode.PREFERRED,ac,mac));
             }).setNegativeButton("Отмена",(d,i)->login.clear())
             .setOnCancelListener(d->login.clear()).show();
     }
@@ -629,7 +635,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Выберите концентратор")
             .setItems(rows,(d,i)->{
                 PppoeDiscovery.Seen seen=found.get(i);
-                offerInternet(device,service,login,new PppTarget(PppTarget.Mode.MANUAL,
+                startPpp(device,service,login,new PppTarget(PppTarget.Mode.MANUAL,
                     seen.rawName.isEmpty()?seen.name:seen.rawName,seen.mac));
             }).setNegativeButton("Отмена",(d,i)->login.clear())
             .setOnCancelListener(d->login.clear()).show();
@@ -639,6 +645,13 @@ public final class MainActivity extends Activity {
     private String linkService,linkProfile;
     private PppLogin linkLogin;
     private PppTarget linkTarget;
+    private void startPpp(UsbDevice device,String service,PppLogin login,PppTarget target){
+        if(CompatPolicy.diagnosticPppoe(compat(device,revs.get(device.getDeviceName())))){
+            read(device,Task.AUTH,null,service,login,target);
+            return;
+        }
+        offerInternet(device,service,login,target);
+    }
     private void offerInternet(UsbDevice device,String service,PppLogin login,PppTarget target){
         linkDevice=device;linkService=service;linkLogin=login;linkTarget=target;
         linkProfile=target==null||target.ac.isEmpty()?"PPPoE":target.ac;
@@ -826,6 +839,10 @@ public final class MainActivity extends Activity {
         box.addView(line,lp);
         resultLabels.put(key,label(box,"",13));
         markResult(key);
+        if(info.startsWith("Локальная сеть")){
+            showLanResult(box,info);
+            return;
+        }
         if(info.contains("Оператор · ") || info.startsWith("DHCP · обнаружено") || info.startsWith("PPPoE · обнаружено")){
             showScanResult(box,info);
             return;
@@ -859,6 +876,62 @@ public final class MainActivity extends Activity {
             }
             else if(item.equals("DHCPRELEASE передан в USB."))label(box,"Запрос на возврат адреса отправлен через USB.",13);
             else label(box,item,15);
+        }
+    }
+
+    private void showLanResult(LinearLayout box,String info){
+        label(box,"Локальная сеть",22).setTypeface(Typeface.DEFAULT_BOLD);
+        label(box,"Вероятно, абонентское устройство",15).setTextColor(accent);
+        label(box,"Обнаружены признаки подключения через роутер, модем или другое локальное сетевое устройство. Определить оператора в данном тесте невозможно.",14);
+        label(box,"Подключите кабель провайдера напрямую к адаптеру.",14);
+        for(String item:info.split("\n")){
+            String[] pair=item.split(" ",2);
+            if(pair.length==2 && java.util.Arrays.asList("IP","Маска","Шлюз","DNS","Сервер","MAC").contains(pair[0]))
+                resultRow(box,pair[0],pair[1]);
+            else if(item.equals("Поиск PPPoE не выполнялся."))label(box,item,13);
+        }
+    }
+
+    private void fillDev(){
+        if(dev==null)return;
+        dev.removeAllViews();
+        if(usb==null)return;
+        for(UsbDevice d:usb.getDeviceList().values()){
+            if(Probe.family(d.getVendorId(),d.getProductId())==null)continue;
+            boolean granted=usb.hasPermission(d);
+            String key=d.getDeviceName();
+            boolean rtl=granted && id(d).equals("0BDA:8153") && configs.getOrDefault(key,0)==2;
+            boolean asix=granted && id(d).equals("0B95:1790") && "0200".equals(revs.get(key)) && configs.getOrDefault(key,0)==1;
+            boolean asixClassic=granted && id(d).equals("0B95:1790") && "0100".equals(revs.get(key));
+            boolean diagnostic=compat(d,revs.get(key))==CompatPolicy.Mode.DIAGNOSTIC;
+            boolean direct=rtl||asix;
+            label(dev,id(d)+" · "+Probe.family(d.getVendorId(),d.getProductId()),14);
+            if(!granted)continue;
+            action(dev,"Проверить линию с арендой",direct && !diagnostic,v->lineDialog(d));
+            action(dev,"Проверить PPPoE",direct,v->pppoeTest(d,""));
+            if(asix){
+                action(dev,"Состояние без захвата",true,v->read(d,Task.ASIX_STATE));
+                action(dev,"Захват без записи",true,v->asixDiag(d,Task.ASIX_CLAIM));
+                action(dev,"Восстановление PHY",true,v->asixDiag(d,Task.ASIX_RECOVER));
+                action(dev,"Кадры после восстановления",true,v->asixDiag(d,Task.ASIX_FRAMES));
+                if(!diagnostic){
+                    action(dev,"Проверка DHCP без VPN",true,v->read(d,Task.LAN_CHECK));
+                    action(dev,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
+                }
+                action(dev,"Наблюдение USB 5 минут",true,v->watchUsb(d));
+            }
+            if(asixClassic){
+                action(dev,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
+                if(experimental)action(dev,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
+            }
+            if(rtl)action(dev,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
+            action(dev,"Проверить каналы данных",true,v->confirmChannels(d));
+            action(dev,"Проверить обмен с ПК",rtl,v -> new AlertDialog.Builder(this)
+                .setTitle("Проверить переключение USB?")
+                .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
+                .setNeutralButton("Только режим",(dialog,n)->read(d,Task.MODE))
+                .setNegativeButton("Отмена",null)
+                .setPositiveButton("Проверить",(dialog,n)->read(d,Task.PC)).show());
         }
     }
 
@@ -970,6 +1043,7 @@ public final class MainActivity extends Activity {
         indicators.clear();
         resultLabels.clear();
         devices.removeAllViews();
+        fillDev();
         if (usb == null) { label(devices,"USB Host недоступен",16); return; }
         if (LinkHub.keepsActivity()) {
             showLink();
@@ -995,8 +1069,6 @@ public final class MainActivity extends Activity {
                 continue;
             }
             boolean granted=usb.hasPermission(d);
-            String linkNow=links.getOrDefault(key,"");
-            label(box,UsbSight.text(UsbSight.of(true,granted,false,linkNow)),14);
             boolean rtl=granted && id(d).equals("0BDA:8153") && configs.getOrDefault(key,0)==2;
             boolean asix=granted && id(d).equals("0B95:1790") && "0200".equals(revs.get(key)) && configs.getOrDefault(key,0)==1;
             boolean asixClassic=granted && id(d).equals("0B95:1790") && "0100".equals(revs.get(key));
@@ -1031,77 +1103,44 @@ public final class MainActivity extends Activity {
                 indicators.put(key,new TextView[]{speed,mode,lamp});
                 showLink(key);
             }else label(box,name.replace(" (образец B)",""),20);
+            if(section==0 && granted)action(box,"Обновить линк",true,v->read(d,Task.INFO));
             if(!granted)primary(box,"Разрешить доступ по USB",v->request(d));
             boolean system=monitor!=null && monitor.connected();
             String reason=!granted?"Разрешите доступ к адаптеру.":nativeMode?
                 (system?"Сетью управляет Android. Параметры доступны в разделе «Сеть».":"Android пока не сообщил о сети Ethernet."):
                 "Для прямого доступа нужен совместимый режим адаптера.";
-            if(granted && (asix || rtl || asixClassic))
-                label(box,"Режим · "+CompatPolicy.title(compat)+". "+CompatPolicy.explain(compat),14);
+            if(granted && diagnostic){
+                label(box,"Диагностический режим",15).setTextColor(accent);
+                label(box,"Ограниченная совместимость с устройством",13);
+            }else if(granted && (asix || rtl || asixClassic))
+                label(box,"Режим · "+CompatPolicy.title(compat),14);
             if(section==0){
+                action(box,"Сведения об адаптере",true,v->request(d));
                 if(!direct)label(box,reason,14);
-                if(asixClassic)action(box,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
                 if(direct && !diagnostic)primary(box,"Подключиться",v->select(1));
                 else if(!diagnostic)primary(box,"Открыть подключение",v->select(1));
                 action(box,"Определить оператора",direct||system,v->{
                     if(direct)read(d,Task.OPERATOR);else operator.performClick();
                 });
                 action(box,"Проверить DHCP",direct,v->read(d,Task.OFFER));
-                if(diagnostic)action(box,"Найти концентраторы PPPoE",direct,v->read(d,Task.PPPOE,null,""));
                 showResult(box,key);
                 continue;
             }
             if(section==1){
                 if(!direct)label(box,system?"Ethernet подключён через Android. Прямые проверки требуют совместимого режима USB.":reason,14);
-                if(diagnostic)label(box,CompatPolicy.LIMITED,14);
-                action(box,"DHCP автоматически",direct,v->{
-                    if(diagnostic)limited();else connection(d);
-                });
-                action(box,"Статический IP",direct,v->{
-                    if(diagnostic)limited();
-                    else new ProfileDialog(this,p->startHold(d,CableRun.Mode.STATIC,p,p.name)).show();
-                });
-                action(box,diagnostic?"Найти концентраторы PPPoE":"PPPoE",direct,v->{
-                    if(diagnostic)read(d,Task.PPPOE,null,"");else openPppoe(d);
-                });
-                if(!diagnostic && direct && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));
+                if(UiPolicy.showLongConnect(compat)){
+                    action(box,"DHCP автоматически",direct,v->connection(d));
+                    action(box,"Статический IP",direct,v->new ProfileDialog(this,p->startHold(d,CableRun.Mode.STATIC,p,p.name)).show());
+                    action(box,"PPPoE",direct,v->openPppoe(d));
+                    if(direct && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));
+                }else if(direct){
+                    action(box,"PPPoE",true,v->openPppoe(d));
+                    label(box,"Проверка подключения к линии",13);
+                }
                 showResult(box,key);
                 continue;
             }
-            LinearLayout extra=box;
-            if(!direct)label(box,reason+" Прямые тесты недоступны.",14);
-            if(diagnostic)label(box,CompatPolicy.LIMITED,14);
-            action(extra,"Проверить линию с арендой",direct,v -> {
-                if(diagnostic)limited();else lineDialog(d);
-            });
-            action(extra,diagnostic?"Найти концентраторы PPPoE":"Проверить PPPoE",direct,v->{
-                if(diagnostic)read(d,Task.PPPOE,null,"");else pppoeTest(d,"");
-            });
-            action(extra,"Обновить линк",granted,v -> read(d,Task.INFO));
-            if(asix){
-                action(extra,"Состояние без захвата",granted,v->read(d,Task.ASIX_STATE));
-                if(!diagnostic){
-                    action(extra,"Проверка DHCP без VPN",granted,v->read(d,Task.LAN_CHECK));
-                    action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
-                }
-            }
-            if(asixClassic){
-                action(extra,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
-                if(experimental)action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
-                else label(extra,"Штатный Ethernet сохраняется. Собственный драйвер AX88179 включается только экспериментальным захватом.",14);
-            }
-            if(rtl)action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
-            action(extra,"Проверить каналы данных",granted,v -> confirmChannels(d));
-            {
-                action(extra,"Проверить обмен с ПК",rtl,v -> new AlertDialog.Builder(this)
-                    .setTitle("Проверить переключение USB?")
-                    .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
-                    .setNeutralButton("Только режим",(dialog,n)->read(d,Task.MODE))
-                    .setNegativeButton("Отмена",null)
-                    .setPositiveButton("Проверить",(dialog,n)->read(d,Task.PC)).show());
-            }
-            action(extra,"Сведения об адаптере",true,v->request(d));
-            label(extra,"USB  /  "+id(d),13);
+            label(box,"Пользовательские проверки появятся здесь позже.",14);
             showResult(box,key);
         }
         if (devices.getChildCount()==0) {
@@ -1168,6 +1207,7 @@ public final class MainActivity extends Activity {
         }
         log(id(d)+" · "+task.title);
         CableRun.Mode mode=task==Task.ONLINE?CableRun.Mode.ONLINE:
+                task==Task.AUTH?CableRun.Mode.AUTH:
                 task==Task.SESSION?CableRun.Mode.SESSION:
                 task==Task.PPPOE?CableRun.Mode.PPPOE:
                 task==Task.STATIC?CableRun.Mode.STATIC:
@@ -1196,7 +1236,7 @@ public final class MainActivity extends Activity {
                 log("=== Испытание USB "+System.currentTimeMillis());
             }
             if(task==Task.CONNECT && d.getVendorId()==0x0B95 && d.getProductId()==0x1790)run.lan=true;
-            if(mode==CableRun.Mode.ONLINE || mode==CableRun.Mode.SESSION || mode==CableRun.Mode.PPPOE){
+            if(mode==CableRun.Mode.ONLINE || mode==CableRun.Mode.AUTH || mode==CableRun.Mode.SESSION || mode==CableRun.Mode.PPPOE){
                 run.marks=new LinkMarks(System.nanoTime());
                 run.marks.mark("Начало подключения");
             }
@@ -1463,7 +1503,7 @@ public final class MainActivity extends Activity {
             if(run.cancelled())return "Проверка остановлена.";
             byte[] mac=EcmAddress.read(raw,(index,lang,b)->c.controlTransfer(0x80,6,0x0300|index,lang,b,b.length,650));
             out.append(mac!=null?"MAC из ECM\n":"Временный MAC\n");
-            test=(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
+            test=(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.AUTH || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
                 run.mode==CableRun.Mode.STATIC?run.profile.check(source,sink,run,mac):new Dhcp(source,sink,run,mac,System::nanoTime);
             if(run.mode==CableRun.Mode.OPERATOR){
                 Dhcp dhcp=(Dhcp)test;
@@ -1680,7 +1720,7 @@ public final class MainActivity extends Activity {
                 return port.run(test);
             }
             if(run==null)return "Обмен не запускался.";
-            if(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)
+            if(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.AUTH || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)
                 test=new PppoeDiscovery(source,sink,run,port.mac,System::nanoTime);
             else if(run.mode==CableRun.Mode.STATIC)test=run.profile.check(source,sink,run,port.mac);
             else test=new Dhcp(source,sink,run,port.mac,System::nanoTime);

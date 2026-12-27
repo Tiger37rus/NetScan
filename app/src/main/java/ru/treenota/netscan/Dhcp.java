@@ -16,6 +16,9 @@ final class Dhcp implements EcmTrial.Input {
     private final LongSupplier clock;
     private final List<Seen> offers=new ArrayList<>();
     private long firstUsbAt;
+    private boolean lanEarly;
+    private long lanWatchNs;
+    private long startedNs;
     Dhcp(EcmTrial.Input input,LanMarker.Output output){
         this(input,output,false);
     }
@@ -122,6 +125,7 @@ final class Dhcp implements EcmTrial.Input {
     }
 
     List<Seen> collected(){return offers;}
+    boolean lanEarly(){return lanEarly;}
 
     private boolean collect(){
         return run.mode==Mode.OPERATOR;
@@ -473,6 +477,7 @@ final class Dhcp implements EcmTrial.Input {
         if(output.send(request)!=request.length)return -1;
         Reply selected=null;
         long start=clock.getAsLong();
+        startedNs=start;
         result="Подходящего предложения DHCP не получено.";
         long first=start,firstUsb=0;
         int discoverNo=1;
@@ -491,6 +496,12 @@ final class Dhcp implements EcmTrial.Input {
             }
             int left=timeout-(int)((clock.getAsLong()-start)/1000000);
             if(left<=0){
+                if(collect() && lanReady()){
+                    if(finishLan(first))return last;
+                    start=clock.getAsLong();
+                    k=-1;
+                    continue;
+                }
                 if(collect() && !offers.isEmpty())break;
                 if(!retry)break;
                 retry=false;
@@ -513,6 +524,7 @@ final class Dhcp implements EcmTrial.Input {
                 last=n;
                 if(collect()){
                     remember(r,(clock.getAsLong()-first)/1000000,(clock.getAsLong()-start)/1000000,discoverNo);
+                    if(finishLan(first))return last;
                     continue;
                 }
                 long replyMs=(clock.getAsLong()-first)/1000000;
@@ -550,6 +562,7 @@ final class Dhcp implements EcmTrial.Input {
             return n;
         }
         if(collect()){
+            if(lanReady() && finishLan(first))return last;
             result=describeOffers((clock.getAsLong()-first)/1000000);
             if(run.cancelled())result+="\nПроверка остановлена.";
             return last;
@@ -559,4 +572,28 @@ final class Dhcp implements EcmTrial.Input {
     }
 
     public String summary(){return result;}
+
+    private boolean lanReady(){
+        return LanClassify.evaluate(offers,OperatorBook.current).high;
+    }
+
+    private boolean finishLan(long first){
+        LanClassify.Verdict verdict=LanClassify.evaluate(offers,OperatorBook.current);
+        if(!verdict.high){
+            lanWatchNs=0;
+            return false;
+        }
+        long now=clock.getAsLong();
+        if(lanWatchNs==0){
+            lanWatchNs=now;
+            run.stage("Проверяем признаки локальной сети");
+            return false;
+        }
+        if(now-lanWatchNs<1_500_000_000L)return false;
+        lanEarly=true;
+        long elapsed=(now-startedNs)/1000000;
+        result=LanClassify.report(verdict,describeOffers((now-first)/1000000),elapsed,true);
+        run.stage("Локальная сеть");
+        return true;
+    }
 }

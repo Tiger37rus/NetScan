@@ -132,7 +132,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
     }
     private boolean selective(){
         return run.target!=null && run.target.mode!=PppTarget.Mode.AUTO
-            && (run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.SESSION);
+            && (run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.SESSION || run.mode==CableRun.Mode.AUTH);
     }
     private String openChosen(byte[] buffer,byte[] q){
         run.discovered=new ArrayList<>(found);
@@ -147,7 +147,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
         if(run.target!=null)run.target=new PppTarget(run.target.mode,run.chosenName,decision.chosen.mac);
         String notice=decision.notice.isEmpty()?"":decision.notice+"\n";
         return notice+offer(buffer,frame.length,q)+"\nВремя ожидания · "+decision.chosen.firstMs+" мс\n"
-            +(run.mode==CableRun.Mode.SESSION || run.mode==CableRun.Mode.ONLINE?
+            +(opensSession()?
                 new PppoeTrial(input,output,run,clock).test(buffer,frame.length,q):"Сеанс не открывался.");
     }
 
@@ -203,7 +203,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
                     run.chosenName=seen.name.isEmpty()?seen.rawName:seen.name;
                     run.discovered=new ArrayList<>(found);
                     result=offer(b,n,q)+"\nВремя ожидания · "+seen.firstMs+" мс\n";
-                    result+=(run.mode==CableRun.Mode.SESSION || run.mode==CableRun.Mode.ONLINE)?
+                    result+=opensSession()?
                         new PppoeTrial(input,output,run,clock).test(b,n,q):"Сеанс не открывался.";
                     return n;
                 }
@@ -223,4 +223,7 @@ final class PppoeDiscovery implements EcmTrial.Input {
         return last;
     }
     public String summary(){return result;}
+    private boolean opensSession(){
+        return run.mode==CableRun.Mode.SESSION || run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.AUTH;
+    }
 }

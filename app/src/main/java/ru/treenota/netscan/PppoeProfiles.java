@@ -15,9 +15,14 @@ final class PppoeProfiles {
     private final SharedPreferences prefs;
     private final Consumer<String> probe;
     private final java.util.function.BiConsumer<String,PppLogin> connect;
-    PppoeProfiles(Activity host,Consumer<String> probe){this(host,probe,null);}
+    private final boolean diagnostic;
+    PppoeProfiles(Activity host,Consumer<String> probe){this(host,probe,null,false);}
     PppoeProfiles(Activity host,Consumer<String> probe,java.util.function.BiConsumer<String,PppLogin> connect){
+        this(host,probe,connect,false);
+    }
+    PppoeProfiles(Activity host,Consumer<String> probe,java.util.function.BiConsumer<String,PppLogin> connect,boolean diagnostic){
         this.connect=connect;
+        this.diagnostic=diagnostic;
         this.host=host;this.probe=probe;
         prefs=host.getSharedPreferences("pppoe_profiles",Context.MODE_PRIVATE);
     }
@@ -90,7 +95,7 @@ final class PppoeProfiles {
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if(connect!=null){
             Button start=new Button(host);
-            start.setText("Подключиться по PPPoE");
+            start.setText(diagnostic?"Проверить подключение к линии":"Подключиться по PPPoE");
             form.addView(start,form.indexOfChild(info)+1);
             start.setOnClickListener(v->{
                 String login=fields[1].getText().toString().trim();
@@ -115,7 +120,9 @@ final class PppoeProfiles {
                 CheckBox pap=new CheckBox(host);
                 pap.setText("Разрешить PAP для этого входа. Пароль передаётся открытым текстом.");
                 new AlertDialog.Builder(host).setTitle("Войти в сеть PPPoE?")
-                    .setMessage("Используйте только доверенную линию провайдера. CHAP-MD5 включён. Сеанс действует внутри NetScan до отключения или сворачивания.")
+                    .setMessage(diagnostic
+                        ?"Проверка подключения к линии. Интернет телефону не предоставляется. Сессия завершится после проверки. Пароль в журнал не записывается."
+                        :"Используйте только доверенную линию провайдера. CHAP-MD5 включён. Сеанс действует внутри NetScan до отключения или сворачивания.")
                     .setView(pap).setNegativeButton("Отмена",null)
                     .setPositiveButton("Войти",(d,i)->{
                         dialog.dismiss();

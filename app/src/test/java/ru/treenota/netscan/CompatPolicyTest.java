@@ -7,13 +7,15 @@ public class CompatPolicyTest {
         CompatPolicy.Mode mode=CompatPolicy.mode(0x0B95,0x1790,"0200","Xiaomi","21081111RG","amber",34,false);
         assertEquals(CompatPolicy.Mode.DIAGNOSTIC,mode);
         assertFalse(CompatPolicy.longAllowed(mode));
-        assertFalse(CompatPolicy.pppoeAuthAllowed(mode));
+        assertTrue(CompatPolicy.pppoeAuthAllowed(mode));
+        assertTrue(CompatPolicy.diagnosticPppoe(mode));
         assertFalse(CompatPolicy.speedtestAllowed(mode));
         assertTrue(CompatPolicy.forceClaim(0x0B95,0x1790,"0200",mode));
         assertTrue(CompatPolicy.allowed(mode,"INFO"));
         assertTrue(CompatPolicy.allowed(mode,"OFFER"));
         assertTrue(CompatPolicy.allowed(mode,"OPERATOR"));
         assertTrue(CompatPolicy.allowed(mode,"PPPOE"));
+        assertTrue(CompatPolicy.allowed(mode,"AUTH"));
         assertTrue(CompatPolicy.allowed(mode,"ASIX_STATE"));
         assertFalse(CompatPolicy.allowed(mode,"CONNECT"));
         assertFalse(CompatPolicy.allowed(mode,"STATIC"));
@@ -55,6 +57,6 @@ public class CompatPolicyTest {
         assertEquals("Системный",CompatPolicy.title(CompatPolicy.Mode.SYSTEM));
         assertEquals("Автономный",CompatPolicy.title(CompatPolicy.Mode.AUTONOMOUS));
         assertEquals("Диагностический",CompatPolicy.title(CompatPolicy.Mode.DIAGNOSTIC));
-        assertTrue(CompatPolicy.explain(CompatPolicy.Mode.DIAGNOSTIC).contains(CompatPolicy.LIMITED));
+        assertEquals("Ограниченная совместимость с устройством",CompatPolicy.explain(CompatPolicy.Mode.DIAGNOSTIC));
     }
 }
