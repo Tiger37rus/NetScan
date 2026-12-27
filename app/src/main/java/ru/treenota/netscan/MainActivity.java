@@ -979,7 +979,7 @@ public final class MainActivity extends Activity {
     private boolean iptvScanManual;
     private String iptvScanStart="239.1.1.1",iptvScanEnd="239.1.1.254",iptvScanPort="1234",iptvScanWait="200";
     private int iptvScanShown,iptvAutoShown,iptvSearchSeq;
-    private boolean iptvSearchSettled;
+    private boolean iptvSearchSettled,iptvGroupsOpen;
     private void offerStatic(UsbDevice device,StaticProfile profile){
         String rev=revs.get(device.getDeviceName());
         boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
@@ -1702,16 +1702,14 @@ public final class MainActivity extends Activity {
         EditText wait=labeledField(form,"Время ожидания (мс)",iptvScanWait);
         boolean running=iptvScanRunning();
         start.setEnabled(!running);end.setEnabled(!running);port.setEnabled(!running);wait.setEnabled(!running);
-        Button startSearch=button(devices,"Запустить поиск",v->{
+        button(devices,IptvSearchView.actionLabel(running),v->{
+            if(iptvScanRunning()){stopIptvScan();scan();return;}
             iptvScanStart=start.getText().toString();
             iptvScanEnd=end.getText().toString();
             iptvScanPort=port.getText().toString();
             iptvScanWait=wait.getText().toString();
             askIptvScan();
         });
-        Button stopSearch=button(devices,"Остановить поиск",v->{stopIptvScan();scan();});
-        startSearch.setEnabled(!running);
-        stopSearch.setEnabled(running);
         iptvScanView=label(card(devices,surface),iptvScanJob==null?"Поиск ещё не запускался":iptvScanJob.report(System.currentTimeMillis()),14);
         iptvScanView.setLineSpacing(dp(3),1f);
         if(iptvScanJob!=null){
@@ -1720,57 +1718,71 @@ public final class MainActivity extends Activity {
             java.util.List<IptvScanHit> confirmed=new java.util.ArrayList<>();
             java.util.List<IptvScanHit> unknown=new java.util.ArrayList<>();
             for(IptvScanHit hit:hits)if(hit.mpeg)confirmed.add(hit);else unknown.add(hit);
-            label(devices,"Подтверждённые MPEG-TS",16).setTypeface(Typeface.DEFAULT_BOLD);
-            if(confirmed.isEmpty())label(devices,iptvScanJob.done?"Подтверждённых потоков нет":"Пока нет",14);
-            for(IptvScanHit hit:confirmed)scanHitRow(hit);
-            if(!confirmed.isEmpty() && iptvScanJob.done)
-                button(devices,"Добавить все найденные каналы",v->addScanHits(confirmed));
-            label(devices,"UDP без распознанного формата",16).setTypeface(Typeface.DEFAULT_BOLD);
-            if(unknown.isEmpty())label(devices,"Таких потоков нет",14);
-            for(IptvScanHit hit:unknown)scanHitRow(hit);
+            if(!confirmed.isEmpty()){
+                label(devices,"Подтверждённые MPEG-TS",16).setTypeface(Typeface.DEFAULT_BOLD);
+                for(IptvScanHit hit:confirmed)scanHitRow(hit);
+                if(iptvScanJob.done)
+                    button(devices,"Добавить все найденные каналы",v->addScanHits(confirmed));
+            }
+            if(!unknown.isEmpty()){
+                label(devices,"UDP без распознанного формата",16).setTypeface(Typeface.DEFAULT_BOLD);
+                for(IptvScanHit hit:unknown)scanHitRow(hit);
+            }
         }
     }
     private void fillAutoScan(){
         label(devices,"Экспериментальный поиск без ввода адресов. Сначала слушаются объявления сети, затем проверяются только известные адреса.",14);
         boolean running=iptvScanRunning();
-        Button startSearch=button(devices,"Начать поиск",v->askIptvAuto());
-        Button stopSearch=button(devices,"Остановить",v->{stopIptvScan();scan();});
-        startSearch.setEnabled(!running);
-        stopSearch.setEnabled(running);
+        button(devices,IptvSearchView.actionLabel(running),v->{
+            if(iptvScanRunning()){stopIptvScan();scan();return;}
+            askIptvAuto();
+        });
         iptvScanView=label(card(devices,surface),iptvAutoJob==null?"Поиск ещё не запускался":iptvAutoJob.report(System.currentTimeMillis()),14);
         iptvScanView.setLineSpacing(dp(3),1f);
         if(iptvAutoJob==null)return;
-        java.util.List<IptvAutoHit> streams=iptvAutoJob.streams();
-        iptvAutoShown=streams.size()+iptvAutoJob.groups().size()+iptvAutoJob.services().size();
-        label(devices,"Найденные IPTV-потоки",16).setTypeface(Typeface.DEFAULT_BOLD);
-        if(streams.isEmpty())label(devices,iptvAutoJob.done?IptvDiscover.empty():"Пока нет",14);
-        for(IptvAutoHit hit:streams){
-            LinearLayout box=card(devices,surface);
-            label(box,(hit.name.isEmpty()?hit.group:hit.name)+ " · "+hit.group+":"+hit.port,16).setTypeface(Typeface.DEFAULT_BOLD);
-            String rate=hit.bps>0?(hit.bps>=1_000_000?String.format(java.util.Locale.US,"%.1f Мбит/с",hit.bps/1_000_000f):(hit.bps/1000)+" кбит/с"):"битрейт ещё не измерен";
-            label(box,hit.format+" · "+rate+(hit.sourceIp.isEmpty()?"":" · источник "+hit.sourceIp),13);
-            label(box,"Источник: "+hit.origin,13);
-            if(hit.mpeg){
-                button(box,"Смотреть",v->playScanHit(hit.scanHit()));
-                button(box,"Добавить в плейлист",v->addScanHit(hit.scanHit()));
-            }
+        java.util.List<IptvAutoHit> streams=IptvSearchView.confirmedStreams(iptvAutoJob.streams());
+        java.util.List<IptvAutoHint> groups=IptvSearchView.unconfirmedGroups(iptvAutoJob.streams(),iptvAutoJob.groups());
+        java.util.List<IptvAutoService> services=iptvAutoJob.services();
+        iptvAutoShown=iptvAutoJob.streams().size()+iptvAutoJob.groups().size()+services.size();
+        if(!streams.isEmpty()){
+            label(devices,"Найденные IPTV-потоки",16).setTypeface(Typeface.DEFAULT_BOLD);
+            for(IptvAutoHit hit:streams)autoHitRow(hit);
         }
         if(!iptvAutoJob.confirmedHits().isEmpty() && iptvAutoJob.done)
             button(devices,"Добавить все найденные каналы",v->addScanHits(iptvAutoJob.confirmedHits()));
-        label(devices,"Обнаруженные multicast-группы",16).setTypeface(Typeface.DEFAULT_BOLD);
-        if(iptvAutoJob.groups().isEmpty())label(devices,"Пока нет",14);
-        for(IptvAutoHint hint:iptvAutoJob.groups())
-            label(devices,(hint.port>0?hint.group+":"+hint.port:hint.group)+" · "+hint.origin+" · не подтверждённый канал",13);
-        label(devices,"Плейлисты и сервисы",16).setTypeface(Typeface.DEFAULT_BOLD);
-        if(iptvAutoJob.services().isEmpty())label(devices,"Пока нет",14);
-        for(IptvAutoService service:iptvAutoJob.services()){
-            LinearLayout box=card(devices,surface);
-            label(box,service.name,16).setTypeface(Typeface.DEFAULT_BOLD);
-            label(box,(service.playlist?"Плейлист":"Сервис")+" · "+service.origin,13);
-            if(!service.url.isEmpty())label(box,service.url,13);
-            if(!service.group.isEmpty())label(box,service.group+(service.port>0?":"+service.port:""),13);
-            if(service.playlist && !service.url.isEmpty())
-                button(box,"Просмотреть и импортировать",v->askImportFoundPlaylist(service.url));
+        if(IptvSearchView.showGroups(groups)){
+            button(devices,IptvSearchView.groupsCaption(iptvGroupsOpen,groups.size()),v->{
+                iptvGroupsOpen=!iptvGroupsOpen;
+                scan();
+            });
+            if(iptvGroupsOpen){
+                for(IptvAutoHint hint:groups)
+                    label(devices,(hint.port>0?hint.group+":"+hint.port:hint.group)+" · "+hint.origin,13);
+            }
+        }
+        if(IptvSearchView.showServices(services)){
+            label(devices,"Плейлисты и сервисы",16).setTypeface(Typeface.DEFAULT_BOLD);
+            for(IptvAutoService service:services){
+                LinearLayout box=card(devices,surface);
+                label(box,service.name,16).setTypeface(Typeface.DEFAULT_BOLD);
+                label(box,(service.playlist?"Плейлист":"Сервис")+" · "+service.origin,13);
+                if(!service.url.isEmpty())label(box,service.url,13);
+                if(!service.group.isEmpty())label(box,service.group+(service.port>0?":"+service.port:""),13);
+                if(service.playlist && !service.url.isEmpty())
+                    button(box,"Просмотреть и импортировать",v->askImportFoundPlaylist(service.url));
+            }
+        }
+    }
+    private void autoHitRow(IptvAutoHit hit){
+        LinearLayout box=card(devices,surface);
+        label(box,IptvSearchView.streamTitle(hit),16).setTypeface(Typeface.DEFAULT_BOLD);
+        if(hit.name!=null && !hit.name.trim().isEmpty())
+            label(box,IptvSearchView.streamAddress(hit),13);
+        String rate=hit.bps>0?(hit.bps>=1_000_000?String.format(java.util.Locale.US,"%.1f Мбит/с",hit.bps/1_000_000f):(hit.bps/1000)+" кбит/с"):"битрейт ещё не измерен";
+        label(box,hit.format+" · "+rate+(hit.sourceIp.isEmpty()?"":" · "+hit.sourceIp)+" · "+hit.origin,13);
+        if(hit.mpeg){
+            button(box,"Смотреть",v->playScanHit(hit.scanHit()));
+            button(box,"Добавить в плейлист",v->addScanHit(hit.scanHit()));
         }
     }
     private void scanHitRow(IptvScanHit hit){
@@ -1809,6 +1821,7 @@ public final class MainActivity extends Activity {
         }
         iptvSearchSeq++;
         iptvSearchSettled=false;
+        iptvGroupsOpen=false;
         iptvScanJob=new IptvScanJob(range,System.currentTimeMillis());
         iptvScanJob.generation=iptvSearchSeq;
         iptvScanShown=0;
@@ -2166,6 +2179,7 @@ public final class MainActivity extends Activity {
     private void startIptvAuto(){
         iptvSearchSeq++;
         iptvSearchSettled=false;
+        iptvGroupsOpen=false;
         iptvAutoJob=new IptvAutoJob(System.currentTimeMillis());
         iptvAutoJob.generation=iptvSearchSeq;
         iptvAutoJob.planned.addAll(IptvAutoPlan.candidates(book(),

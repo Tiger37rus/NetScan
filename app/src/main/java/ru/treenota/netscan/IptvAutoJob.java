@@ -67,11 +67,11 @@ final class IptvAutoJob {
     String report(long nowMs){
         String text=stage+"\n"
             +"Прошло "+(elapsedMs(nowMs)/1000)+" с\n"
-            +"Подтверждённые потоки "+confirmed()+"\n"
-            +"Обнаруженные группы "+groups().size()+"\n"
+            +"Подтверждённые IPTV-потоки "+confirmed()+"\n"
+            +"Неподтверждённые multicast-группы "+IptvSearchView.unconfirmedGroups(streams(),groups()).size()+"\n"
             +"Плейлисты и сервисы "+services().size()+"\n";
         if(plannedCount>0)text+="Проверка известных адресов: "+checked+" из "+plannedCount+"\n";
-        if(done && confirmed()==0)text+=IptvDiscover.empty()+"\n";
+        if(IptvSearchView.showEmptyResult(done,confirmed()))text+=IptvDiscover.empty()+"\n";
         return text;
     }
 }
