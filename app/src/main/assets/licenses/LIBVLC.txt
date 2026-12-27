@@ -1,0 +1,10 @@
+NetScan uses LibVLC 3.7.8 from the official VideoLAN Android library
+org.videolan.android:libvlc-all.
+
+LibVLC is licensed under the GNU Lesser General Public License, version 2.1.
+License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+Sources: https://code.videolan.org/videolan/libvlcjni
+and https://code.videolan.org/videolan/vlc
+
+The library is used as a replaceable multimedia engine. NetScan does not
+copy the VLC application interface.

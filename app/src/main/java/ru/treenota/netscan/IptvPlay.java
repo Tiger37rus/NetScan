@@ -106,7 +106,7 @@ final class IptvPlay {
             +"Аудио выбранной программы "+(tableAudio.isEmpty()?"ещё не определено":tableAudio)+"\n"
             +"Видео выбрано плеером "+(playerVideo.isEmpty()?"ещё не выбрано":playerVideo)+"\n"
             +"Аудио выбрано плеером "+(playerAudio.isEmpty()?"ещё не выбрано":playerAudio)+"\n"
-            +"Аудиодорожки Media3 "+audioTracks+"\n"
+            +"Аудиодорожки LibVLC "+audioTracks+"\n"
             +"Выбор аудио "+audioChoice+"\n"
             +"Соотношение сторон "+(videoWidth>0?String.format(java.util.Locale.US,"%.3f",IptvAspect.displayRatio(videoWidth,videoHeight,pixelRatio)):"нет")+"\n"
             +"Разрешение "+resolution+"\n"

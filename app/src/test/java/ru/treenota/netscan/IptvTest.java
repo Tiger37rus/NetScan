@@ -257,6 +257,14 @@ public class IptvTest {
         assertEquals(0,pipe.droppedBytes%188);
         pipe.close();
         assertEquals(-1,pipe.read(out,0,188));
+        IptvPipe live=new IptvPipe();
+        live.open();
+        live.payload(burst,4);
+        IptvInput input=new IptvInput(live);
+        byte[] copied=new byte[188*7];
+        assertEquals(188*7,input.read(copied,0,copied.length));
+        live.close();
+        assertEquals(-1,input.read(copied,0,copied.length));
         IptvPlay play=new IptvPlay();
         play.start(0);
         play.receiving();
