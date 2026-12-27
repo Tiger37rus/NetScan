@@ -15,4 +15,19 @@ public class UiPolicyTest {
         assertTrue(UiPolicy.journalClearNeedsConfirm());
         assertTrue(UiPolicy.developerKeepsTools());
     }
+
+    @Test public void ordinaryUiHidesManualRefreshAndKeepsEngineerTools(){
+        assertFalse(UiPolicy.homeShowsAdapterDetails());
+        assertFalse(UiPolicy.homeShowsRefreshLink());
+        assertFalse(UiPolicy.settingsShowRefreshAdapters());
+        assertTrue(UiPolicy.engineerKeepsAdapterDetails());
+        assertTrue(UiPolicy.engineerKeepsRefreshLink());
+        assertTrue(UiPolicy.engineerKeepsRefreshAdapters());
+        assertTrue(UiPolicy.engineerHiddenByDefault());
+        assertFalse(UiPolicy.engineerAutoStartsTests());
+        assertFalse(UiPolicy.engineerLiftsCompatLimits());
+        assertFalse(CompatPolicy.longAllowed(CompatPolicy.Mode.DIAGNOSTIC));
+        assertTrue(CompatPolicy.allowed(CompatPolicy.Mode.DIAGNOSTIC,"AUTH"));
+        assertFalse(CompatPolicy.allowed(CompatPolicy.Mode.DIAGNOSTIC,"USB_RATE"));
+    }
 }

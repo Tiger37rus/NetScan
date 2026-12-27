@@ -65,7 +65,12 @@ public final class MainActivity extends Activity {
     private boolean registered;
     private int generation;
     private final java.util.Map<String,String> links = new java.util.HashMap<>();
-    private final java.util.Map<String,String> results = new java.util.HashMap<>();
+    private final ResultBoard board=new ResultBoard();
+    private final EngineerGate engineerGate=new EngineerGate();
+    private boolean engineerOn,engineerOpen;
+    private int originSection;
+    private TextView versionLine;
+    private Button engineerButton;
     private boolean dark;
     private int ink, accent, surface;
 
@@ -101,7 +106,7 @@ public final class MainActivity extends Activity {
                 }
             } else {
                 generation++;
-                lastPppDevice=null; configs.clear(); revs.clear(); macs.clear(); results.clear(); links.clear(); checkedAt.clear(); stale.clear();
+                lastPppDevice=null; configs.clear(); revs.clear(); macs.clear(); board.clearAll(); links.clear(); checkedAt.clear(); stale.clear();
                 if(activeRun!=null)activeRun.cancel();
                 boolean detached=UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action);
                 usbGone=detached;
@@ -201,11 +206,12 @@ public final class MainActivity extends Activity {
                 android.content.res.ColorStateList.valueOf(0x22478cf0),
                 panel(active?(dark?0xff203e55:0xffe6f1ff):Color.TRANSPARENT,16),null));
         }
-        heading.setText(section==0?"NetScan":section==1?"Подключение":TABS[section]);
-        net.setVisibility(section==1?View.VISIBLE:View.GONE);
-        tools.setVisibility(section==3?View.VISIBLE:View.GONE);
-        profiles.setVisibility(section==1?View.VISIBLE:View.GONE);
-        devices.setVisibility(section==3?View.GONE:View.VISIBLE);
+        heading.setText(engineerOpen?"Инженерное меню":section==0?"NetScan":section==1?"Подключение":TABS[section]);
+        net.setVisibility(!engineerOpen && section==1?View.VISIBLE:View.GONE);
+        tools.setVisibility(!engineerOpen && section==3?View.VISIBLE:View.GONE);
+        profiles.setVisibility(!engineerOpen && section==1?View.VISIBLE:View.GONE);
+        devices.setVisibility(engineerOpen || section!=3?View.VISIBLE:View.GONE);
+        if(engineerButton!=null)engineerButton.setVisibility(engineerOn && !engineerOpen?View.VISIBLE:View.GONE);
         scan();
         scroll.scrollTo(0,0);
     }
@@ -291,11 +297,15 @@ public final class MainActivity extends Activity {
         action(profiles,"PPPoE",true,v->new PppoeProfiles(this,null).show());
         tools=card(root,surface);
         label(tools,"NetScan",20);
-        label(tools,BuildConfig.VERSION_NAME+"  ·  Сборка "+BuildConfig.VERSION_CODE,14).setTextColor(accent);
+        versionLine=label(tools,BuildConfig.VERSION_NAME+"  ·  Сборка "+BuildConfig.VERSION_CODE,14);
+        versionLine.setTextColor(accent);
+        versionLine.setOnClickListener(v->tapEngineer());
         action(tools,"Проверить обновления",true,v -> Updates.check(this,(Button)v));
         TextView book=label(tools,OperatorBook.current.status(),14);
         action(tools,"Синхронизировать базу операторов",true,v->OperatorSync.refresh(this,(Button)v,book));
-        action(tools,"Обновить список адаптеров",true,v->{select(0);});
+        engineerButton=button(tools,"Инженерное меню",v->openEngineer());
+        engineerOn=getSharedPreferences(EngineerGate.PREFS,0).getBoolean(EngineerGate.KEY,false);
+        engineerButton.setVisibility(engineerOn?View.VISIBLE:View.GONE);
         Button toggle=button(tools,"Журнал диагностики  ▾",null);
         toggle.setBackgroundColor(Color.TRANSPARENT);
         LinearLayout details=new LinearLayout(this);
@@ -321,18 +331,8 @@ public final class MainActivity extends Activity {
         journal = label(details,"",13);
         journal.setTypeface(Typeface.MONOSPACE);
         journal.setTextIsSelectable(true);
-        label(tools,"Инструменты разработчика",19);
-        label(tools,"Технические проверки не запускаются сами. Используйте их только при исследовании адаптера.",13);
-        action(tools,"Сохранить журнал",true,v -> exportJournal(false));
-        action(tools,"Копировать последнее испытание",true,v -> copyLastTrial());
-        action(tools,"Обновить список USB",true,v -> {
-            log("Список USB · устройств "+(usb==null?0:usb.getDeviceList().size())
-                +" · "+SystemClock.elapsedRealtime()+" мс");
-            scan();
-        });
         dev=new LinearLayout(this);
         dev.setOrientation(LinearLayout.VERTICAL);
-        tools.addView(dev);
         history = new UsbJournal(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
                 Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT,
                 state == null ? null : state.getString("usbLog"));
@@ -507,15 +507,17 @@ public final class MainActivity extends Activity {
     private void markResult(String key){
         TextView heading=resultLabels.get(key);
         if(heading==null)return;
-        boolean old=stale.contains(key);
-        heading.setText(getString(old ? R.string.link_changed_at : R.string.test_at,checkedAt.getOrDefault(key,"")));
+        int pane=engineerOpen?ResultBoard.ENGINEER:section;
+        boolean old=stale.contains(key) || board.stale(pane,key);
+        heading.setText(getString(old ? R.string.link_changed_at : R.string.test_at,board.time(pane,key)));
         heading.setTextColor(old?(dark?0xffffc277:0xff904700):accent);
     }
 
     private void updateLink(String key,String status){
         String previous=links.put(key,status);
-        if(previous!=null && !previous.equals(status) && results.containsKey(key)){
+        if(previous!=null && !previous.equals(status)){
             stale.add(key);
+            board.markStale(key);
             markResult(key);
         }
         showLink(key);
@@ -552,23 +554,36 @@ public final class MainActivity extends Activity {
                 IO.execute(()->{
                     StringBuilder link=new StringBuilder();
                     int[] config={-1};
+                    String[] rev={null};
+                    String[] mac={null};
                     try { UsbDeviceConnection c=usb.openDevice(d);
                         if(c!=null)try{
                             byte[] raw=c.getRawDescriptors();
+                            rev[0]=Probe.revision(raw,d.getVendorId(),d.getProductId());
                             config[0]=queryByte(c,0x80,8,0);
-                            link.append(AdapterLink.read(id(d),Probe.revision(raw,d.getVendorId(),d.getProductId()),
+                            link.append(AdapterLink.read(id(d),rev[0],
                                     config[0],config[0]==2 && EcmTrial.union(raw),
                                     (t,r,v,i,b,m)->c.controlTransfer(t,r,v,i,b,b.length,m),new StringBuilder()));
+                            if("0200".equals(rev[0]) && config[0]==1){
+                                byte[] rawMac=AsixPort.readMac(c);
+                                if(rawMac!=null)mac[0]=AsixPort.macText(rawMac);
+                            }
                         }finally{c.close();}
                     }catch(RuntimeException ignored){}
                     runOnUiThread(()->{
                         readingLink=false;
                         if(!polling || busy || generation!=token || !present(d))return;
+                        boolean changed=false;
+                        if(rev[0]!=null && !rev[0].equals(revs.get(key))){revs.put(key,rev[0]);changed=true;}
+                        if(mac[0]!=null && !mac[0].equals(macs.get(key))){macs.put(key,mac[0]);changed=true;}
                         if(config[0]>0)configuration(key,config[0]);
                         String current=link.length()==0?"Скорость недоступна":link.toString();
+                        if(!LinkSight.physicalUp(current) && !LinkSight.physicalDown(current) && current.equals("Скорость недоступна"))
+                            current="Проверяем линк…";
                         String previous=links.get(key);
                         if(!current.equals(previous))log(id(d)+" · "+current);
                         updateLink(key,current);
+                        if(changed)scan();
                     });
                 });
                 break;
@@ -782,7 +797,6 @@ public final class MainActivity extends Activity {
         progressText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if(earlyResult!=null && !earlyResult.isEmpty())label(box,earlyResult,14);
         if(busy){
-            button(box,"Сохранить журнал",v->exportJournal(false));
             button(box,"Поделиться журналом",v->exportJournal(true));
         }
         if(activeRun!=null){
@@ -829,7 +843,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showResult(LinearLayout box, String key){
-        String info=results.get(key);
+        int pane=engineerOpen?ResultBoard.ENGINEER:section;
+        String info=board.visible(pane,key);
         if(info==null || info.endsWith("Сведения получены."))return;
         info=info.replaceFirst("^Конфигурация USB [0-9]+[.] ","").replace(" Режим 0 восстановлен.","");
         View line=new View(this);
@@ -837,8 +852,29 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));
         lp.topMargin=dp(15);
         box.addView(line,lp);
-        resultLabels.put(key,label(box,"",13));
+        LinearLayout head=new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        box.addView(head,new LinearLayout.LayoutParams(-1,-2));
+        TextView stamp=label(head,"",13);
+        stamp.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        resultLabels.put(key,stamp);
         markResult(key);
+        Button close=new Button(this);
+        close.setAllCaps(false);
+        close.setText("✕");
+        close.setTextSize(18);
+        close.setMinWidth(dp(48));
+        close.setMinHeight(dp(48));
+        close.setPadding(dp(8),dp(4),dp(8),dp(4));
+        close.setTextColor(ink);
+        close.setBackgroundColor(Color.TRANSPARENT);
+        close.setContentDescription("Закрыть результат");
+        close.setOnClickListener(v->{
+            board.close(pane,key);
+            scan();
+        });
+        head.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));
         if(info.startsWith("Локальная сеть")){
             showLanResult(box,info);
             return;
@@ -893,46 +929,105 @@ public final class MainActivity extends Activity {
     }
 
     private void fillDev(){
-        if(dev==null)return;
-        dev.removeAllViews();
-        if(usb==null)return;
-        for(UsbDevice d:usb.getDeviceList().values()){
-            if(Probe.family(d.getVendorId(),d.getProductId())==null)continue;
-            boolean granted=usb.hasPermission(d);
-            String key=d.getDeviceName();
-            boolean rtl=granted && id(d).equals("0BDA:8153") && configs.getOrDefault(key,0)==2;
-            boolean asix=granted && id(d).equals("0B95:1790") && "0200".equals(revs.get(key)) && configs.getOrDefault(key,0)==1;
-            boolean asixClassic=granted && id(d).equals("0B95:1790") && "0100".equals(revs.get(key));
-            boolean diagnostic=compat(d,revs.get(key))==CompatPolicy.Mode.DIAGNOSTIC;
-            boolean direct=rtl||asix;
-            label(dev,id(d)+" · "+Probe.family(d.getVendorId(),d.getProductId()),14);
-            if(!granted)continue;
-            action(dev,"Проверить линию с арендой",direct && !diagnostic,v->lineDialog(d));
-            action(dev,"Проверить PPPoE",direct,v->pppoeTest(d,""));
-            if(asix){
-                action(dev,"Состояние без захвата",true,v->read(d,Task.ASIX_STATE));
-                action(dev,"Захват без записи",true,v->asixDiag(d,Task.ASIX_CLAIM));
-                action(dev,"Восстановление PHY",true,v->asixDiag(d,Task.ASIX_RECOVER));
-                action(dev,"Кадры после восстановления",true,v->asixDiag(d,Task.ASIX_FRAMES));
-                if(!diagnostic){
-                    action(dev,"Проверка DHCP без VPN",true,v->read(d,Task.LAN_CHECK));
-                    action(dev,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
+        LinearLayout usbBox=card(devices,surface);
+        label(usbBox,"USB и адаптеры",18);
+        action(usbBox,"Обновить список USB-адаптеров",true,v->{
+            log("Список USB · устройств "+(usb==null?0:usb.getDeviceList().size())
+                +" · "+SystemClock.elapsedRealtime()+" мс");
+            scan();
+        });
+        LinearLayout linkBox=null,netBox=null,expBox=null;
+        if(usb!=null){
+            for(UsbDevice d:usb.getDeviceList().values()){
+                if(Probe.family(d.getVendorId(),d.getProductId())==null)continue;
+                boolean granted=usb.hasPermission(d);
+                String key=d.getDeviceName();
+                boolean rtl=granted && id(d).equals("0BDA:8153") && configs.getOrDefault(key,0)==2;
+                boolean asix=granted && id(d).equals("0B95:1790") && "0200".equals(revs.get(key)) && configs.getOrDefault(key,0)==1;
+                boolean asixClassic=granted && id(d).equals("0B95:1790") && "0100".equals(revs.get(key));
+                boolean diagnostic=compat(d,revs.get(key))==CompatPolicy.Mode.DIAGNOSTIC;
+                boolean direct=rtl||asix;
+                if(linkBox==null){linkBox=card(devices,surface);label(linkBox,"Физический линк и PHY",18);}
+                label(linkBox,id(d)+" · "+Probe.family(d.getVendorId(),d.getProductId()),14);
+                action(linkBox,"Сведения об адаптере",true,v->request(d));
+                if(granted)action(linkBox,"Обновить линк",true,v->read(d,Task.INFO));
+                if(!granted)continue;
+                if(asix){
+                    action(linkBox,"Состояние без захвата",true,v->read(d,Task.ASIX_STATE));
+                    action(linkBox,"Захват без записи",true,v->asixDiag(d,Task.ASIX_CLAIM));
+                    action(linkBox,"Восстановление PHY",true,v->asixDiag(d,Task.ASIX_RECOVER));
+                    action(linkBox,"Кадры после восстановления",true,v->asixDiag(d,Task.ASIX_FRAMES));
                 }
-                action(dev,"Наблюдение USB 5 минут",true,v->watchUsb(d));
+                action(linkBox,"Проверить каналы данных",true,v->confirmChannels(d));
+                if(netBox==null){netBox=card(devices,surface);label(netBox,"Сетевые испытания",18);}
+                action(netBox,"Проверить линию с арендой",direct && !diagnostic,v->lineDialog(d));
+                action(netBox,"Проверить PPPoE",direct,v->pppoeTest(d,""));
+                if(asix && !diagnostic){
+                    action(netBox,"Проверка DHCP без VPN",true,v->read(d,Task.LAN_CHECK));
+                    action(netBox,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
+                }
+                if(asix)action(netBox,"Наблюдение USB 5 минут",true,v->watchUsb(d));
+                if(rtl)action(netBox,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
+                action(netBox,"Проверить обмен с ПК",rtl,v -> new AlertDialog.Builder(this)
+                    .setTitle("Проверить переключение USB?")
+                    .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
+                    .setNeutralButton("Только режим",(dialog,n)->read(d,Task.MODE))
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Проверить",(dialog,n)->read(d,Task.PC)).show());
+                if(asix || asixClassic){
+                    if(expBox==null){expBox=card(devices,surface);label(expBox,"Экспериментальные режимы",18);}
+                    if(asix)action(expBox,rxChoice.label(),true,v->{rxChoice.tap();scan();});
+                    if(asixClassic){
+                        action(expBox,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
+                        if(experimental)action(expBox,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
+                    }
+                }
+                showResult(linkBox,key);
             }
-            if(asixClassic){
-                action(dev,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
-                if(experimental)action(dev,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
-            }
-            if(rtl)action(dev,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
-            action(dev,"Проверить каналы данных",true,v->confirmChannels(d));
-            action(dev,"Проверить обмен с ПК",rtl,v -> new AlertDialog.Builder(this)
-                .setTitle("Проверить переключение USB?")
-                .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
-                .setNeutralButton("Только режим",(dialog,n)->read(d,Task.MODE))
-                .setNegativeButton("Отмена",null)
-                .setPositiveButton("Проверить",(dialog,n)->read(d,Task.PC)).show());
         }
+        LinearLayout journalBox=card(devices,surface);
+        label(journalBox,"Журнал и технические данные",18);
+        action(journalBox,"Сохранить журнал",true,v->exportJournal(false));
+        action(journalBox,"Копировать последнее испытание",true,v->copyLastTrial());
+        action(devices,"Назад к настройкам",true,v->closeEngineer());
+        action(devices,"Выключить инженерное меню",true,v->disableEngineer());
+        if(busy || pending!=null)showProgress();
+    }
+
+    private void tapEngineer(){
+        if(engineerOn)return;
+        String message=engineerGate.tap(SystemClock.elapsedRealtime());
+        if(message.isEmpty())return;
+        Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+        if(EngineerGate.enabledAfterTap(message)){
+            engineerOn=true;
+            getSharedPreferences(EngineerGate.PREFS,0).edit().putBoolean(EngineerGate.KEY,true).apply();
+            select(3);
+        }
+    }
+
+    private void openEngineer(){
+        if(!engineerOn)return;
+        engineerOpen=true;
+        select(3);
+    }
+
+    private void closeEngineer(){
+        engineerOpen=false;
+        select(3);
+    }
+
+    private void disableEngineer(){
+        engineerOpen=false;
+        engineerOn=false;
+        engineerGate.reset();
+        getSharedPreferences(EngineerGate.PREFS,0).edit().putBoolean(EngineerGate.KEY,false).apply();
+        select(3);
+    }
+
+    @Override public void onBackPressed(){
+        if(engineerOpen){closeEngineer();return;}
+        super.onBackPressed();
     }
 
     private void showOffer(LinearLayout box,String info){
@@ -1043,7 +1138,10 @@ public final class MainActivity extends Activity {
         indicators.clear();
         resultLabels.clear();
         devices.removeAllViews();
-        fillDev();
+        if(engineerOpen){
+            fillDev();
+            return;
+        }
         if (usb == null) { label(devices,"USB Host недоступен",16); return; }
         if (LinkHub.keepsActivity()) {
             showLink();
@@ -1054,10 +1152,14 @@ public final class MainActivity extends Activity {
             showLink();
         }
         if (busy || pending != null) {
-            showProgress();
-            return;
+            if(pending!=null || engineerOpen || section==originSection){
+                showProgress();
+                return;
+            }
+        }else progressText=null;
+        if(busy || pending!=null){
+            progressText=null;
         }
-        progressText=null;
         for (UsbDevice d : usb.getDeviceList().values()) {
             String name = Probe.family(d.getVendorId(),d.getProductId());
             LinearLayout box=card(devices,surface);
@@ -1103,19 +1205,19 @@ public final class MainActivity extends Activity {
                 indicators.put(key,new TextView[]{speed,mode,lamp});
                 showLink(key);
             }else label(box,name.replace(" (образец B)",""),20);
-            if(section==0 && granted)action(box,"Обновить линк",true,v->read(d,Task.INFO));
             if(!granted)primary(box,"Разрешить доступ по USB",v->request(d));
             boolean system=monitor!=null && monitor.connected();
-            String reason=!granted?"Разрешите доступ к адаптеру.":nativeMode?
-                (system?"Сетью управляет Android. Параметры доступны в разделе «Сеть».":"Android пока не сообщил о сети Ethernet."):
+            String reason=!granted?AdapterSight.text(AdapterSight.State.NEED_PERMISSION):nativeMode?
+                (system?"Сетью управляет Android. Параметры доступны в разделе «Сеть».":"Системный Ethernet Android отсутствует."):
                 "Для прямого доступа нужен совместимый режим адаптера.";
+            if(granted)label(box,"Режим · "+CompatPolicy.title(compat),14);
             if(granted && diagnostic){
                 label(box,"Диагностический режим",15).setTextColor(accent);
                 label(box,"Ограниченная совместимость с устройством",13);
-            }else if(granted && (asix || rtl || asixClassic))
-                label(box,"Режим · "+CompatPolicy.title(compat),14);
+            }
+            if(granted && !LinkSight.physicalUp(links.get(key)) && LinkSight.physicalDown(links.get(key)))
+                label(box,AdapterSight.text(AdapterSight.State.NO_LINK),13);
             if(section==0){
-                action(box,"Сведения об адаптере",true,v->request(d));
                 if(!direct)label(box,reason,14);
                 if(direct && !diagnostic)primary(box,"Подключиться",v->select(1));
                 else if(!diagnostic)primary(box,"Открыть подключение",v->select(1));
@@ -1150,11 +1252,10 @@ public final class MainActivity extends Activity {
                 if(section!=1)primary(empty,"Параметры сети",v->select(1));
                 return;
             }
-            label(empty,usbGone?UsbSight.text(UsbSight.State.DETACHED):"Подключите адаптер",21);
+            label(empty,usbGone?AdapterSight.text(AdapterSight.State.USB_UNAVAILABLE):AdapterSight.text(AdapterSight.State.USB_ABSENT),21);
             label(empty,usbGone
                 ?"Адаптер пропал из списка USB. Если кабель LAN был отключён, а USB оставался вставлен, это исчезновение устройства, а не только потеря линка."
                 :"Вставьте USB-адаптер Ethernet в устройство и подключите сетевой кабель.",15);
-            button(empty,"Обновить список",v->scan());
         }
     }
 
@@ -1205,6 +1306,7 @@ public final class MainActivity extends Activity {
             if(login!=null)login.clear();
             return;
         }
+        originSection=ResultBoard.origin(task.name(),engineerOpen);
         log(id(d)+" · "+task.title);
         CableRun.Mode mode=task==Task.ONLINE?CableRun.Mode.ONLINE:
                 task==Task.AUTH?CableRun.Mode.AUTH:
@@ -1286,8 +1388,8 @@ public final class MainActivity extends Activity {
                     if(task!=Task.INFO || verdict.length()==0 || detail.contains("Ошибка")){
                         stale.remove(d.getDeviceName());
                         checkedAt.put(d.getDeviceName(),time());
-                        results.put(d.getDeviceName(), verdict.length()==0 || detail.contains("Ошибка")
-                                ? UsbOutcome.describe(detail,task!=Task.INFO) : verdict.toString());
+                        board.put(originSection,d.getDeviceName(), verdict.length()==0 || detail.contains("Ошибка")
+                                ? UsbOutcome.describe(detail,task!=Task.INFO) : verdict.toString(),time());
                     }
                     log(detail);
                     if(task==Task.LAN_CHECK || task==Task.USB_RATE)log(JournalExport.header(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,
@@ -1658,10 +1760,10 @@ public final class MainActivity extends Activity {
         }
     }
     private void applyRxChoice(){
-        LinkHub.xferMode=AsixXferMode.SYNC;
-        LinkHub.asyncRx=false;
-        LinkHub.rxSlots=AsixRxDepth.DEFAULT;
-        LinkHub.rxRecover=false;
+        LinkHub.xferMode=rxChoice.mode;
+        LinkHub.asyncRx=rxChoice.async;
+        LinkHub.rxSlots=rxChoice.depth;
+        LinkHub.rxRecover=rxChoice.recover;
     }
     private CompatPolicy.Mode compat(UsbDevice d,String rev){
         boolean system=monitor!=null && monitor.connected();
