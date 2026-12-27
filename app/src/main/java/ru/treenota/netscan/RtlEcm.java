@@ -92,6 +92,16 @@ final class RtlEcm implements AutoCloseable {
             if(claimed)connection.releaseInterface(management);
         }
     }
+    void filterMulticast(){
+        boolean claimed=false;
+        try{
+            claimed=management!=null && connection.claimInterface(management,false);
+            if(claimed)connection.controlTransfer(0x21,0x43,0x0e,0,null,0,600);
+        }catch(RuntimeException ignored){
+        }finally{
+            if(claimed)connection.releaseInterface(management);
+        }
+    }
     public void close(){
         try{connection.close();}catch(RuntimeException ignored){}
     }

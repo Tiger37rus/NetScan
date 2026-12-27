@@ -61,6 +61,7 @@ final class StaticSession {
                 }else if(!profile.hasGateway())run.recovering=false;
                 if(run.cancelled() || LinkHub.haltIo)break;
                 pump(path,now);
+                IptvAttach.pump(run,output,mac,profile.local,clock);
                 int wait=run.tunnel!=null && run.tunnel.ready()?40:200;
                 int n=input.read(buffer,wait);
                 if(n<=0){maybeStats(path,now);continue;}
@@ -77,6 +78,7 @@ final class StaticSession {
         }catch(RuntimeException e){
             return "Сеанс статического IP прерван при обмене по USB.";
         }finally{
+            IptvAttach.halt(run);
             run.waitLink=false;run.recovering=false;
             run.stage(card(path)+"\n"+path.stats());
             LinkHub.note(path.stats());
@@ -112,6 +114,7 @@ final class StaticSession {
             if(run.tunnel!=null && run.tunnel.ready() && !run.waitLink){run.tunnel.write(ip,ip.length);path.delivered();}
         }
         if(profile.hasGateway() && path.cached(profile.gateway,now)!=null)gatewaySeen=true;
+        IptvAttach.frame(run,buffer,n,now);
     }
     private void drain(LanPath path){
         if(run.tunnel==null || !run.tunnel.ready())return;

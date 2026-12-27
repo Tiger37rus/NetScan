@@ -77,7 +77,9 @@ public class IptvTest {
     @Test public void igmpPacketsAndQueries(){
         byte[] report=Igmp.v2(local,group,false);
         assertEquals(Igmp.V2_REPORT,Igmp.type(report,report.length));
-        assertEquals(65535,Dhcp.sum(report,20,8,0));
+        assertEquals(0x46,report[0]&255);
+        assertEquals(0x94,report[20]&255);
+        assertEquals(65535,Dhcp.sum(report,24,8,0));
         assertArrayEquals(group,Arrays.copyOfRange(report,16,20));
         byte[] leave=Igmp.v2(local,group,true);
         assertEquals(Igmp.LEAVE,Igmp.type(leave,leave.length));
@@ -89,6 +91,7 @@ public class IptvTest {
         assertTrue(Igmp.asks(query,query.length,group));
         assertTrue(Igmp.asks(query(new byte[4]),query(new byte[4]).length,group));
         assertEquals("IGMPv2",Igmp.version(Igmp.V2_REPORT));
+        assertEquals("IGMPv2",Igmp.queryVersion(query,query.length));
     }
 
     @Test public void meterCountsUdpRtpAndMpegWithoutInventingLoss(){
@@ -120,6 +123,57 @@ public class IptvTest {
         assertEquals(IptvMeter.State.INTERRUPTED,wait.state);
         wait.tick(12_300_000_000L,false,true,true);
         assertEquals(IptvMeter.State.STOPPED,wait.state);
+    }
+
+    @Test public void activeStaticSessionCarriesIptvWithoutSecondReader(){
+        StaticProfile profile=new StaticProfile("Тест","192.168.1.20;255.255.255.0;;;");
+        CableRun run=new CableRun(CableRun.Mode.STATIC,s->{},profile);
+        run.iptv=udp();
+        java.util.List<byte[]> sent=new java.util.ArrayList<>();
+        int[] reads={0};
+        long[] time={1_000_000_000L};
+        StaticSession session=new StaticSession((b,t)->{
+            time[0]+=Math.max(1,t)*1_000_000L;
+            if(++reads[0]==50){
+                byte[] frame=eth(group,udpIp(group,1234,source,new byte[]{1}));
+                System.arraycopy(frame,0,b,0,frame.length);
+                return frame.length;
+            }
+            if(reads[0]>55)run.cancel();
+            return -1;
+        },q->{sent.add(q.clone());return q.length;},run,profile,mac,()->time[0]);
+        session.open(new byte[2048]);
+        assertTrue(sent.stream().anyMatch(f->f.length>30 && Igmp.type(Arrays.copyOfRange(f,14,f.length),f.length-14)==Igmp.V2_REPORT));
+        assertTrue(sent.stream().anyMatch(f->f.length>30 && Igmp.type(Arrays.copyOfRange(f,14,f.length),f.length-14)==Igmp.LEAVE));
+        assertTrue(run.iptvReport.contains("Пакетов"));
+        assertFalse(sent.stream().anyMatch(f->f.length>36 && Dhcp.word(f,36)==67));
+    }
+
+    @Test public void standaloneStaticIptvDoesNotUseDhcpOrVpn(){
+        StaticProfile profile=new StaticProfile("Тест","192.168.1.20;255.255.255.0;;;");
+        CableRun run=new CableRun(CableRun.Mode.IPTV,s->{},profile);
+        run.iptv=udp();
+        List<byte[]> sent=new ArrayList<>();
+        int[] reads={0};
+        long[] time={0};
+        IptvSession session=new IptvSession((b,t)->{
+            time[0]+=Math.max(1,t)*1_000_000L;
+            if(++reads[0]==3){
+                byte[] frame=eth(group,udpIp(group,1234,source,new byte[]{1}));
+                System.arraycopy(frame,0,b,0,frame.length);
+                return frame.length;
+            }
+            if(reads[0]>6)run.cancel();
+            return -1;
+        },q->{sent.add(q.clone());return q.length;},run,mac,profile.local,()->time[0]);
+        String result=session.open(new byte[2048]);
+        assertTrue(result.contains("Пакетов"));
+        assertFalse(result.contains("VPN"));
+        assertTrue(sent.stream().anyMatch(f->Igmp.type(ipOf(f),ipOf(f).length)==Igmp.V2_REPORT));
+        assertTrue(sent.stream().anyMatch(f->Igmp.type(ipOf(f),ipOf(f).length)==Igmp.LEAVE));
+        assertFalse(sent.stream().anyMatch(f->f.length>36 && Dhcp.word(f,36)==67));
+        assertEquals(0x46,ipOf(sent.get(0))[0]&255);
+        assertEquals(0x94,ipOf(sent.get(0))[20]&255);
     }
 
     @Test public void sessionJoinsReceivesSwitchesAndLeaves(){
@@ -217,6 +271,10 @@ public class IptvTest {
         assertTrue(result,result.contains("Ожидание потока") || result.contains("Поток остановлен") || result.contains("239.10.10.1"));
         assertFalse(result.contains("VPN"));
         assertTrue(packets.stream().anyMatch(q->q.length>284 && q[284]==7));
+        assertTrue(LinkHub.lastJournal.contains("аренда DHCP получена"));
+        assertTrue(LinkHub.lastJournal.contains("аренда удерживается до остановки проверки"));
+        assertTrue(LinkHub.lastJournal.contains("DHCPRELEASE после остановки проверки"));
+        assertTrue(LinkHub.lastJournal.contains("не подтверждает приём подписки"));
     }
 
     private byte[] reply(byte[] request){

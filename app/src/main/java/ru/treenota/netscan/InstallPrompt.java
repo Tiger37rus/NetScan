@@ -56,7 +56,8 @@ final class InstallPrompt {
             } else if (returning) {
                 fallback(a);
             } else {
-                prompt = new AlertDialog.Builder(a)
+                boolean night=(a.getResources().getConfiguration().uiMode & 48)==32;
+                prompt = new AlertDialog.Builder(a,night?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert)
                         .setTitle("Обновление скачано")
                         .setMessage("Для установки разрешите NetScan устанавливать приложения из этого источника. Затем вернитесь в NetScan.")
                         .setPositiveButton("Открыть настройки",(dialog,which)->{

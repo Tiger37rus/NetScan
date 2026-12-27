@@ -228,6 +228,9 @@ public final class MainActivity extends Activity {
             panel(dark?0xff1d3143:0xfff3f7fc,12),null));
         if(enabled)b.setCompoundDrawables(null,null,icon(5,accent,16),null);
     }
+    private AlertDialog.Builder dialog(){
+        return new AlertDialog.Builder(this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
     private Button primary(LinearLayout parent,String title,View.OnClickListener click){
         Button b=button(parent,title,click);
         b.setTextColor(Color.WHITE);
@@ -238,6 +241,8 @@ public final class MainActivity extends Activity {
     }
 
     protected void onCreate(Bundle state) {
+        boolean night=(getResources().getConfiguration().uiMode & 48)==32;
+        setTheme(night?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
         OperatorSync.load(this);
         scroll = new ScrollView(this);
@@ -290,7 +295,7 @@ public final class MainActivity extends Activity {
             for(String line:monitor.operatorInfo().split("\n"))
                 if(!OperatorBadge.render(content,line,dark,true))label(content,line,15);
             pane.addView(content);
-            new AlertDialog.Builder(this).setTitle("Оператор Ethernet").setView(pane)
+            dialog().setTitle("Оператор Ethernet").setView(pane)
                 .setPositiveButton("Закрыть",null).show();
         });
         profiles=card(root,surface);
@@ -324,7 +329,7 @@ public final class MainActivity extends Activity {
         details.addView(journalActions);
         Button share=button(journalActions,"Поделиться",v -> exportJournal(true));
         share.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        Button clear=button(journalActions,"Очистить",v -> new AlertDialog.Builder(this)
+        Button clear=button(journalActions,"Очистить",v -> dialog()
             .setTitle("Очистить журнал?")
             .setMessage("Будут удалены записи на этом телефоне. Пароли туда не записываются.")
             .setNegativeButton("Отмена",null)
@@ -425,6 +430,7 @@ public final class MainActivity extends Activity {
             if(liveTitle!=null)liveTitle.setText(nowState.title().replace("NetScan · ",""));
             if(liveState!=null)liveState.setText(nowState.detail(System.currentTimeMillis()));
             if(nowState.phase!=shownPhase){shownPhase=nowState.phase;scan();}
+            else if(iptvOpen && LinkHub.run!=null && (LinkHub.run.iptvLive || LinkHub.run.iptv!=null && LinkHub.keepsActivity()))scan();
         }
     };
     private final java.util.function.Consumer<LinkState> linkListener=state->runOnUiThread(()->{
@@ -604,7 +610,7 @@ public final class MainActivity extends Activity {
         }
     };
     private void lineDialog(UsbDevice d){
-        new AlertDialog.Builder(this).setTitle("Проверить линию?")
+        dialog().setTitle("Проверить линию?")
             .setMessage("Подключите кабель своего роутера. NetScan запросит временный адрес, проверит шлюз по ARP и отправит три Ping. Используется MAC адаптера, если он доступен.\n\nОбычно это занимает 10–30 секунд. В конце приложение попробует вернуть адрес. При обрыве аренда может остаться до истечения срока.")
             .setNegativeButton("Отмена",null)
             .setPositiveButton("Начать",(dialog,n)->read(d,Task.LINE)).show();
@@ -615,7 +621,7 @@ public final class MainActivity extends Activity {
             read(device,Task.PPPOE,null,service);
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Проверка PPPoE")
+        dialog().setTitle("Проверка PPPoE")
             .setMessage("«Линия» проверит ответ концентратора. «Тест сеанса» откроет сеанс, проверит согласование LCP и запросит завершение. Используйте на свободной линии. Логин и пароль не передаются.")
             .setNeutralButton("Отмена",null)
             .setNegativeButton("Линия",(d,i)->read(device,Task.PPPOE,null,service))
@@ -634,7 +640,7 @@ public final class MainActivity extends Activity {
         String ac=pref.length>0?pref[0].trim():"";
         String mac=pref.length>1?pref[1].trim():"";
         String preferred=ac.isEmpty()?"Предпочтительный не задан":"Предпочтительный · "+ac+(mac.isEmpty()?"":" · "+mac);
-        new AlertDialog.Builder(this).setTitle("Выбор концентратора")
+        dialog().setTitle("Выбор концентратора")
             .setItems(new String[]{"Автоматически · первый ответивший",preferred,"Выбрать из списка"},(d,i)->{
                 if(i==2){manualDevice=device;manualService=service;manualLogin=login;read(device,Task.PPPOE,null,service);return;}
                 if(i==1 && ac.isEmpty()){
@@ -660,7 +666,7 @@ public final class MainActivity extends Activity {
             PppoeDiscovery.Seen seen=found.get(i);
             rows[i]=(seen.name.isEmpty()?seen.rawName:seen.name)+" · "+seen.mac;
         }
-        new AlertDialog.Builder(this).setTitle("Выберите концентратор")
+        dialog().setTitle("Выберите концентратор")
             .setItems(rows,(d,i)->{
                 PppoeDiscovery.Seen seen=found.get(i);
                 startPpp(device,service,login,new PppTarget(PppTarget.Mode.MANUAL,
@@ -683,7 +689,7 @@ public final class MainActivity extends Activity {
     private void offerInternet(UsbDevice device,String service,PppLogin login,PppTarget target){
         linkDevice=device;linkService=service;linkLogin=login;linkTarget=target;
         linkProfile=target==null||target.ac.isEmpty()?"PPPoE":target.ac;
-        new AlertDialog.Builder(this).setTitle("Интернет через NetScan")
+        dialog().setTitle("Интернет через NetScan")
             .setMessage("Можно направить интернет телефона через это PPPoE-подключение. Android попросит разрешение VPN. Без него сеанс останется только внутри NetScan. Wi-Fi и мобильный интернет не должны подменять проверку.")
             .setPositiveButton("Включить интернет",(d,i)->prepareVpn())
             .setNegativeButton("Только сеанс",(d,i)->startLink(false))
@@ -782,13 +788,13 @@ public final class MainActivity extends Activity {
         boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
         boolean system=monitor!=null && monitor.connected();
         if(classic && system && !LinkHub.forceAutonomous){
-            new AlertDialog.Builder(this).setTitle("Штатное подключение")
+            dialog().setTitle("Штатное подключение")
                 .setMessage("Android уже обслуживает Ethernet. Автономный статический IP для этого адаптера доступен только через инженерный режим.")
                 .setPositiveButton("Понятно",null).show();
             return;
         }
         if(classic && system){
-            new AlertDialog.Builder(this).setTitle("Принудительный автономный режим")
+            dialog().setTitle("Принудительный автономный режим")
                 .setMessage("Штатный Ethernet будет временно отключён, пока NetScan держит адаптер. После отключения управление должно вернуться Android. Если сеть не появится, переподключите адаптер.")
                 .setNegativeButton("Отмена",null)
                 .setPositiveButton("Продолжить",(v,i)->askStaticVpn(device,profile)).show();
@@ -800,7 +806,7 @@ public final class MainActivity extends Activity {
         linkDevice=device;
         staticProfile=profile;
         staticVpn=true;
-        new AlertDialog.Builder(this).setTitle("Статический IP")
+        dialog().setTitle("Статический IP")
             .setMessage("NetScan назначит указанный адрес и может направить трафик приложений через USB. Android попросит разрешение VPN. Если шлюз не задан, будет доступна только локальная подсеть.")
             .setPositiveButton("Подключить",(v,i)->prepareVpn())
             .setNegativeButton("Отмена",(v,i)->staticVpn=false)
@@ -826,14 +832,14 @@ public final class MainActivity extends Activity {
         if(EthernetChoice.systemDhcp(system,force)){
             String status=monitor==null?"":monitor.currentStatus();
             if(ethernet!=null && ethernet.getText()!=null)status=ethernet.getText().toString();
-            new AlertDialog.Builder(this).setTitle("Штатное подключение")
+            dialog().setTitle("Штатное подключение")
                 .setMessage(EthernetChoice.systemText(status))
                 .setPositiveButton("Понятно",null).show();
             return;
         }
         if(DhcpInternet.rtl(device.getVendorId(),device.getProductId()) || classic){
             if(classic && system){
-                new AlertDialog.Builder(this).setTitle("Принудительный автономный режим")
+                dialog().setTitle("Принудительный автономный режим")
                     .setMessage("Штатный Ethernet будет временно отключён, пока NetScan держит адаптер. После отключения управление должно вернуться Android. Если сеть не появится, переподключите адаптер.")
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Продолжить",(v,i)->offerDhcp(device,classic)).show();
@@ -843,7 +849,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if(!asix){
-            new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
+            dialog().setTitle("Подключить DHCP?")
                 .setMessage("NetScan будет продлевать аренду и в фоне. Интернет Android через DHCP на этом адаптере в этой сборке не включается.")
                 .setNegativeButton("Отмена",null)
                 .setPositiveButton("Подключить",(v,i)->startHold(device,CableRun.Mode.CONNECT,null,"")).show();
@@ -855,7 +861,7 @@ public final class MainActivity extends Activity {
         linkDevice=device;
         dhcpVpn=true;
         dhcpAsix=!classic && device.getVendorId()==0x0B95;
-        new AlertDialog.Builder(this).setTitle("Интернет через DHCP")
+        dialog().setTitle("Интернет через DHCP")
             .setMessage("NetScan получит адрес у роутера и может направить интернет телефона через USB. Android попросит разрешение VPN. Wi-Fi и мобильная сеть не должны подменять это подключение.")
             .setPositiveButton("Включить интернет",(v,i)->prepareVpn())
             .setNegativeButton("Только аренда",(v,i)->startDhcp(false))
@@ -1065,7 +1071,7 @@ public final class MainActivity extends Activity {
                 }
                 if(asix)action(netBox,"Наблюдение USB 5 минут",true,v->watchUsb(d));
                 if(rtl)action(netBox,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
-                action(netBox,"Проверить обмен с ПК",rtl,v -> new AlertDialog.Builder(this)
+                action(netBox,"Проверить обмен с ПК",rtl,v -> dialog()
                     .setTitle("Проверить переключение USB?")
                     .setMessage("Только в своей тестовой сети. Запустите NETSCAN_RX.bat на ПК. После приёма кода NetScan отправит один ответ с кодом телефона в локальную сеть. Сверьте его на ПК. Связь может прерваться, при сбое переподключите адаптер.")
                     .setNeutralButton("Только режим",(dialog,n)->read(d,Task.MODE))
@@ -1121,7 +1127,7 @@ public final class MainActivity extends Activity {
             scan();
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Принудительный автономный режим")
+        dialog().setTitle("Принудительный автономный режим")
             .setMessage("Этот режим только для сравнения. Штатный Ethernet будет временно отключён, когда вы начнёте подключение. Сам режим подключение не запускает. После перезапуска приложения он выключится.")
             .setNegativeButton("Отмена",null)
             .setPositiveButton("Включить",(d,i)->{LinkHub.forceAutonomous=true;scan();}).show();
@@ -1274,6 +1280,7 @@ public final class MainActivity extends Activity {
             Button row=button(box,(selected?"● ":"")+channel.name+"\n"+(channel.kind==IptvChannel.Kind.RTP?"rtp://@":"udp://@")+channel.group+":"+channel.port,v->{
                 iptvChannel=channel;
                 if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV)activeRun.iptv=channel;
+                if(LinkHub.run!=null && LinkHub.run.iptvLive)LinkHub.run.iptv=channel;
                 scan();
             });
             row.setOnLongClickListener(v->{channelMenu(channel);return true;});
@@ -1281,6 +1288,16 @@ public final class MainActivity extends Activity {
         if(iptvChannel!=null){
             action(box,"Изменить выбранный канал",true,v->editChannel(iptvChannel));
             action(box,"Удалить выбранный канал",true,v->deleteChannel(iptvChannel));
+        }
+        action(box,iptvNetLabel(),true,v->pickIptvNet());
+        CableRun live=LinkHub.run;
+        if(live!=null && (live.iptvLive || live.iptv!=null && LinkHub.keepsActivity()
+                && (live.mode==CableRun.Mode.STATIC || live.mode==CableRun.Mode.CONNECT))){
+            label(box,"Используется текущее подключение "+(live.ipv4==null || live.ipv4.isEmpty()?"без адреса":live.ipv4),14);
+            if(live.iptvReport!=null && !live.iptvReport.isEmpty())label(box,live.iptvReport,14).setTextIsSelectable(true);
+            button(box,"Продолжить ожидание",v->live.iptvContinue=true);
+            button(box,"Остановить IPTV",v->{live.iptv=null;live.iptvLive=false;live.iptvWantFilter=false;scan();});
+            return;
         }
         if(busy && activeRun!=null && activeRun.mode==CableRun.Mode.IPTV){
             showProgress();
@@ -1311,12 +1328,12 @@ public final class MainActivity extends Activity {
     }
     private void saveIptv(){IptvLibrary.save(getSharedPreferences(IptvLibrary.PREFS,0),book());}
     private void iptvMenu(){
-        new AlertDialog.Builder(this).setTitle("IPTV").setItems(new String[]{"Импорт M3U","Экспорт M3U"},(d,i)->{
+        dialog().setTitle("IPTV").setItems(new String[]{"Импорт M3U","Экспорт M3U"},(d,i)->{
             if(i==0)importM3u();else exportM3u();
         }).show();
     }
     private void channelMenu(IptvChannel channel){
-        new AlertDialog.Builder(this).setTitle(channel.name).setItems(new String[]{"Выбрать","Изменить","Удалить"},(d,i)->{
+        dialog().setTitle(channel.name).setItems(new String[]{"Выбрать","Изменить","Удалить"},(d,i)->{
             if(i==0){iptvChannel=channel;if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV)activeRun.iptv=channel;scan();}
             else if(i==1)editChannel(channel);
             else deleteChannel(channel);
@@ -1346,7 +1363,7 @@ public final class MainActivity extends Activity {
         EditText comment=field(extra,"Комментарий, необязательно",existing==null?"":existing.comment);
         Button more=button(form,"Дополнительно",v->extra.setVisibility(extra.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
         more.setVisibility(extra.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
-        new AlertDialog.Builder(this).setTitle(existing==null?"Новый канал":"Канал").setView(form)
+        dialog().setTitle(existing==null?"Новый канал":"Канал").setView(form)
             .setNegativeButton("Отмена",null)
             .setPositiveButton("Сохранить",(d,i)->{
                 try{
@@ -1367,7 +1384,7 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void deleteChannel(IptvChannel channel){
-        new AlertDialog.Builder(this).setTitle("Удалить канал?")
+        dialog().setTitle("Удалить канал?")
             .setMessage(channel.name)
             .setNegativeButton("Отмена",null)
             .setPositiveButton("Удалить",(d,i)->{
@@ -1380,7 +1397,9 @@ public final class MainActivity extends Activity {
         EditText edit=new EditText(this);
         edit.setHint("Вставьте текст M3U");
         edit.setMinLines(6);
-        new AlertDialog.Builder(this).setTitle("Импорт M3U").setView(edit)
+        edit.setTextColor(ink);
+        edit.setHintTextColor(dark?0xff98aabc:0xff66788c);
+        dialog().setTitle("Импорт M3U").setView(edit)
             .setNegativeButton("Отмена",null)
             .setPositiveButton("Импорт",(d,i)->{
                 java.util.List<IptvChannel> channels=IptvM3u.parse(edit.getText().toString());
@@ -1398,18 +1417,60 @@ public final class MainActivity extends Activity {
         send.putExtra(Intent.EXTRA_TEXT,IptvM3u.export(book()));
         startActivity(Intent.createChooser(send,"Экспорт M3U"));
     }
+    private String iptvNetLabel(){
+        String saved=getSharedPreferences(IptvLibrary.PREFS,0).getString("net","dhcp");
+        return "dhcp".equals(saved)?"Сеть · автоматический DHCP":"Сеть · "+saved;
+    }
+    private void pickIptvNet(){
+        android.content.SharedPreferences store=getSharedPreferences("ipv4_profiles",0);
+        java.util.ArrayList<String> names=new java.util.ArrayList<>(store.getAll().keySet());
+        java.util.Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
+        names.add(0,"Автоматический DHCP");
+        dialog().setTitle("IP-конфигурация IPTV").setItems(names.toArray(new String[0]),(d,i)->{
+            getSharedPreferences(IptvLibrary.PREFS,0).edit().putString("net",i==0?"dhcp":names.get(i)).apply();
+            scan();
+        }).show();
+    }
+    private StaticProfile iptvProfile(){
+        String saved=getSharedPreferences(IptvLibrary.PREFS,0).getString("net","dhcp");
+        if(saved==null || saved.equals("dhcp"))return null;
+        String encoded=getSharedPreferences("ipv4_profiles",0).getString(saved,"");
+        try{return new StaticProfile(saved,encoded);}
+        catch(RuntimeException e){return null;}
+    }
     private void startIptv(){
         IptvChannel channel=selectedChannel();
         if(channel==null){
             Toast.makeText(this,"Выберите канал",Toast.LENGTH_LONG).show();
             return;
         }
-        if(busy || LinkHub.keepsActivity() || UsbOwner.busy()){
-            Toast.makeText(this,"Сначала завершите текущее подключение",Toast.LENGTH_LONG).show();
-            return;
-        }
         iptvChannel=channel;
         iptvOpen=true;
+        CableRun live=LinkHub.run;
+        if(LinkHub.keepsActivity() && live!=null && (live.mode==CableRun.Mode.STATIC || live.mode==CableRun.Mode.CONNECT)){
+            if(live.ipv4==null || live.ipv4.isEmpty()){
+                Toast.makeText(this,"Нет адреса IPv4. Произвольный адрес не подставлен.",Toast.LENGTH_LONG).show();
+                return;
+            }
+            live.iptv=channel;
+            live.iptvContinue=false;
+            live.iptvWantFilter=true;
+            log("IPTV использует текущее подключение "+live.ipv4);
+            scan();
+            return;
+        }
+        if(LinkHub.keepsActivity() || busy || UsbOwner.busy()){
+            Toast.makeText(this,live!=null && live.mode==CableRun.Mode.ONLINE
+                ?"PPPoE не принимает multicast-поток. Для IPTV нужен DHCP или статический IP."
+                :"Сначала завершите текущее подключение",Toast.LENGTH_LONG).show();
+            return;
+        }
+        StaticProfile profile=iptvProfile();
+        String net=getSharedPreferences(IptvLibrary.PREFS,0).getString("net","dhcp");
+        if(net!=null && !net.equals("dhcp") && profile==null){
+            Toast.makeText(this,"Сохранённый статический профиль не найден",Toast.LENGTH_LONG).show();
+            return;
+        }
         UsbDevice rtl=null,classic=null,asixB=null;
         if(usb!=null)for(UsbDevice d:usb.getDeviceList().values()){
             String rev=revs.get(d.getDeviceName());
@@ -1429,13 +1490,13 @@ public final class MainActivity extends Activity {
         if(device==null){Toast.makeText(this,"Подключите Ethernet-адаптер",Toast.LENGTH_LONG).show();return;}
         if(!usb.hasPermission(device)){iptvPending=true;request(device);return;}
         if(path==IptvPath.Kind.CLASSIC_USB && system){
-            new AlertDialog.Builder(this).setTitle("Принудительный автономный режим")
+            dialog().setTitle("Принудительный автономный режим")
                 .setMessage("Штатный Ethernet будет временно отключён, пока NetScan держит адаптер. После проверки управление должно вернуться Android.")
                 .setNegativeButton("Отмена",null)
-                .setPositiveButton("Продолжить",(v,i)->read(device,Task.IPTV)).show();
+                .setPositiveButton("Продолжить",(v,i)->read(device,Task.IPTV,profile)).show();
             return;
         }
-        read(device,Task.IPTV);
+        read(device,Task.IPTV,profile);
     }
     private void startIptvSystem(IptvChannel channel){
         originSection=ResultBoard.CHECKS;
@@ -1603,7 +1664,7 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmChannels(UsbDevice d) {
-                new AlertDialog.Builder(this).setTitle(id(d))
+                dialog().setTitle(id(d))
                     .setMessage("NetScan проверит доступ к интерфейсу данных без переключения режима и отправки пакетов.")
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Проверить",(dialog,n) -> read(d,Task.CHANNELS)).show();

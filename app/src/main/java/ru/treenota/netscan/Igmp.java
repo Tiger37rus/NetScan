@@ -33,6 +33,11 @@ final class Igmp {
         if(ihl+8>n)return 0;
         return ip[ihl]&255;
     }
+    static String queryVersion(byte[] ip,int n){
+        if(type(ip,n)!=QUERY)return "";
+        int ihl=(ip[0]&15)*4;
+        return n-ihl>=12?"IGMPv3":"IGMPv2";
+    }
     static String version(int type){
         if(type==QUERY)return "запрос IGMP";
         if(type==V2_REPORT)return "IGMPv2";
@@ -50,12 +55,13 @@ final class Igmp {
         return wrap(local,group,body);
     }
     private static byte[] wrap(byte[] local,byte[] group,byte[] body){
-        byte[] ip=new byte[20+body.length];
-        ip[0]=0x45;put(ip,2,ip.length);ip[8]=1;ip[9]=2;
+        byte[] ip=new byte[24+body.length];
+        ip[0]=0x46;put(ip,2,ip.length);ip[8]=1;ip[9]=2;
         System.arraycopy(local,0,ip,12,4);
         System.arraycopy((body[0]&255)==LEAVE?new byte[]{(byte)224,0,0,2}:group,0,ip,16,4);
-        put(ip,10,~sum(ip,0,20,0));
-        System.arraycopy(body,0,ip,20,body.length);
+        ip[20]=(byte)0x94;ip[21]=4;
+        put(ip,10,~sum(ip,0,24,0));
+        System.arraycopy(body,0,ip,24,body.length);
         return ip;
     }
     static boolean asks(byte[] ip,int n,byte[] group){

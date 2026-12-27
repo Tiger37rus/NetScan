@@ -39,6 +39,9 @@ final class CableRun {
     volatile int session;
     volatile IptvChannel iptv;
     volatile boolean iptvContinue;
+    volatile boolean iptvLive,iptvWantFilter;
+    volatile String iptvReport="";
+    IptvAttach iptvAttach;
     private volatile Probe probe=Probe.NONE;
     void requestPing(){request(Probe.PEER);}
     void request(Probe next){if(ready && !cancelled && next!=null)probe=next;}

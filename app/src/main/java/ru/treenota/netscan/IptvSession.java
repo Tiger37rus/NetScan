@@ -30,6 +30,10 @@ final class IptvSession {
             return "Нет адреса IPv4. Произвольный адрес не подставлен.";
         current=run.iptv;
         IptvMeter meter=new IptvMeter(current,clock.getAsLong());
+        LinkHub.note("IPTV · конфигурация "+IptvAddress.text(local));
+        LinkHub.note("IPTV · источник IGMP "+IptvAddress.text(local));
+        LinkHub.note("IPTV · версия IGMP IGMPv2");
+        LinkHub.note("IPTV · отправляется IGMPv2 Membership Report. Это не подтверждает приём подписки коммутатором.");
         if(!join(current))return "Не удалось отправить подписку IGMP.";
         run.stage(meter.report());
         PhyWatch phy=new PhyWatch(run.phy);
@@ -72,12 +76,22 @@ final class IptvSession {
     }
     private void feed(IptvMeter meter,byte[] frame,int n,long now){
         byte[] ip=ipv4(frame,n);
-        if(ip==null)return;
+        if(ip==null){
+            if(n>=14 && Dhcp.word(frame,12)==0x0800 && meter.packets==0 && meter.igmp.isEmpty())
+                LinkHub.note("IPTV · кадр отброшен: неполный IPv4");
+            return;
+        }
         int kind=Igmp.type(ip,ip.length);
         String version=Igmp.version(kind);
-        if(!version.isEmpty())meter.igmp.add(version);
+        if(!version.isEmpty()){
+            meter.igmp.add(version);
+            if(kind==Igmp.QUERY)LinkHub.note("IPTV · получен IGMP Query · "+Igmp.queryVersion(ip,ip.length));
+        }
         if(Igmp.asks(ip,ip.length,IptvAddress.parse(current.group)))join(current);
+        long before=meter.packets;
         meter.packet(ip,ip.length,now);
+        if(meter.packets>before && before==0)LinkHub.note("IPTV · получен первый multicast-кадр");
+        else if(ip[9]==17 && before==meter.packets && meter.packets==0)LinkHub.note("IPTV · UDP-кадр отброшен: адрес или порт не совпали");
     }
     private boolean join(IptvChannel channel){
         byte[] group=IptvAddress.parse(channel.group);
@@ -90,6 +104,7 @@ final class IptvSession {
     }
     private void leave(IptvChannel channel){
         if(channel==null)return;
+        LinkHub.note("IPTV · отправка Leave");
         byte[] group=IptvAddress.parse(channel.group);
         send(group,Igmp.v2(local,group,true));
     }

@@ -35,11 +35,15 @@ final class PppoeProfiles {
         rows.add("＋  Новый профиль");
         int offset=rows.size();
         for(String name:names)rows.add("Профиль · "+name);
-        new AlertDialog.Builder(host).setTitle("PPPoE").setItems(rows.toArray(new String[0]),(d,i)->{
+        themed().setTitle("PPPoE").setItems(rows.toArray(new String[0]),(d,i)->{
             if(i>=offset)load(names.get(i-offset));
             else if(i==offset-1)edit(null,new String[]{"","",""});
             else probe.accept("");
         }).setNegativeButton("Закрыть",null).show();
+    }
+    private AlertDialog.Builder themed(){
+        boolean night=(host.getResources().getConfiguration().uiMode & 48)==32;
+        return new AlertDialog.Builder(host,night?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
     }
     private void load(String name){
         IO.execute(()->{
@@ -53,7 +57,7 @@ final class PppoeProfiles {
         host.runOnUiThread(()->{if(!host.isDestroyed() && !host.isFinishing())action.run();});
     }
     private void remove(String name,String title,Dialog parent){
-        new AlertDialog.Builder(host).setTitle(title).setNegativeButton("Отмена",null)
+        themed().setTitle(title).setNegativeButton("Отмена",null)
             .setPositiveButton("Удалить",(d,i)->{
                 prefs.edit().remove(name).apply();
                 if(parent!=null)parent.dismiss();
@@ -76,9 +80,12 @@ final class PppoeProfiles {
         remember.setText("Сохранить пароль на этом устройстве");
         remember.setChecked(!data[1].isEmpty());
         for(int i=0;i<6;i++){
-            TextView label=new TextView(host);label.setText(labels[i]);form.addView(label);
+            boolean night=(host.getResources().getConfiguration().uiMode & 48)==32;
+            int ink=night?0xffedf5ff:0xff142942;
+            TextView label=new TextView(host);label.setText(labels[i]);label.setTextColor(ink);form.addView(label);
             EditText f=fields[i]=new EditText(host);
             f.setSingleLine();f.setSaveEnabled(false);
+            f.setTextColor(ink);f.setHintTextColor(night?0xff98aabc:0xff66788c);
             f.setInputType(InputType.TYPE_CLASS_TEXT | (i==2?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
             f.setText(i==0?old:i<4?data[i-1]:preferred.length>i-4?preferred[i-4]:"");form.addView(f);
             if(i==2)form.addView(remember);
@@ -88,7 +95,7 @@ final class PppoeProfiles {
         form.addView(info);
         Button delete=new Button(host);
         if(old!=null){delete.setText("Удалить профиль");form.addView(delete);}
-        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle("Профиль PPPoE").setView(scroll)
+        AlertDialog.Builder builder=themed().setTitle("Профиль PPPoE").setView(scroll)
             .setPositiveButton("Сохранить",null).setNegativeButton("Назад",(d,i)->show());
         if(probe!=null)builder.setNeutralButton("Проверить",null);
         AlertDialog dialog=builder.create();
@@ -119,7 +126,7 @@ final class PppoeProfiles {
                 prefs.edit().putString("preferred",ac+"\n"+mac).apply();
                 CheckBox pap=new CheckBox(host);
                 pap.setText("Разрешить PAP для этого входа. Пароль передаётся открытым текстом.");
-                new AlertDialog.Builder(host).setTitle("Войти в сеть PPPoE?")
+                themed().setTitle("Войти в сеть PPPoE?")
                     .setMessage(diagnostic
                         ?"Проверка подключения к линии. Интернет телефону не предоставляется. Сессия завершится после проверки. Пароль в журнал не записывается."
                         :"Используйте только доверенную линию провайдера. CHAP-MD5 включён. Сеанс действует внутри NetScan до отключения или сворачивания.")

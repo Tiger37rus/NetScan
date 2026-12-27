@@ -61,7 +61,7 @@ final class Updates {
                     (size+1023)/1024+" КБ\n\n"+j.optString("notes")+
                     "\n\nСкачивание через доступную сеть Android. Установку подтвердите в Android.";
                 a.runOnUiThread(()->{
-                    if(!a.isDestroyed()&&!a.isFinishing()) new AlertDialog.Builder(a)
+                    if(!a.isDestroyed()&&!a.isFinishing()) themed(a)
                         .setTitle("Обновление NetScan").setMessage(message)
                         .setNegativeButton("Позже",null)
                         .setPositiveButton("Скачать",(d,w)->download(a,b,hash,size,version)).show();
@@ -69,6 +69,11 @@ final class Updates {
             } catch(Exception e) { report(a,"Сервис обновлений NetScan недоступен. Повторите позже."); }
             finally { reset(a,b); }
         });
+    }
+
+    private static AlertDialog.Builder themed(Activity a){
+        boolean night=(a.getResources().getConfiguration().uiMode & 48)==32;
+        return new AlertDialog.Builder(a,night?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
     }
 
     private static void reset(Activity a,Button b) {

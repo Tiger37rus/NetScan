@@ -383,6 +383,8 @@ final class Dhcp implements EcmTrial.Input {
     private void hold(byte[] buffer,byte[] original,Reply ack,long start){
         boolean release=true;
         int renewals=0, fastErrors=0;
+        byte[] mac=adapter!=null?adapter:Arrays.copyOfRange(original,6,12);
+        run.ipv4=ip(ack.address,0);
         try {
             while(true){
                 long lifetime=ack.duration==0xffffffffL?Long.MAX_VALUE:ack.duration*1000;
@@ -416,7 +418,9 @@ final class Dhcp implements EcmTrial.Input {
                     }
                     int wait=(int)Math.min(300,next-elapsed);
                     long before=clock.getAsLong();
+                    IptvAttach.pump(run,output,mac,ack.address,clock);
                     int n=input.read(buffer,wait);
+                    if(n>0)IptvAttach.frame(run,buffer,n,clock.getAsLong());
                     if(UsbRead.immediateMiss(n,clock.getAsLong()-before)){
                         fastErrors++;
                         if(fastErrors==1)run.stage("DHCP · пустой ответ USB пришёл сразу. Сеанс не останавливается.");
@@ -437,6 +441,7 @@ final class Dhcp implements EcmTrial.Input {
         } catch(RuntimeException e){
             result="Сеанс DHCP прерван при обмене по USB.";
         } finally {
+            IptvAttach.halt(run);
             if(release){
                 byte[] frame=message(original,ack,true);
                 boolean sent=false;
@@ -554,8 +559,11 @@ final class Dhcp implements EcmTrial.Input {
             }else if(run.mode==Mode.RATE){
                 result=new UsbRateCheck(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),first);
             }else if(run.mode==Mode.IPTV){
+                LinkHub.note("IPTV · аренда DHCP получена · "+ip(r.address,0));
+                LinkHub.note("IPTV · аренда удерживается до остановки проверки");
                 String iptv=new IptvSession(input,output,run,Arrays.copyOfRange(request,6,12),r.address,clock).open(b);
                 confirmed(b,request,r);
+                LinkHub.note("IPTV · DHCPRELEASE после остановки проверки");
                 result=iptv+"\n"+result;
             }else if(run.mode==Mode.CONNECT){
                 if(run.lan && !DhcpInternet.routeReady(r.router,r.mask)){

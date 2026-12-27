@@ -186,11 +186,17 @@ public final class PppVpnService extends VpnService {
             if(RtlLink.DOWN.equals(link)){LinkHub.set(state(LinkState.Phase.ERROR,"Нет линка. Подключите кабель."));return;}
             if(ecm!=null)ecm.filter();
             EcmTrial.Input raw=chip!=null?chip.input():port!=null?port.input():ecm.input();
+            boolean[] multicast={false};
             EcmTrial.Input source=(buffer,timeout)->{
                 if(find(usb,LinkHub.pendingDevice)==null){
                     LinkHub.note("USB нет в списке Android во время чтения");
                     run.cancel();
                     return -1;
+                }
+                if(ecm!=null && run.iptvWantFilter!=multicast[0]){
+                    if(run.iptvWantFilter)ecm.filterMulticast();
+                    else ecm.filter();
+                    multicast[0]=run.iptvWantFilter;
                 }
                 return raw.read(buffer,timeout);
             };
