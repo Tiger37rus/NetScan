@@ -89,8 +89,7 @@ final class IptvMeter {
             s.append("RTP потери ").append(rtpLost).append(" · принято ").append(rtpReceived).append('\n');
             s.append("RTP jitter ").append(Math.round(jitter)).append('\n');
         }else s.append("Потери UDP не измеряются: нет номеров RTP.\n");
-        if(state==State.TIMEOUT)s.append("Можно продолжить ожидание. Короткий тайм-аут не доказывает отсутствие IPTV.\n");
-        s.append("Если поток идёт в отдельном VLAN, эта сборка его не настраивает.\n");
+        if(state==State.TIMEOUT)s.append("Можно продолжить ожидание.\n");
         return s.toString();
     }
     static String unavailable(){

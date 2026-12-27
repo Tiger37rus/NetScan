@@ -31,6 +31,12 @@ final class IptvM3u {
         }
         return channels;
     }
+    static IptvChannel parseAddress(String name,String address){
+        if(address==null)return null;
+        String line=address.trim();
+        if(!line.startsWith("udp://") && !line.startsWith("rtp://"))return null;
+        return one(line,name);
+    }
     private static IptvChannel one(String line,String name){
         boolean rtp=line.startsWith("rtp://");
         String body=line.substring(line.indexOf("://")+3);

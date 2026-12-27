@@ -42,6 +42,23 @@ public class IptvTest {
         assertFalse(IptvAddress.multicast("192.168.1.1"));
         assertTrue(IptvAddress.multicast("239.10.10.1"));
         assertFalse(IptvAddress.port(0));
+        IptvList first=new IptvList("a","Один");
+        first.channels.add(udp());
+        IptvList second=new IptvList("b","Два");
+        second.channels.add(udp());
+        second.channels.add(rtp());
+        IptvList merged=IptvStore.merge(List.of(first,second));
+        assertEquals(2,merged.channels.size());
+        assertEquals("239.10.10.1",merged.channels.get(0).group);
+        assertEquals("239.10.10.2",merged.channels.get(1).group);
+        List<IptvList> againOne=IptvStore.decode(IptvStore.encode(List.of(merged)));
+        assertEquals(1,againOne.size());
+        assertEquals(2,againOne.get(0).channels.size());
+        IptvChannel fromUdp=IptvM3u.parseAddress("Эфир","udp://@239.10.10.1:1234");
+        IptvChannel fromRtp=IptvM3u.parseAddress("Эфир RTP","rtp://@239.10.10.2:5000");
+        assertEquals(IptvChannel.Kind.UDP,fromUdp.kind);
+        assertEquals(IptvChannel.Kind.RTP,fromRtp.kind);
+        assertNull(IptvM3u.parseAddress("Плохой","192.168.1.1:1234"));
     }
 
     @Test public void m3uImportExportKeepsMulticastOnly(){

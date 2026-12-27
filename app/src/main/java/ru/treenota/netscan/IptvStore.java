@@ -20,6 +20,18 @@ final class IptvStore {
         }
         return out.toString();
     }
+    static IptvList merge(List<IptvList> lists){
+        IptvList one=new IptvList("local","Каналы");
+        java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();
+        if(lists!=null)for(IptvList list:lists){
+            if(list==null)continue;
+            for(IptvChannel channel:list.channels){
+                if(channel==null || !seen.add(channel.key()))continue;
+                one.channels.add(channel);
+            }
+        }
+        return one;
+    }
     static List<IptvList> decode(String text){
         List<IptvList> lists=new ArrayList<>();
         if(text==null || !text.startsWith("iptv "))return lists;
