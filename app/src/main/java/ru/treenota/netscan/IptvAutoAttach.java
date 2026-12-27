@@ -39,10 +39,8 @@ final class IptvAutoAttach {
     static void halt(CableRun run){
         if(run!=null && run.iptvAutoAttach!=null)run.iptvAutoAttach.stop();
         if(run!=null && run.iptvAuto!=null && !run.iptvAuto.done){
-            run.iptvAuto.running=false;
-            run.iptvAuto.done=true;
             run.iptvAuto.cancelled=true;
-            run.iptvAuto.stage=LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен";
+            run.iptvAuto.finish(System.currentTimeMillis(),LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен");
         }
         if(run!=null && run.iptv==null && run.iptvScan==null)run.iptvWantFilter=false;
     }
@@ -135,9 +133,7 @@ final class IptvAutoAttach {
     private void complete(){
         leave();
         run.iptvAuto.take(discover);
-        run.iptvAuto.running=false;
-        run.iptvAuto.done=true;
-        run.iptvAuto.stage=run.iptvAuto.confirmed()==0?IptvDiscover.empty():"Поиск завершён";
+        run.iptvAuto.finish(System.currentTimeMillis(),run.iptvAuto.confirmed()==0?IptvDiscover.empty():"Поиск завершён");
         run.iptvAutoAttach=null;
         if(run.iptv==null && run.iptvScan==null)run.iptvWantFilter=false;
     }

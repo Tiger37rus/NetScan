@@ -9,6 +9,8 @@ final class IptvAutoJob {
     final List<IptvAutoHint> planned=new ArrayList<>();
     volatile String stage="Поиск готовится";
     volatile boolean running,done,cancelled;
+    volatile long finishedMs;
+    volatile int generation;
     volatile int checked,plannedCount;
     private final List<IptvAutoHit> streams=new ArrayList<>();
     private final List<IptvAutoHint> groups=new ArrayList<>();
@@ -50,7 +52,18 @@ final class IptvAutoJob {
         for(IptvAutoHit hit:streams)if(hit.mpeg)out.add(hit.scanHit());
         return out;
     }
-    long elapsedMs(long nowMs){return Math.max(0,nowMs-startedMs);}
+    void finish(long nowMs,String next){
+        if(done && finishedMs>0)return;
+        running=false;
+        done=true;
+        finishedMs=nowMs>0?nowMs:startedMs;
+        if(next!=null && !next.isEmpty())stage=next;
+    }
+    boolean current(int token){return generation==token;}
+    long elapsedMs(long nowMs){
+        long end=done && finishedMs>0?finishedMs:nowMs;
+        return Math.max(0,end-startedMs);
+    }
     String report(long nowMs){
         String text=stage+"\n"
             +"Прошло "+(elapsedMs(nowMs)/1000)+" с\n"

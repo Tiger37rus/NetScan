@@ -39,13 +39,12 @@ final class IptvAutoSystem {
         }catch(Exception e){
             job.stage="Системный автоматический поиск не удалось открыть.";
         }finally{
-            job.running=false;
-            job.done=true;
             if((run.cancelled() || LinkHub.haltIo) && !job.stage.contains("остановлен")){
                 job.cancelled=true;
-                job.stage=LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен";
-            }else if(job.confirmed()==0 && !job.stage.contains("не удалось"))job.stage=IptvDiscover.empty();
-            else if(!job.stage.contains("не удалось") && !job.stage.contains("остановлен"))job.stage="Поиск завершён";
+                job.finish(System.currentTimeMillis(),LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен");
+            }else if(job.stage.contains("не удалось"))job.finish(System.currentTimeMillis(),job.stage);
+            else if(job.confirmed()==0)job.finish(System.currentTimeMillis(),IptvDiscover.empty());
+            else job.finish(System.currentTimeMillis(),"Поиск завершён");
             run.stage(job.report(System.currentTimeMillis()));
         }
         return job.report(System.currentTimeMillis());

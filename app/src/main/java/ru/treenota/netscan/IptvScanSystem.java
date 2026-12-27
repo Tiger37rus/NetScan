@@ -28,12 +28,10 @@ final class IptvScanSystem {
         }catch(Exception e){
             job.status="Системный поиск multicast не удалось открыть.";
         }finally{
-            job.running=false;
-            job.done=true;
             if((run.cancelled() || LinkHub.haltIo) && job.checked<job.range.size()){
                 job.cancelled=true;
-                job.status=LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен";
-            }else if(job.status.equals("Проверяется адрес"))job.status="Поиск завершён";
+                job.finish(System.currentTimeMillis(),LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен");
+            }else job.finish(System.currentTimeMillis(),"Поиск завершён");
             run.stage(job.report(System.currentTimeMillis()));
         }
         return job.report(System.currentTimeMillis());

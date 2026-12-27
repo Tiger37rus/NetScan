@@ -473,7 +473,7 @@ public final class MainActivity extends Activity {
             if(liveTitle!=null)liveTitle.setText(nowState.title().replace("NetScan · ",""));
             if(liveState!=null)liveState.setText(nowState.detail(System.currentTimeMillis()));
             if(nowState.phase!=shownPhase){shownPhase=nowState.phase;scan();}
-            else if(iptvOpen && (iptvLiveNow() || iptvScanRunning() || iptvScanOpen))refreshIptvLive();
+            else if(iptvOpen && (iptvLiveNow() || iptvScanRunning() || (iptvScanOpen && !iptvSearchSettled)))refreshIptvLive();
         }
     };
     private final java.util.function.Consumer<LinkState> linkListener=state->runOnUiThread(()->{
@@ -978,7 +978,8 @@ public final class MainActivity extends Activity {
     private IptvAutoJob iptvAutoJob;
     private boolean iptvScanManual;
     private String iptvScanStart="239.1.1.1",iptvScanEnd="239.1.1.254",iptvScanPort="1234",iptvScanWait="200";
-    private int iptvScanShown,iptvAutoShown;
+    private int iptvScanShown,iptvAutoShown,iptvSearchSeq;
+    private boolean iptvSearchSettled;
     private void offerStatic(UsbDevice device,StaticProfile profile){
         String rev=revs.get(device.getDeviceName());
         boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
@@ -1701,14 +1702,16 @@ public final class MainActivity extends Activity {
         EditText wait=labeledField(form,"Время ожидания (мс)",iptvScanWait);
         boolean running=iptvScanRunning();
         start.setEnabled(!running);end.setEnabled(!running);port.setEnabled(!running);wait.setEnabled(!running);
-        button(devices,"Запустить поиск",v->{
+        Button startSearch=button(devices,"Запустить поиск",v->{
             iptvScanStart=start.getText().toString();
             iptvScanEnd=end.getText().toString();
             iptvScanPort=port.getText().toString();
             iptvScanWait=wait.getText().toString();
             askIptvScan();
         });
-        button(devices,"Остановить поиск",v->{stopIptvScan();scan();});
+        Button stopSearch=button(devices,"Остановить поиск",v->{stopIptvScan();scan();});
+        startSearch.setEnabled(!running);
+        stopSearch.setEnabled(running);
         iptvScanView=label(card(devices,surface),iptvScanJob==null?"Поиск ещё не запускался":iptvScanJob.report(System.currentTimeMillis()),14);
         iptvScanView.setLineSpacing(dp(3),1f);
         if(iptvScanJob!=null){
@@ -1729,8 +1732,11 @@ public final class MainActivity extends Activity {
     }
     private void fillAutoScan(){
         label(devices,"Экспериментальный поиск без ввода адресов. Сначала слушаются объявления сети, затем проверяются только известные адреса.",14);
-        button(devices,"Начать поиск",v->askIptvAuto());
-        button(devices,"Остановить",v->{stopIptvScan();scan();});
+        boolean running=iptvScanRunning();
+        Button startSearch=button(devices,"Начать поиск",v->askIptvAuto());
+        Button stopSearch=button(devices,"Остановить",v->{stopIptvScan();scan();});
+        startSearch.setEnabled(!running);
+        stopSearch.setEnabled(running);
         iptvScanView=label(card(devices,surface),iptvAutoJob==null?"Поиск ещё не запускался":iptvAutoJob.report(System.currentTimeMillis()),14);
         iptvScanView.setLineSpacing(dp(3),1f);
         if(iptvAutoJob==null)return;
@@ -1801,7 +1807,10 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,e.getMessage()==null?"Проверьте параметры поиска":e.getMessage(),Toast.LENGTH_LONG).show();
             return;
         }
+        iptvSearchSeq++;
+        iptvSearchSettled=false;
         iptvScanJob=new IptvScanJob(range,System.currentTimeMillis());
+        iptvScanJob.generation=iptvSearchSeq;
         iptvScanShown=0;
         iptvOpen=true;
         iptvScanOpen=true;
@@ -1810,7 +1819,7 @@ public final class MainActivity extends Activity {
         if(LinkHub.keepsActivity() && live!=null && (live.mode==CableRun.Mode.STATIC || live.mode==CableRun.Mode.CONNECT)){
             if(live.ipv4==null || live.ipv4.isEmpty()){
                 Toast.makeText(this,"Нет адреса IPv4. Произвольный адрес не подставлен.",Toast.LENGTH_LONG).show();
-                iptvScanJob.running=false;iptvScanJob.done=true;
+                iptvScanJob.finish(System.currentTimeMillis(),"Нет адреса IPv4. Произвольный адрес не подставлен.");
                 return;
             }
             live.iptv=null;live.iptvLive=false;
@@ -1824,14 +1833,14 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,live!=null && live.mode==CableRun.Mode.ONLINE
                 ?"PPPoE не принимает multicast-поток. Для IPTV нужен DHCP или статический IP."
                 :"Сначала завершите текущее подключение",Toast.LENGTH_LONG).show();
-            iptvScanJob.running=false;iptvScanJob.done=true;
+            iptvScanJob.finish(System.currentTimeMillis(),"Сначала завершите текущее подключение");
             return;
         }
         StaticProfile profile=iptvProfile();
         String net=getSharedPreferences(IptvLibrary.PREFS,0).getString("net","dhcp");
         if(net!=null && !net.equals("dhcp") && profile==null){
             Toast.makeText(this,"Сохранённый статический профиль не найден",Toast.LENGTH_LONG).show();
-            iptvScanJob.running=false;iptvScanJob.done=true;
+            iptvScanJob.finish(System.currentTimeMillis(),"Сохранённый статический профиль не найден");
             return;
         }
         UsbDevice rtl=null,classic=null,asixB=null;
@@ -1845,18 +1854,18 @@ public final class MainActivity extends Activity {
         IptvPath.Kind path=IptvPath.choose(rtl!=null,classic!=null,rtl==null && classic==null && asixB!=null,system,LinkHub.forceAutonomous);
         if(path==IptvPath.Kind.UNAVAILABLE){
             board.put(ResultBoard.CHECKS,"iptv",IptvMeter.unavailable()+(asixB!=null?"Ограниченный режим AX88179B не менялся.\n":"Подключите Ethernet-адаптер.\n"),time());
-            iptvScanJob.running=false;iptvScanJob.done=true;iptvScanJob.status="Адаптер недоступен";
+            iptvScanJob.finish(System.currentTimeMillis(),"Адаптер недоступен");
             scan();
             return;
         }
         if(path==IptvPath.Kind.SYSTEM){startIptvScanSystem();return;}
         UsbDevice device=path==IptvPath.Kind.RTL?rtl:classic;
-        if(device==null){Toast.makeText(this,"Подключите Ethernet-адаптер",Toast.LENGTH_LONG).show();iptvScanJob.running=false;iptvScanJob.done=true;return;}
+        if(device==null){Toast.makeText(this,"Подключите Ethernet-адаптер",Toast.LENGTH_LONG).show();iptvScanJob.finish(System.currentTimeMillis(),"Адаптер недоступен");return;}
         if(!usb.hasPermission(device)){iptvPending=true;iptvScanPending=true;request(device);return;}
         if(path==IptvPath.Kind.CLASSIC_USB && system){
             dialog().setTitle("Принудительный автономный режим")
                 .setMessage("Штатный Ethernet будет временно отключён, пока NetScan держит адаптер. После проверки управление должно вернуться Android.")
-                .setNegativeButton("Отмена",(d,i)->{iptvScanJob.running=false;iptvScanJob.done=true;})
+                .setNegativeButton("Отмена",(d,i)->{iptvScanJob.finish(System.currentTimeMillis(),"Поиск остановлен");scan();})
                 .setPositiveButton("Продолжить",(v,i)->read(device,Task.IPTV,profile)).show();
             return;
         }
@@ -1864,8 +1873,9 @@ public final class MainActivity extends Activity {
     }
     private void startIptvScanSystem(){
         originSection=ResultBoard.CHECKS;
+        int token=iptvSearchSeq;
         CableRun run=new CableRun(CableRun.Mode.IPTV,stage->runOnUiThread(()->{
-            if(progressText!=null && activeRun!=null && !activeRun.cancelled())displayStage(stage);
+            if(token==iptvSearchSeq && progressText!=null && activeRun!=null && !activeRun.cancelled())displayStage(stage);
         }));
         run.iptvScan=iptvScanJob;
         run.keepAcrossPause=true;
@@ -1882,6 +1892,7 @@ public final class MainActivity extends Activity {
             }catch(RuntimeException e){text=IptvMeter.unavailable();}
             String result=text;
             runOnUiThread(()->{
+                if(token!=iptvSearchSeq)return;
                 busy=false;activeRun=null;holdScreen(false);
                 board.put(ResultBoard.CHECKS,"iptv",result,time());
                 log(result);
@@ -2007,9 +2018,9 @@ public final class MainActivity extends Activity {
         if(iptvPlayer!=null)iptvPlayer.snapshot();
         if(iptvStateView!=null)iptvStateView.setText(iptvHeadline());
         if(iptvDiag && iptvReportView!=null)iptvReportView.setText(styledReport());
-        if(iptvScanOpen && iptvScanView!=null && iptvScanManual && iptvScanJob!=null)
+        if(iptvScanOpen && iptvScanView!=null && iptvScanManual && iptvScanJob!=null && iptvScanJob.current(iptvSearchSeq))
             iptvScanView.setText(iptvScanJob.report(System.currentTimeMillis()));
-        if(iptvScanOpen && iptvScanView!=null && !iptvScanManual && iptvAutoJob!=null)
+        if(iptvScanOpen && iptvScanView!=null && !iptvScanManual && iptvAutoJob!=null && iptvAutoJob.current(iptvSearchSeq))
             iptvScanView.setText(iptvAutoJob.report(System.currentTimeMillis()));
         if(iptvScanOpen && iptvScanManual && iptvScanJob!=null && iptvScanJob.hits().size()!=iptvScanShown)scan();
         if(iptvScanOpen && !iptvScanManual && iptvAutoJob!=null
@@ -2023,6 +2034,11 @@ public final class MainActivity extends Activity {
             CableRun live=LinkHub.run;
             if(live!=null && live.iptvAuto==iptvAutoJob){live.iptvAuto=null;if(live.iptv==null && live.iptvScan==null)live.iptvWantFilter=false;}
             rememberAuto(iptvAutoJob);
+        }
+        boolean finished=iptvScanManual?iptvScanJob!=null && iptvScanJob.done:iptvAutoJob!=null && iptvAutoJob.done;
+        if(iptvScanOpen && finished && !iptvScanRunning() && !iptvSearchSettled){
+            iptvSearchSettled=true;
+            scan();
         }
         ensurePlayer();
     }
@@ -2100,16 +2116,15 @@ public final class MainActivity extends Activity {
             activeRun.cancel();
             LinkHub.haltIo=true;
         }
-        if(iptvScanJob!=null && iptvScanJob.running){
-            iptvScanJob.running=false;
+        if(iptvScanJob!=null && !iptvScanJob.done){
             iptvScanJob.cancelled=true;
-            iptvScanJob.status="Поиск остановлен";
+            iptvScanJob.finish(System.currentTimeMillis(),"Поиск остановлен");
         }
-        if(iptvAutoJob!=null && iptvAutoJob.running){
-            iptvAutoJob.running=false;
+        if(iptvAutoJob!=null && !iptvAutoJob.done){
             iptvAutoJob.cancelled=true;
-            iptvAutoJob.stage="Поиск остановлен";
+            iptvAutoJob.finish(System.currentTimeMillis(),"Поиск остановлен");
         }
+        iptvSearchSettled=true;
     }
     private void rememberFound(IptvScanJob job){
         if(job==null)return;
@@ -2149,7 +2164,10 @@ public final class MainActivity extends Activity {
         startIptvAuto();
     }
     private void startIptvAuto(){
+        iptvSearchSeq++;
+        iptvSearchSettled=false;
         iptvAutoJob=new IptvAutoJob(System.currentTimeMillis());
+        iptvAutoJob.generation=iptvSearchSeq;
         iptvAutoJob.planned.addAll(IptvAutoPlan.candidates(book(),
             getSharedPreferences(IptvLibrary.PREFS,0).getString("found",""),iptvAutoJob));
         iptvAutoShown=0;
@@ -2160,7 +2178,7 @@ public final class MainActivity extends Activity {
         if(LinkHub.keepsActivity() && live!=null && (live.mode==CableRun.Mode.STATIC || live.mode==CableRun.Mode.CONNECT)){
             if(live.ipv4==null || live.ipv4.isEmpty()){
                 Toast.makeText(this,"Нет адреса IPv4. Произвольный адрес не подставлен.",Toast.LENGTH_LONG).show();
-                iptvAutoJob.running=false;iptvAutoJob.done=true;
+                iptvAutoJob.finish(System.currentTimeMillis(),"Нет адреса IPv4. Произвольный адрес не подставлен.");
                 return;
             }
             live.iptv=null;live.iptvLive=false;
@@ -2174,14 +2192,14 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,live!=null && live.mode==CableRun.Mode.ONLINE
                 ?"PPPoE не принимает multicast-поток. Для IPTV нужен DHCP или статический IP."
                 :"Сначала завершите текущее подключение",Toast.LENGTH_LONG).show();
-            iptvAutoJob.running=false;iptvAutoJob.done=true;
+            iptvAutoJob.finish(System.currentTimeMillis(),"Сначала завершите текущее подключение");
             return;
         }
         StaticProfile profile=iptvProfile();
         String net=getSharedPreferences(IptvLibrary.PREFS,0).getString("net","dhcp");
         if(net!=null && !net.equals("dhcp") && profile==null){
             Toast.makeText(this,"Сохранённый статический профиль не найден",Toast.LENGTH_LONG).show();
-            iptvAutoJob.running=false;iptvAutoJob.done=true;
+            iptvAutoJob.finish(System.currentTimeMillis(),"Сохранённый статический профиль не найден");
             return;
         }
         UsbDevice rtl=null,classic=null,asixB=null;
@@ -2195,18 +2213,18 @@ public final class MainActivity extends Activity {
         IptvPath.Kind path=IptvPath.choose(rtl!=null,classic!=null,rtl==null && classic==null && asixB!=null,system,LinkHub.forceAutonomous);
         if(path==IptvPath.Kind.UNAVAILABLE){
             board.put(ResultBoard.CHECKS,"iptv",IptvMeter.unavailable()+(asixB!=null?"Ограниченный режим AX88179B не менялся.\n":"Подключите Ethernet-адаптер.\n"),time());
-            iptvAutoJob.running=false;iptvAutoJob.done=true;iptvAutoJob.stage="Адаптер недоступен";
+            iptvAutoJob.finish(System.currentTimeMillis(),"Адаптер недоступен");
             scan();
             return;
         }
         if(path==IptvPath.Kind.SYSTEM){startIptvAutoSystem();return;}
         UsbDevice device=path==IptvPath.Kind.RTL?rtl:classic;
-        if(device==null){Toast.makeText(this,"Подключите Ethernet-адаптер",Toast.LENGTH_LONG).show();iptvAutoJob.running=false;iptvAutoJob.done=true;return;}
+        if(device==null){Toast.makeText(this,"Подключите Ethernet-адаптер",Toast.LENGTH_LONG).show();iptvAutoJob.finish(System.currentTimeMillis(),"Адаптер недоступен");return;}
         if(!usb.hasPermission(device)){iptvPending=true;iptvScanPending=true;request(device);return;}
         if(path==IptvPath.Kind.CLASSIC_USB && system){
             dialog().setTitle("Принудительный автономный режим")
                 .setMessage("Штатный Ethernet будет временно отключён, пока NetScan держит адаптер. После проверки управление должно вернуться Android.")
-                .setNegativeButton("Отмена",(d,i)->{iptvAutoJob.running=false;iptvAutoJob.done=true;})
+                .setNegativeButton("Отмена",(d,i)->{iptvAutoJob.finish(System.currentTimeMillis(),"Поиск остановлен");scan();})
                 .setPositiveButton("Продолжить",(v,i)->read(device,Task.IPTV,profile)).show();
             return;
         }
@@ -2214,8 +2232,9 @@ public final class MainActivity extends Activity {
     }
     private void startIptvAutoSystem(){
         originSection=ResultBoard.CHECKS;
+        int token=iptvSearchSeq;
         CableRun run=new CableRun(CableRun.Mode.IPTV,stage->runOnUiThread(()->{
-            if(progressText!=null && activeRun!=null && !activeRun.cancelled())displayStage(stage);
+            if(token==iptvSearchSeq && progressText!=null && activeRun!=null && !activeRun.cancelled())displayStage(stage);
         }));
         run.iptvAuto=iptvAutoJob;
         run.keepAcrossPause=true;
@@ -2232,6 +2251,7 @@ public final class MainActivity extends Activity {
             }catch(RuntimeException e){text=IptvMeter.unavailable();}
             String result=text;
             runOnUiThread(()->{
+                if(token!=iptvSearchSeq)return;
                 busy=false;activeRun=null;holdScreen(false);
                 board.put(ResultBoard.CHECKS,"iptv",result,time());
                 log(result);

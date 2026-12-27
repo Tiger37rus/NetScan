@@ -59,12 +59,10 @@ final class IptvAutoSession {
             leave();
             run.iptvWantFilter=false;
             job.take(discover);
-            job.running=false;
-            job.done=true;
             if(stop()){
                 job.cancelled=true;
-                job.stage=LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен";
-            }else job.stage=job.confirmed()==0?IptvDiscover.empty():"Поиск завершён";
+                job.finish(System.currentTimeMillis(),LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен");
+            }else job.finish(System.currentTimeMillis(),job.confirmed()==0?IptvDiscover.empty():"Поиск завершён");
             run.stage(job.report(System.currentTimeMillis()));
         }
         return job.report(System.currentTimeMillis());

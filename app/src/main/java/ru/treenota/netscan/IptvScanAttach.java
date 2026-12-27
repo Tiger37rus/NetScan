@@ -37,10 +37,8 @@ final class IptvScanAttach {
     static void halt(CableRun run){
         if(run!=null && run.iptvScanAttach!=null)run.iptvScanAttach.stop();
         if(run!=null && run.iptvScan!=null && !run.iptvScan.done){
-            run.iptvScan.running=false;
-            run.iptvScan.done=true;
             run.iptvScan.cancelled=true;
-            run.iptvScan.status=LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен";
+            run.iptvScan.finish(System.currentTimeMillis(),LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен");
         }
         if(run!=null && run.iptv==null)run.iptvWantFilter=false;
     }
@@ -52,9 +50,7 @@ final class IptvScanAttach {
         if(probe!=null)finishProbe();
         if(index>=job.range.size()){
             job.checked=job.range.size();
-            job.running=false;
-            job.done=true;
-            job.status="Поиск завершён";
+            job.finish(System.currentTimeMillis(),"Поиск завершён");
             stop();
             return;
         }

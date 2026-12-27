@@ -11,6 +11,8 @@ final class IptvScanJob {
     volatile String current="";
     volatile String status="Поиск готовится";
     volatile boolean running,done,cancelled;
+    volatile long finishedMs;
+    volatile int generation;
     private final List<IptvScanHit> hits=new ArrayList<>();
     IptvScanJob(IptvScan range,long startedMs){
         this.range=range;this.startedMs=startedMs;this.running=true;
@@ -34,7 +36,18 @@ final class IptvScanJob {
         if(range.size()<=0)return 0;
         return Math.min(100,checked*100/range.size());
     }
-    long elapsedMs(long nowMs){return Math.max(0,nowMs-startedMs);}
+    void finish(long nowMs,String next){
+        if(done && finishedMs>0)return;
+        running=false;
+        done=true;
+        finishedMs=nowMs>0?nowMs:startedMs;
+        if(next!=null && !next.isEmpty())status=next;
+    }
+    boolean current(int token){return generation==token;}
+    long elapsedMs(long nowMs){
+        long end=done && finishedMs>0?finishedMs:nowMs;
+        return Math.max(0,end-startedMs);
+    }
     String report(long nowMs){
         return status+"\n"
             +"Сейчас "+(current.isEmpty()?"нет":current+":"+range.port)+"\n"

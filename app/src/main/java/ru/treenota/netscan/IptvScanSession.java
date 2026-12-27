@@ -42,12 +42,10 @@ final class IptvScanSession {
         }finally{
             leave();
             run.iptvWantFilter=false;
-            job.running=false;
-            job.done=true;
             if(stop() && job.checked<job.range.size()){
                 job.cancelled=true;
-                job.status=LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен";
-            }else job.status="Поиск завершён";
+                job.finish(System.currentTimeMillis(),LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен");
+            }else job.finish(System.currentTimeMillis(),"Поиск завершён");
             run.stage(job.report(System.currentTimeMillis()));
         }
         return job.report(System.currentTimeMillis());
