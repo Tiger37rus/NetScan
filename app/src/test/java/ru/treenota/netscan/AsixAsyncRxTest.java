@@ -65,10 +65,26 @@ public class AsixAsyncRxTest {
     }
     @Test public void cancelDrainUsesTimeout(){
         FakePipe pipe=new FakePipe(4);
-        pipe.timeout=true;
         AsixAsyncRx rx=new AsixAsyncRx(pipe);
+        LinkHub.haltIo=false;
+        assertTrue(rx.prime());
         rx.cancelAndClose();
         assertEquals(200,pipe.lastTimeout);
+        assertTrue(pipe.closed);
+        assertTrue(rx.cancelComplete);
+        assertEquals(4,rx.cancelBefore);
+        assertEquals(4,rx.cancelDrained);
+    }
+    @Test public void cancelWaitsForDelayedCompletions(){
+        FakePipe pipe=new FakePipe(2);
+        pipe.delayCancel=2;
+        AsixAsyncRx rx=new AsixAsyncRx(pipe,2,1);
+        LinkHub.haltIo=false;
+        assertTrue(rx.prime());
+        rx.cancelAndClose();
+        assertTrue(rx.cancelComplete);
+        assertEquals(2,rx.cancelDrained);
+        assertTrue(rx.cancelTimeouts>=2);
         assertTrue(pipe.closed);
     }
     @Test public void staleCompletionIsIgnoredAndDoesNotDropTheQueue(){
@@ -96,7 +112,7 @@ public class AsixAsyncRxTest {
     }
     static final class FakePipe implements AsixAsyncRx.Pipe {
         boolean failQueue,timeout,cancelled,closed,staleOnce;
-        int lastTimeout=-1,next;
+        int lastTimeout=-1,next,delayCancel,cancelNext;
         final int slots;
         final byte[][] data;
         FakePipe(int slots){this.slots=slots;this.data=new byte[slots][8];}
@@ -107,7 +123,12 @@ public class AsixAsyncRxTest {
         }
         public int waitDone(int timeoutMs){
             lastTimeout=timeoutMs;
-            if(cancelled || timeout || closed)return AsixAsyncRx.TIMEOUT;
+            if(closed)return AsixAsyncRx.TIMEOUT;
+            if(cancelled){
+                if(delayCancel>0){delayCancel--;return AsixAsyncRx.TIMEOUT;}
+                return cancelNext<slots?cancelNext++:AsixAsyncRx.TIMEOUT;
+            }
+            if(timeout)return AsixAsyncRx.TIMEOUT;
             if(staleOnce){staleOnce=false;return AsixAsyncRx.STALE;}
             return next++%slots;
         }

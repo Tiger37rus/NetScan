@@ -621,6 +621,7 @@ final class AsixPort implements AutoCloseable {
         return (run!=null && run.cancelled())?"Наблюдение остановлено.":"Наблюдение 5 минут завершено.";
     }
     private boolean closed;
+    private final UsbReleaseGate releaseGate=new UsbReleaseGate();
     public void close(){close(false);}
     synchronized void close(boolean dhcp){
         if(closed)return;
@@ -628,25 +629,49 @@ final class AsixPort implements AutoCloseable {
         boolean stop=LinkHub.stopRequested;
         boolean halt=LinkHub.haltIo;
         LinkHub.haltIo=true;
+        mark(diag,started,"Закрытие AX88179B · поток "+Thread.currentThread().getName()
+            +" · stop="+stop+" · halt="+halt+" · owned="+owned);
         if(queue!=null){
             AsixAsyncRx live=queue.rx();
+            int active=live==null?0:live.active();
+            mark(diag,started,"Очередь перед отменой · активных "+active
+                +" · поколение "+queue.generation());
             queue.close();
-            mark(diag,started,"Отмена UsbRequest · "+(live==null?0:live.cancelMs)+" мс");
+            if(live!=null){
+                mark(diag,started,"Отмена UsbRequest · "+live.cancelMs+" мс");
+                diag.append(live.cancelReport()).append('\n');
+            }
             queue=null;
-        }
+        }else mark(diag,started,"Очередь UsbRequest не создавалась.");
         if(LinkHub.pulse!=null)LinkHub.pulse=null;
         boolean gone=false;
+        boolean probeFailed=false;
+        boolean descriptorOpen=false;
+        try{descriptorOpen=connection!=null && connection.getFileDescriptor()>=0;}
+        catch(RuntimeException e){descriptorOpen=false;}
+        mark(diag,started,"Дескриптор USB перед освобождением · "+(descriptorOpen?"открыт":"закрыт"));
         if(UsbClose.probeBeforeRelease(stop,halt)){
+            long probeAt=System.nanoTime();
+            int n=-1;
             try{
-                int n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
-                gone=n<0;
-            }catch(RuntimeException e){gone=true;}
+                n=connection.controlTransfer(0xc0,PHY,3,AsixPhy.PHYSR,new byte[2],2,200);
+            }catch(RuntimeException e){n=-1;}
+            long probeMs=(System.nanoTime()-probeAt)/1000000L;
+            mark(diag,started,"Чтение PHY перед освобождением · rc="+n+" · "+probeMs+" мс");
+            probeFailed=n<0;
+            gone=n<0 && !descriptorOpen;
+            if(n<0 && descriptorOpen)
+                mark(diag,started,"Чтение PHY не удалось, соединение USB ещё открыто. Это не доказательство отключения.");
         }
         long closeAt=System.nanoTime();
         if(stop || halt){
             mark(diag,started,"Остановка. USB освобождается без дополнительных запросов.");
         }else if(UsbClose.usbGoneMessage(stop,halt,gone)){
             mark(diag,started,"USB уже недоступен. Восстановление регистров пропущено.");
+        }else if(!descriptorOpen){
+            mark(diag,started,"Соединение USB уже закрыто. Восстановление регистров пропущено.");
+        }else if(probeFailed){
+            mark(diag,started,"Восстановление регистров пропущено после неудачного чтения PHY.");
         }else try{
             notePhy(connection,diag,"PHY перед освобождением",started);
             keepUsb(connection,diag,started);
@@ -654,8 +679,12 @@ final class AsixPort implements AutoCloseable {
             else mark(diag,started,"Освобождение без дополнительных записей в регистры.");
         }catch(RuntimeException ignored){}
         UsbClose.finish(owned,()->{
+            if(!releaseGate.begin()){
+                mark(diag,started,"Повторное освобождение USB пропущено.");
+                return;
+            }
             LinkHub.beginRelease();
-            mark(diag,started,"Освобождение USB");
+            mark(diag,started,"Освобождение USB · поток "+Thread.currentThread().getName());
             long releaseAt=System.nanoTime();
             try{connection.releaseInterface(iface);}catch(RuntimeException ignored){}
             finally{LinkHub.endRelease();}

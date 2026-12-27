@@ -24,7 +24,9 @@ final class AsixAsyncRx {
     private final int generation;
     private final boolean[] queued;
     int queuedCount,completed,queueErrors,waitTimeouts,waitErrors,stale,bytes;
+    int cancelBefore,cancelDrained,cancelTimeouts,cancelErrors;
     long cancelMs;
+    boolean cancelComplete;
     private boolean closed;
     AsixAsyncRx(Pipe pipe){this(pipe,SLOTS,1);}
     AsixAsyncRx(Pipe pipe,int slots,int generation){
@@ -75,18 +77,55 @@ final class AsixAsyncRx {
     synchronized void cancelAndClose(){
         if(closed)return;
         closed=true;
+        cancelBefore=active();
+        cancelDrained=0;
+        cancelTimeouts=0;
+        cancelErrors=0;
+        cancelComplete=cancelBefore==0;
         long started=System.nanoTime();
+        LinkHub.note("Отмена UsbRequest · поток "+Thread.currentThread().getName()
+            +" · активных до отмены "+cancelBefore+" · слотов "+slots);
         try{pipe.cancelAll();}catch(RuntimeException ignored){}
-        for(int i=0;i<slots+1;i++){
+        int errors=0;
+        while(active()>0){
             int slot;
             try{slot=pipe.waitDone(200);}
-            catch(RuntimeException e){break;}
-            if(slot==TIMEOUT || slot==ERROR)break;
-            if(slot>=0 && slot<slots)queued[slot]=false;
+            catch(RuntimeException e){cancelErrors++;break;}
+            if(slot==TIMEOUT){
+                cancelTimeouts++;
+                if(cancelTimeouts==1 || cancelTimeouts%5==0)
+                    LinkHub.note("Ожидание завершения UsbRequest · активных "+active()
+                        +" · тайм-аутов ожидания "+cancelTimeouts);
+                continue;
+            }
+            if(slot==ERROR){
+                cancelErrors++;
+                if(++errors>=3)break;
+                continue;
+            }
+            if(slot==STALE)continue;
+            if(slot>=0 && slot<slots && queued[slot]){
+                queued[slot]=false;
+                cancelDrained++;
+            }
         }
+        cancelComplete=active()==0;
+        if(!cancelComplete)
+            LinkHub.note("Завершение UsbRequest не подтверждено · осталось активных "+active());
         try{pipe.closeAll();}catch(RuntimeException ignored){}
         Arrays.fill(queued,false);
         cancelMs=(System.nanoTime()-started)/1000000L;
+        LinkHub.note("Отмена UsbRequest закончена · "+cancelMs+" мс · снято "+cancelDrained
+            +" из "+cancelBefore+" · тайм-аутов "+cancelTimeouts
+            +" · ошибок "+cancelErrors+" · все завершены "+(cancelComplete?"да":"нет"));
+    }
+    String cancelReport(){
+        return "Очередь перед отменой · активных "+cancelBefore
+            +"\nСнято завершений после отмены · "+cancelDrained
+            +"\nТайм-ауты ожидания завершения · "+cancelTimeouts
+            +"\nОшибки ожидания завершения · "+cancelErrors
+            +"\nВсе запросы завершены до закрытия · "+(cancelComplete?"да":"нет")
+            +"\nОтмена запросов · "+cancelMs+" мс";
     }
     String report(){
         return "Режим приёма · асинхронный UsbRequest"
@@ -96,7 +135,7 @@ final class AsixAsyncRx {
             +" · тайм-ауты ожидания "+waitTimeouts
             +" · ошибки ожидания "+waitErrors
             +" · устаревшие завершения "+stale
-            +"\nОтмена запросов · "+cancelMs+" мс"
+            +"\n"+cancelReport()
             +"\nПоколение очереди · "+generation;
     }
     private boolean fill(){

@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private String lastPppDevice;
     private boolean usbGone;
     private long shownLink;
+    private String earlyResult="";
     private void displayStage(String stage){
         if(progressText==null)return;
         progressText.setText(stage);
@@ -750,6 +751,7 @@ public final class MainActivity extends Activity {
         }
         progressText=label(box,LinkHub.releasing?LinkHub.releaseText(System.nanoTime()):busy?"Подключаемся к адаптеру…":"Разрешите доступ к USB",17);
         progressText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if(earlyResult!=null && !earlyResult.isEmpty())label(box,earlyResult,14);
         if(busy){
             button(box,"Сохранить журнал",v->exportJournal(false));
             button(box,"Поделиться журналом",v->exportJournal(true));
@@ -1197,6 +1199,7 @@ public final class MainActivity extends Activity {
                 }
                 busy = false;
                 activeRun=null;
+                earlyResult="";
                 holdScreen(false);
                 if (token != generation || !present(d)) log("USB изменился, повторите проверку");
                 else {
@@ -1320,6 +1323,7 @@ public final class MainActivity extends Activity {
             }
             if(task!=Task.CHANNELS) {
                 verdict.append(trial(d,c,active,rev,raw,out,task,run));
+                if(task==Task.USB_RATE)showTrialResult(verdict.toString());
                 if(task!=Task.USB_RATE){
                     String after=freshLink(d,c,rev,active,raw,out,asixB);
                     link.setLength(0);
@@ -1569,6 +1573,7 @@ public final class MainActivity extends Activity {
                 return "Физический линк не восстановлен. Сетевой обмен не запускался.";
             String result=port.run(new Dhcp(port.input(),port.output(),run,port.mac,System::nanoTime));
             out.append(port.rateReport());
+            showTrialResult(result+"\n"+port.rateReport());
             return result;
         }finally{
             port.close();
@@ -1629,12 +1634,23 @@ public final class MainActivity extends Activity {
 
             if(run.marks!=null)out.append(run.marks.report());
             if(task==Task.USB_RATE)out.append(port.rateReport());
+            if(task==Task.USB_RATE)showTrialResult(result+"\n"+port.rateReport());
             return result;
         }finally{
             port.close();
             out.append("Интерфейс USB освобождён\n");
             if(task==Task.USB_RATE)out.append(port.diag);
         }
+    }
+    private void showTrialResult(String text){
+        if(text==null || text.isEmpty())return;
+        runOnUiThread(()->{
+            if(isDestroyed() || isFinishing())return;
+            earlyResult=text;
+            log(text);
+            displayStage(LinkHub.releasing?LinkHub.releaseText(System.nanoTime()):"Испытание закончено. Освобождаем USB…");
+            scan();
+        });
     }
 }
 
