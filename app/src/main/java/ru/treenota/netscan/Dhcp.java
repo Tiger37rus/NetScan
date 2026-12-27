@@ -420,10 +420,12 @@ final class Dhcp implements EcmTrial.Input {
                     long before=clock.getAsLong();
                     IptvAttach.pump(run,output,mac,ack.address,clock);
                     IptvScanAttach.pump(run,output,mac,ack.address,clock);
+                    IptvAutoAttach.pump(run,output,mac,ack.address,clock);
                     int n=input.read(buffer,wait);
                     if(n>0){
                         IptvAttach.frame(run,buffer,n,clock.getAsLong());
                         IptvScanAttach.frame(run,buffer,n,clock.getAsLong());
+                        IptvAutoAttach.frame(run,buffer,n,clock.getAsLong());
                     }
                     if(UsbRead.immediateMiss(n,clock.getAsLong()-before)){
                         fastErrors++;
@@ -447,6 +449,7 @@ final class Dhcp implements EcmTrial.Input {
         } finally {
             IptvAttach.halt(run);
             IptvScanAttach.halt(run);
+            IptvAutoAttach.halt(run);
             if(release){
                 byte[] frame=message(original,ack,true);
                 boolean sent=false;
@@ -566,7 +569,9 @@ final class Dhcp implements EcmTrial.Input {
             }else if(run.mode==Mode.IPTV){
                 LinkHub.note("IPTV · аренда DHCP получена · "+ip(r.address,0));
                 LinkHub.note("IPTV · аренда удерживается до остановки проверки");
-                String iptv=run.iptvScan!=null
+                String iptv=run.iptvAuto!=null
+                    ?new IptvAutoSession(input,output,run,Arrays.copyOfRange(request,6,12),r.address,clock).open(b)
+                    :run.iptvScan!=null
                     ?new IptvScanSession(input,output,run,Arrays.copyOfRange(request,6,12),r.address,clock).open(b)
                     :new IptvSession(input,output,run,Arrays.copyOfRange(request,6,12),r.address,clock).open(b);
                 confirmed(b,request,r);
