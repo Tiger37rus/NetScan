@@ -165,8 +165,10 @@ final class IptvMeter {
         s.append("MPEG-TS ").append(ts?"есть":"не обнаружен").append('\n');
         if(ts)s.append("Ошибки последовательности MPEG-TS ").append(tsErrors).append('\n');
         if(mpeg.encrypted)s.append("Обнаружены признаки шифрования MPEG-TS.\n");
-        if(!mpeg.video().isEmpty())s.append("Видео по таблице потока ").append(mpeg.video()).append('\n');
-        if(!mpeg.audio().isEmpty())s.append("Аудио по таблице потока ").append(mpeg.audio()).append('\n');
+        if(!mpeg.allVideo().isEmpty())s.append("Видео во всём потоке ").append(mpeg.allVideo()).append('\n');
+        if(!mpeg.allAudio().isEmpty())s.append("Аудио во всём потоке ").append(mpeg.allAudio()).append('\n');
+        if(!mpeg.video().isEmpty())s.append("Видео выбранной программы ").append(mpeg.video()).append('\n');
+        if(!mpeg.audio().isEmpty())s.append("Аудио выбранной программы ").append(mpeg.audio()).append('\n');
         if(rtp){
             s.append("RTP потери ").append(rtpLost).append(" · принято ").append(rtpReceived).append('\n');
             s.append("RTP jitter ").append(Math.round(jitter)).append('\n');

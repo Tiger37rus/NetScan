@@ -49,6 +49,7 @@ final class IptvSystem {
                     if(meter.packets>0)run.iptvPlay.receiving();
                     if(run.iptvPipe.encrypted())run.iptvPlay.encrypted();
                     run.iptvPlay.table(run.iptvPipe.video(),run.iptvPipe.audio());
+                    run.iptvPlay.all(run.iptvPipe.allVideo(),run.iptvPipe.allAudio());
                 }catch(java.net.SocketTimeoutException ignored){}
                 meter.tick(System.nanoTime(),false,false,run.iptvContinue);
                 if(meter.state==IptvMeter.State.TIMEOUT && !run.iptvContinue){

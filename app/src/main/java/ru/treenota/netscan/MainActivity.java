@@ -168,7 +168,9 @@ public final class MainActivity extends Activity {
     private int section;
     private ScrollView scroll;
     private TextView heading;
-    private LinearLayout tools,profiles,net,dev;
+    private LinearLayout tools,profiles,net,dev,root,shell,navBar;
+    private int savedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    private int savedUi,rootLeft,rootTop,rootRight,rootBottom;
     private boolean wide;
     private NavIcon icon(int kind,int color,int size){
         NavIcon d=new NavIcon(kind,color);d.setBounds(0,0,dp(size),dp(size));return d;
@@ -177,7 +179,7 @@ public final class MainActivity extends Activity {
         wide=getResources().getConfiguration().screenWidthDp>=640;
         shell.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         shell.setBackgroundColor(background);
-        LinearLayout bar=new LinearLayout(this);
+        LinearLayout bar=navBar=new LinearLayout(this);
         bar.setOrientation(wide?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(surface);
         bar.setPadding(dp(4),dp(6),dp(4),dp(6));
@@ -247,7 +249,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         OperatorSync.load(this);
         scroll = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
+        LinearLayout root = this.root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18),dp(12),dp(18),dp(24));
         dark=(getResources().getConfiguration().uiMode & 48)==32;
@@ -262,7 +264,7 @@ public final class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         scroll.setFillViewport(true);
         scroll.addView(root);
-        LinearLayout shell=new LinearLayout(this);
+        LinearLayout shell=this.shell=new LinearLayout(this);
         navigation(shell,background);
         if(wide){
             int margin=Math.max(dp(28),(getResources().getDisplayMetrics().widthPixels-dp(820))/2);
@@ -1147,7 +1149,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed(){
         if(engineerOpen){closeEngineer();return;}
-        if(iptvFull){iptvFull=false;scan();return;}
+        if(iptvFull){leaveFull();return;}
         if(iptvDiag){iptvDiag=false;scan();return;}
         if(iptvOpen){stopIptvUi();iptvOpen=false;select(2);return;}
         super.onBackPressed();
@@ -1279,27 +1281,30 @@ public final class MainActivity extends Activity {
         name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         button(top,"⚙",v->pickIptvNet()).setLayoutParams(new LinearLayout.LayoutParams(dp(48),-2));
         if(iptvFull){
-            attachPlayer(devices,true);
-            button(devices,"Выйти из полного экрана",v->{iptvFull=false;scan();});
+            FrameLayout stage=new FrameLayout(this);
+            stage.setBackgroundColor(Color.BLACK);
+            devices.addView(stage,new LinearLayout.LayoutParams(-1,Math.max(dp(240),getResources().getDisplayMetrics().heightPixels)));
+            attachPlayer(stage,true);
+            LinearLayout overlay=overlayBar();
+            stage.addView(overlay,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+            compact(overlay,iptvLiveNow()?"⏹":"▶",v->{if(iptvLiveNow()){stopIptvUi();leaveFull();}else startIptv();});
+            compact(overlay,livePlay()!=null && livePlay().muted?"🔇":"🔊",v->toggleMute());
+            compact(overlay,"⛶",v->leaveFull());
             ensurePlayer();
             return;
         }
         FrameLayout stage=new FrameLayout(this);
+        stage.setBackgroundColor(Color.BLACK);
         int width=Math.max(dp(160),getResources().getDisplayMetrics().widthPixels-dp(36));
         devices.addView(stage,new LinearLayout.LayoutParams(-1,width*9/16));
         attachPlayer(stage,false);
-        LinearLayout overlay=new LinearLayout(this);
-        overlay.setOrientation(LinearLayout.HORIZONTAL);
-        overlay.setGravity(Gravity.CENTER);
-        overlay.setBackgroundColor(0x66000000);
-        overlay.setPadding(dp(6),dp(4),dp(6),dp(4));
-        FrameLayout.LayoutParams overlayParams=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
-        stage.addView(overlay,overlayParams);
+        LinearLayout overlay=overlayBar();
+        stage.addView(overlay,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         compact(overlay,"⏮",v->stepChannel(-1));
         compact(overlay,iptvLiveNow()?"⏹":"▶",v->{if(iptvLiveNow()){stopIptvUi();scan();}else startIptv();});
         compact(overlay,"⏭",v->stepChannel(1));
         compact(overlay,livePlay()!=null && livePlay().muted?"🔇":"🔊",v->toggleMute());
-        compact(overlay,"⛶",v->{iptvFull=true;scan();});
+        compact(overlay,"⛶",v->enterFull());
         if(iptvChannel!=null)label(devices,iptvChannel.name,18).setTypeface(Typeface.DEFAULT_BOLD);
         else label(devices,"Канал не выбран",16);
         iptvStateView=label(devices,iptvHeadline(),14);
@@ -1322,6 +1327,42 @@ public final class MainActivity extends Activity {
             row.setOnLongClickListener(v->{channelMenu(channel);return true;});
         }
         ensurePlayer();
+    }
+    private LinearLayout overlayBar(){
+        LinearLayout overlay=new LinearLayout(this);
+        overlay.setOrientation(LinearLayout.HORIZONTAL);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setBackgroundColor(0x66000000);
+        overlay.setPadding(dp(6),dp(4),dp(6),dp(4));
+        return overlay;
+    }
+    private void enterFull(){
+        if(!iptvFull){
+            savedOrientation=getRequestedOrientation();
+            savedUi=getWindow().getDecorView().getSystemUiVisibility();
+            if(root!=null){
+                rootLeft=root.getPaddingLeft();rootTop=root.getPaddingTop();
+                rootRight=root.getPaddingRight();rootBottom=root.getPaddingBottom();
+            }
+        }
+        iptvFull=true;
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        getWindow().getDecorView().setSystemUiVisibility(
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN
+            |View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        if(navBar!=null)navBar.setVisibility(View.GONE);
+        if(root!=null)root.setPadding(0,0,0,0);
+        if(shell!=null)shell.setPadding(0,0,0,0);
+        scan();
+    }
+    private void leaveFull(){
+        iptvFull=false;
+        setRequestedOrientation(savedOrientation);
+        getWindow().getDecorView().setSystemUiVisibility(savedUi);
+        if(navBar!=null)navBar.setVisibility(View.VISIBLE);
+        if(root!=null)root.setPadding(rootLeft,rootTop,rootRight,rootBottom);
+        scan();
     }
     private void compact(LinearLayout row,String text,View.OnClickListener click){
         Button b=button(row,text,click);
@@ -1379,9 +1420,7 @@ public final class MainActivity extends Activity {
         if(iptvPlayer==null)iptvPlayer=new IptvPlayer(this);
         android.view.TextureView texture=iptvPlayer.view(this);
         if(texture.getParent()!=null)((android.view.ViewGroup)texture.getParent()).removeView(texture);
-        int width=Math.max(dp(160),getResources().getDisplayMetrics().widthPixels-dp(full?0:36));
-        int height=full?android.view.ViewGroup.LayoutParams.MATCH_PARENT:width*9/16;
-        parent.addView(texture,new android.view.ViewGroup.LayoutParams(-1,height));
+        parent.addView(texture,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         texture.post(()->{if(iptvPlayer!=null)iptvPlayer.rebind();});
     }
     private boolean iptvLiveNow(){
@@ -1468,6 +1507,7 @@ public final class MainActivity extends Activity {
         scan();
     }
     private void stopIptvUi(){
+        if(iptvFull)leaveFull();
         iptvFull=false;
         iptvDiag=false;
         iptvPlayKey="";

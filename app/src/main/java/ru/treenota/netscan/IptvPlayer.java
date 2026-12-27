@@ -13,8 +13,10 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import android.widget.FrameLayout;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
@@ -34,6 +36,7 @@ final class IptvPlayer {
     private IptvPipe pipe;
     private IptvPlay play;
     private long seenPosition=-1;
+    private boolean audioForced;
     private final Set<String> noted=new HashSet<>();
     private AudioFocusRequest focus;
     IptvPlayer(Context context){this.context=context;}
@@ -65,11 +68,15 @@ final class IptvPlayer {
         this.pipe=pipe;
         this.play=play;
         seenPosition=-1;
+        audioForced=false;
         if(player==null){
             DefaultTrackSelector selector=new DefaultTrackSelector(context);
             selector.setParameters(selector.buildUponParameters()
-                .setPreferredAudioMimeTypes(MimeTypes.AUDIO_MPEG,MimeTypes.AUDIO_AAC,MimeTypes.AUDIO_AC3)
-                .setPreferredVideoMimeTypes(MimeTypes.VIDEO_H264,MimeTypes.VIDEO_MPEG2,MimeTypes.VIDEO_H265));
+                .setPreferredAudioMimeTypes(MimeTypes.AUDIO_AAC,MimeTypes.AUDIO_MPEG,MimeTypes.AUDIO_MPEG_L2,
+                    MimeTypes.AUDIO_AC3,MimeTypes.AUDIO_E_AC3)
+                .setPreferredVideoMimeTypes(MimeTypes.VIDEO_H264,MimeTypes.VIDEO_MPEG2,MimeTypes.VIDEO_H265)
+                .setExceedRendererCapabilitiesIfNecessary(true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false));
             player=new ExoPlayer.Builder(context).setTrackSelector(selector)
                 .setLoadControl(new DefaultLoadControl.Builder()
                     .setBufferDurationsMs(500,2500,250,500).build())
@@ -87,8 +94,9 @@ final class IptvPlayer {
                     if(play!=null)play.rendered(System.nanoTime());
                 }
                 public void onVideoSizeChanged(VideoSize size){
-                    note("размер видео "+size.width+"×"+size.height);
-                    if(play!=null)play.picture(size.width,size.height,0);
+                    note("размер видео "+size.width+"×"+size.height+" · пиксель "+size.pixelWidthHeightRatio);
+                    if(play!=null)play.picture(size.width,size.height,0,size.pixelWidthHeightRatio);
+                    fit();
                 }
                 public void onTracksChanged(Tracks tracks){describe(tracks);}
                 public void onPlayerError(PlaybackException error){
@@ -109,6 +117,13 @@ final class IptvPlayer {
                 public void onAudioDecoderInitialized(EventTime time,String name,long duration,long stamp){
                     note("аудиодекодер "+name);
                     if(play!=null)play.audioDecoder=name;
+                }
+                public void onAudioSinkError(EventTime time,Exception error){
+                    note("ошибка вывода звука");
+                    if(play!=null)play.audioChoice="ошибка вывода звука";
+                }
+                public void onAudioUnderrun(EventTime time,int buffer,long bufferMs,long elapsed){
+                    note("звуковой буфер опустел");
                 }
                 public void onVideoInputFormatChanged(EventTime time,Format format,androidx.media3.exoplayer.DecoderReuseEvaluation reuse){
                     note("формат видео "+codec(format.sampleMimeType));
@@ -170,33 +185,93 @@ final class IptvPlayer {
         Format audio=player.getAudioFormat();
         if(video!=null){
             play.selected(codec(video.sampleMimeType),null);
-            play.picture(video.width,video.height,video.frameRate);
+            play.picture(video.width,video.height,video.frameRate,video.pixelWidthHeightRatio);
+            fit();
         }
         if(audio!=null)play.selected(null,codec(audio.sampleMimeType));
+        else if(player.getCurrentTracks()!=null)describe(player.getCurrentTracks());
         if(player.getVideoDecoderCounters()!=null)
             play.dropped(player.getVideoDecoderCounters().droppedBufferCount);
         if(texture!=null)play.surface=texture.isAvailable()?texture.getWidth()+"×"+texture.getHeight():"недоступна";
     }
-    void rebind(){bind();}
+    void rebind(){bind();fit();}
+    void fit(){
+        if(texture==null || !(texture.getParent() instanceof FrameLayout))return;
+        FrameLayout box=(FrameLayout)texture.getParent();
+        int boxWidth=box.getWidth(),boxHeight=box.getHeight();
+        if(boxWidth<=0 || boxHeight<=0)return;
+        int videoWidth=play==null?0:play.videoWidth;
+        int videoHeight=play==null?0:play.videoHeight;
+        float ratio=play==null?1f:play.pixelRatio;
+        IptvAspect fitted=IptvAspect.fit(boxWidth,boxHeight,videoWidth,videoHeight,ratio);
+        FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(fitted.width,fitted.height,android.view.Gravity.CENTER);
+        texture.setLayoutParams(params);
+    }
     private void bind(){
         if(player==null || texture==null || !texture.isAvailable())return;
         player.setVideoTextureView(texture);
         note("поверхность привязана");
         if(play!=null)play.surface=texture.getWidth()+"×"+texture.getHeight();
+        fit();
     }
     private void describe(Tracks tracks){
         StringBuilder video=new StringBuilder();
         StringBuilder audio=new StringBuilder();
+        StringBuilder found=new StringBuilder();
+        Tracks.Group pick=null;
+        int pickIndex=-1;
+        boolean audioSelected=false;
+        int audioCount=0;
         for(Tracks.Group group:tracks.getGroups()){
             for(int i=0;i<group.length;i++){
-                if(!group.isTrackSelected(i))continue;
-                String name=codec(group.getTrackFormat(i).sampleMimeType);
+                Format format=group.getTrackFormat(i);
+                String name=codec(format.sampleMimeType);
+                boolean supported=group.isTrackSupported(i);
+                boolean selected=group.isTrackSelected(i);
+                if(group.getType()==C.TRACK_TYPE_AUDIO){
+                    audioCount++;
+                    found.append(found.length()==0?"":"; ").append(name.isEmpty()?"неизвестный формат":name)
+                        .append(supported?" · поддерживается":" · не поддерживается")
+                        .append(selected?" · выбрана":" · не выбрана");
+                    if(!supported)note("аудиодорожка "+name+" не выбрана: формат не поддерживается");
+                    else if(!selected)note("аудиодорожка "+name+" поддерживается, но не выбрана");
+                    if(supported && pick==null){pick=group;pickIndex=i;}
+                }
+                if(!selected)continue;
                 if(group.getType()==C.TRACK_TYPE_VIDEO)video.append(video.length()==0?"":", ").append(name);
-                if(group.getType()==C.TRACK_TYPE_AUDIO)audio.append(audio.length()==0?"":", ").append(name);
+                if(group.getType()==C.TRACK_TYPE_AUDIO){
+                    audio.append(audio.length()==0?"":", ").append(name);
+                    audioSelected=true;
+                }
             }
         }
+        if(play!=null){
+            play.audioTracks=audioCount==0?"Media3 не открыл аудиодорожку":found.toString();
+            if(audioSelected)play.audioChoice="выбрана "+audio;
+            else if(audioCount==0)play.audioChoice="в потоке нет дорожки, которую Media3 смог открыть";
+            else if(pick==null)play.audioChoice="совместимой аудиодорожки нет";
+            else play.audioChoice="совместимая дорожка есть, выбирается автоматически";
+        }
+        note("дорожки Media3 · видео "+(video.length()==0?"нет":video)+" · аудио "+(audioCount==0?"нет":found));
         note("выбранные дорожки · видео "+(video.length()==0?"нет":video)+" · аудио "+(audio.length()==0?"нет":audio));
         if(play!=null)play.selected(video.toString(),audio.toString());
+        if(!audioSelected && pick!=null && player!=null && !audioForced){
+            audioForced=true;
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setOverrideForType(new TrackSelectionOverride(pick.getMediaTrackGroup(),pickIndex))
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false)
+                .build());
+            note("аудиодорожка выбрана автоматически · "+codec(pick.getTrackFormat(pickIndex).sampleMimeType));
+            if(play!=null)play.audioChoice="выбрана автоматически · "+codec(pick.getTrackFormat(pickIndex).sampleMimeType);
+        }
+        logVolume();
+    }
+    private void logVolume(){
+        AudioManager audio=(AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
+        if(audio==null)return;
+        int volume=audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        note("громкость музыки "+volume+" из "+max+(play!=null && play.muted?" · звук выключен в плеере":""));
     }
     private void focus(){
         AudioManager audio=(AudioManager)context.getSystemService(Context.AUDIO_SERVICE);

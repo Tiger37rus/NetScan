@@ -59,4 +59,6 @@ final class IptvPipe implements IptvTap {
     synchronized boolean encrypted(){return ts.encrypted;}
     synchronized String video(){return ts.video();}
     synchronized String audio(){return ts.audio();}
+    synchronized String allVideo(){return ts.allVideo();}
+    synchronized String allAudio(){return ts.allAudio();}
 }

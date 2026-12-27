@@ -268,6 +268,7 @@ public class IptvTest {
         play.output(3_000_000_000L,500,true);
         assertEquals(IptvPlay.State.PLAYING,play.state);
         IptvTs ts=new IptvTs();
+        ts.feed(pat(80));
         ts.feed(pmt(80,0,0x1b,0x03));
         ts.feed(pmt(80,1,0x02,0x11,0x87));
         assertTrue(ts.video().contains("H.264 / AVC"));
@@ -275,6 +276,44 @@ public class IptvTest {
         assertTrue(ts.audio().contains("MPEG Audio"));
         assertTrue(ts.audio().contains("AAC LATM"));
         assertTrue(ts.audio().contains("E-AC-3"));
+        ts.reset();
+        assertEquals("",ts.video());
+        assertEquals("",ts.audio());
+    }
+
+    @Test public void patPmtDescriptorsAndAspectStaySeparate(){
+        IptvTs stray=new IptvTs();
+        stray.feed(pmt(80,0,0x24,0x0f));
+        assertEquals("",stray.video());
+        assertEquals("",stray.audio());
+        IptvTs ts=new IptvTs();
+        ts.feed(pat(80,90));
+        ts.feed(pmt(80,0,0x1b,0x03));
+        ts.feed(pmtProgram(90,1,2,0x24,0x0f));
+        assertTrue(ts.video().contains("H.264 / AVC"));
+        assertFalse(ts.video().contains("H.265 / HEVC"));
+        assertTrue(ts.allVideo().contains("H.265 / HEVC"));
+        assertTrue(ts.audio().contains("MPEG Audio"));
+        assertTrue(ts.allAudio().contains("AAC"));
+        IptvTs priv=new IptvTs();
+        priv.feed(pat(80));
+        priv.feed(pmtPrivate(80,0,0x1b,0x06,0x6a));
+        assertTrue(priv.audio().contains("AC-3"));
+        IptvAspect square=IptvAspect.fit(1600,900,720,576,1f);
+        assertEquals(900,square.height);
+        assertTrue(square.width<1600);
+        IptvAspect pal=IptvAspect.fit(1600,900,720,576,16f/15f);
+        assertEquals(1200,pal.width);
+        assertEquals(900,pal.height);
+        IptvAspect wide=IptvAspect.fit(1600,900,720,576,64f/45f);
+        assertEquals(1600,wide.width);
+        assertEquals(900,wide.height);
+        IptvAspect hd=IptvAspect.fit(1600,900,1280,720,1f);
+        assertEquals(1600,hd.width);
+        assertEquals(900,hd.height);
+        IptvAspect portrait=IptvAspect.fit(1080,1920,720,576,16f/15f);
+        assertEquals(1080,portrait.width);
+        assertTrue(portrait.height<1920);
     }
 
     @Test public void meterCountsUdpRtpAndMpegWithoutInventingLoss(){
@@ -506,7 +545,27 @@ public class IptvTest {
         System.arraycopy(body,0,rtp,12,body.length);
         return rtp;
     }
+    private byte[] pat(int... pmtPids){
+        byte[] ts=new byte[188];
+        ts[0]=0x47;ts[1]=0x40;ts[2]=0;ts[3]=0x10;
+        ts[4]=0;
+        ts[5]=0;
+        int section=9+pmtPids.length*4;
+        ts[6]=(byte)(0xb0|((section>>8)&0x0f));
+        ts[7]=(byte)section;
+        int at=13;
+        for(int i=0;i<pmtPids.length;i++){
+            ts[at]=0;ts[at+1]=(byte)(i+1);
+            ts[at+2]=(byte)(0xe0|((pmtPids[i]>>8)&0x1f));
+            ts[at+3]=(byte)pmtPids[i];
+            at+=4;
+        }
+        return ts;
+    }
     private byte[] pmt(int pid,int cc,int... types){
+        return pmtProgram(pid,cc,1,types);
+    }
+    private byte[] pmtProgram(int pid,int cc,int program,int... types){
         byte[] ts=new byte[188];
         ts[0]=0x47;ts[1]=(byte)(0x40|((pid>>8)&0x1f));ts[2]=(byte)pid;ts[3]=(byte)(0x10|cc);
         ts[4]=0;
@@ -514,6 +573,7 @@ public class IptvTest {
         int section=13+types.length*5;
         ts[6]=(byte)(0xb0|((section>>8)&0x0f));
         ts[7]=(byte)section;
+        ts[8]=(byte)(program>>8);ts[9]=(byte)program;
         int at=17;
         for(int type:types){
             ts[at]=(byte)type;
@@ -523,6 +583,15 @@ public class IptvTest {
             ts[at+4]=0;
             at+=5;
         }
+        return ts;
+    }
+    private byte[] pmtPrivate(int pid,int cc,int video,int audio,int descriptor){
+        byte[] ts=pmtProgram(pid,cc,1,video,audio);
+        ts[7]=(byte)(ts[7]+2);
+        ts[25]=(byte)0xf0;
+        ts[26]=2;
+        ts[27]=(byte)descriptor;
+        ts[28]=0;
         return ts;
     }
     private byte[] tsPacket(int pid,int cc){
