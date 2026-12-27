@@ -242,6 +242,41 @@ public class IptvTest {
         assertTrue(pipe.closed());
     }
 
+    @Test public void pipeKeepsMpegAlignmentAndPlaybackWaitsForOutput() throws Exception {
+        IptvPipe pipe=new IptvPipe();
+        pipe.open();
+        byte[] burst=new byte[188*7];
+        for(int i=0;i<7;i++)System.arraycopy(tsPacket(256,i),0,burst,i*188,188);
+        pipe.payload(burst,1);
+        byte[] out=new byte[188];
+        assertEquals(188,pipe.read(out,0,188));
+        while(pipe.available()+188<=2*1024*1024)pipe.payload(tsPacket(256,1),2);
+        pipe.payload(burst,3);
+        assertEquals(0,pipe.available()%188);
+        assertTrue(pipe.droppedBytes>0);
+        assertEquals(0,pipe.droppedBytes%188);
+        pipe.close();
+        assertEquals(-1,pipe.read(out,0,188));
+        IptvPlay play=new IptvPlay();
+        play.start(0);
+        play.receiving();
+        assertEquals(IptvPlay.State.RECEIVING,play.state);
+        play.rendered(1_202_000_000L);
+        assertEquals(IptvPlay.State.BUFFERING,play.state);
+        play.output(2_000_000_000L,100,true);
+        assertEquals(IptvPlay.State.BUFFERING,play.state);
+        play.output(3_000_000_000L,500,true);
+        assertEquals(IptvPlay.State.PLAYING,play.state);
+        IptvTs ts=new IptvTs();
+        ts.feed(pmt(80,0,0x1b,0x03));
+        ts.feed(pmt(80,1,0x02,0x11,0x87));
+        assertTrue(ts.video().contains("H.264 / AVC"));
+        assertTrue(ts.video().contains("MPEG-2 Video"));
+        assertTrue(ts.audio().contains("MPEG Audio"));
+        assertTrue(ts.audio().contains("AAC LATM"));
+        assertTrue(ts.audio().contains("E-AC-3"));
+    }
+
     @Test public void meterCountsUdpRtpAndMpegWithoutInventingLoss(){
         IptvMeter udpMeter=new IptvMeter(udp(),0);
         udpMeter.packet(udpIp(group,1234,source,new byte[]{1,2,3,4}),32,1_000_000_000L);
@@ -470,6 +505,25 @@ public class IptvTest {
         put(rtp,2,seq);put(rtp,4,ts>>>16);put(rtp,6,ts);
         System.arraycopy(body,0,rtp,12,body.length);
         return rtp;
+    }
+    private byte[] pmt(int pid,int cc,int... types){
+        byte[] ts=new byte[188];
+        ts[0]=0x47;ts[1]=(byte)(0x40|((pid>>8)&0x1f));ts[2]=(byte)pid;ts[3]=(byte)(0x10|cc);
+        ts[4]=0;
+        ts[5]=2;
+        int section=13+types.length*5;
+        ts[6]=(byte)(0xb0|((section>>8)&0x0f));
+        ts[7]=(byte)section;
+        int at=17;
+        for(int type:types){
+            ts[at]=(byte)type;
+            ts[at+1]=(byte)0xe1;
+            ts[at+2]=0x00;
+            ts[at+3]=(byte)0xf0;
+            ts[at+4]=0;
+            at+=5;
+        }
+        return ts;
     }
     private byte[] tsPacket(int pid,int cc){
         byte[] ts=new byte[188];

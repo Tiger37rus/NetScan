@@ -74,7 +74,7 @@ final class IptvAttach {
         meter.frame(frame,n,now);
         if(meter.packets>0)run.iptvPlay.receiving();
         if(run.iptvPipe.encrypted())run.iptvPlay.encrypted();
-        run.iptvPlay.codecs(run.iptvPipe.video(),run.iptvPipe.audio());
+        run.iptvPlay.table(run.iptvPipe.video(),run.iptvPipe.audio());
         if(meter.packets>before && before==0)LinkHub.note("IPTV · получен первый multicast-кадр");
         else if(meter.dropped>drops && meter.packets==0 && meter.dropNote.isEmpty()){
             meter.dropNote=meter.lastDrop;

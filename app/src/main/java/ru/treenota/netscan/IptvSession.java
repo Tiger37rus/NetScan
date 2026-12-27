@@ -61,7 +61,7 @@ final class IptvSession {
                     meter.tick(now,down,false,run.iptvContinue);
                     if(meter.packets>0)run.iptvPlay.receiving();
                     if(run.iptvPipe.encrypted())run.iptvPlay.encrypted();
-                    run.iptvPlay.codecs(run.iptvPipe.video(),run.iptvPipe.audio());
+                    run.iptvPlay.table(run.iptvPipe.video(),run.iptvPipe.audio());
                 }
                 if(down && meter.firstNs>0)run.iptvPlay.interrupted();
                 if(meter.state==IptvMeter.State.TIMEOUT && !run.iptvContinue){

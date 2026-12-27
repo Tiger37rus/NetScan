@@ -5,16 +5,22 @@ final class IptvPlay {
     enum State { IDLE, WAITING, RECEIVING, BUFFERING, PLAYING, DECODE, INTERRUPTED, ENCRYPTED, UNSUPPORTED }
     State state=State.IDLE;
     boolean muted,fullscreen;
-    String video="",audio="",decoder="не запускался",buffer="нет",drop="нет";
-    String resolution="нет",fps="нет",firstFrame="нет";
+    String tableVideo="",tableAudio="",playerVideo="",playerAudio="";
+    String decoder="не запускался",audioDecoder="не запускался",buffer="нет",drop="нет";
+    String resolution="нет",fps="нет",firstFrame="нет",position="нет",surface="нет";
+    long positionMs=-1;
     long startedNs;
     void start(long now){
         startedNs=now;
         state=State.WAITING;
-        video=audio="";
+        tableVideo=tableAudio=playerVideo=playerAudio="";
         decoder="готовится";
+        audioDecoder="не запускался";
         buffer="ожидание потока";
         firstFrame="нет";
+        position="нет";
+        positionMs=-1;
+        surface="нет";
     }
     void stop(){
         state=State.IDLE;
@@ -24,19 +30,36 @@ final class IptvPlay {
     }
     void receiving(){if(state==State.WAITING || state==State.BUFFERING)state=State.RECEIVING;}
     void buffering(){if(state!=State.IDLE && state!=State.DECODE && state!=State.UNSUPPORTED)state=State.BUFFERING;buffer="буферизация";}
-    void playing(long now){
-        state=State.PLAYING;
-        decoder="работает";
-        buffer="достаточно данных";
+    void rendered(long now){
         if(firstFrame.equals("нет") && startedNs>0)firstFrame=((now-startedNs)/1_000_000L)+" мс";
+        if(state==State.BUFFERING || state==State.RECEIVING || state==State.WAITING)state=State.BUFFERING;
+        buffer="кадр декодирован";
+    }
+    void output(long now,long positionMs,boolean playing){
+        boolean unknown=positionMs<0;
+        boolean moving=!unknown && this.positionMs>=0 && positionMs>this.positionMs+200;
+        this.positionMs=positionMs;
+        position=unknown?"не определена":positionMs+" мс";
+        if(playing && (moving || (unknown && !firstFrame.equals("нет")))){
+            state=State.PLAYING;
+            buffer="воспроизведение идёт";
+            if(firstFrame.equals("нет") && startedNs>0)firstFrame=((now-startedNs)/1_000_000L)+" мс";
+            return;
+        }
+        if(state!=State.DECODE && state!=State.UNSUPPORTED && state!=State.ENCRYPTED && state!=State.INTERRUPTED && state!=State.IDLE)
+            state=State.BUFFERING;
     }
     void decodeError(){state=State.DECODE;decoder="ошибка декодирования";}
     void unsupported(){state=State.UNSUPPORTED;decoder="формат не поддержан";}
     void interrupted(){if(state!=State.IDLE)state=State.INTERRUPTED;}
     void encrypted(){if(state!=State.IDLE)state=State.ENCRYPTED;}
-    void codecs(String video,String audio){
-        if(video!=null && !video.isEmpty())this.video=video;
-        if(audio!=null && !audio.isEmpty())this.audio=audio;
+    void table(String video,String audio){
+        if(video!=null && !video.isEmpty())tableVideo=video;
+        if(audio!=null && !audio.isEmpty())tableAudio=audio;
+    }
+    void selected(String video,String audio){
+        if(video!=null && !video.isEmpty())playerVideo=video;
+        if(audio!=null && !audio.isEmpty())playerAudio=audio;
     }
     void picture(int width,int height,float frameRate){
         if(width>0 && height>0)resolution=width+"×"+height;
@@ -56,12 +79,17 @@ final class IptvPlay {
     }
     String report(){
         return title()+"\n"
-            +"Видеокодек "+(video.isEmpty()?"ещё не определён":video)+"\n"
-            +"Аудиокодек "+(audio.isEmpty()?"ещё не определён":audio)+"\n"
+            +"Позиция плеера "+position+"\n"
+            +"Поверхность "+surface+"\n"
+            +"Видео в таблице потока "+(tableVideo.isEmpty()?"ещё не определено":tableVideo)+"\n"
+            +"Аудио в таблице потока "+(tableAudio.isEmpty()?"ещё не определено":tableAudio)+"\n"
+            +"Видео выбрано плеером "+(playerVideo.isEmpty()?"ещё не выбрано":playerVideo)+"\n"
+            +"Аудио выбрано плеером "+(playerAudio.isEmpty()?"ещё не выбрано":playerAudio)+"\n"
             +"Разрешение "+resolution+"\n"
             +"Частота кадров "+fps+"\n"
             +"Первый кадр "+firstFrame+"\n"
-            +"Декодер "+decoder+"\n"
+            +"Видеодекодер "+decoder+"\n"
+            +"Аудиодекодер "+audioDecoder+"\n"
             +"Буфер "+buffer+"\n"
             +"Пропущенные кадры "+drop+"\n";
     }

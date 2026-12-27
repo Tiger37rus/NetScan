@@ -6,9 +6,10 @@ final class IptvPipe implements IptvTap {
     private int head,size;
     private boolean closed;
     private final IptvTs ts=new IptvTs();
+    int droppedBytes;
     synchronized void open(){
         closed=false;
-        head=size=0;
+        head=size=droppedBytes=0;
         ts.reset();
         notifyAll();
     }
@@ -28,19 +29,25 @@ final class IptvPipe implements IptvTap {
         byte[] media=ts.media(udp);
         ts.feed(udp);
         if(closed || media.length==0)return;
-        for(byte value:media){
-            if(size==buf.length){
-                head=(head+1)%buf.length;
-                size--;
+        int room=buf.length-size;
+        if(media.length>room){
+            int drop=((media.length-room+187)/188)*188;
+            drop=Math.min(drop,size-(size%188));
+            if(drop>0){
+                head=(head+drop)%buf.length;
+                size-=drop;
+                droppedBytes+=drop;
             }
-            buf[(head+size)%buf.length]=value;
-            size++;
         }
+        int n=Math.min(media.length,buf.length-size);
+        n-=n%188;
+        for(int i=0;i<n;i++)buf[(head+size+i)%buf.length]=media[i];
+        size+=n;
         notifyAll();
     }
     synchronized int read(byte[] out,int offset,int length) throws InterruptedException{
-        while(size==0 && !closed)wait(200);
-        if(size==0)return closed?-1:0;
+        while(size==0 && !closed)wait();
+        if(size==0)return -1;
         int n=Math.min(length,size);
         for(int i=0;i<n;i++){
             out[offset+i]=buf[head];
@@ -50,6 +57,6 @@ final class IptvPipe implements IptvTap {
         return n;
     }
     synchronized boolean encrypted(){return ts.encrypted;}
-    synchronized String video(){return ts.video;}
-    synchronized String audio(){return ts.audio;}
+    synchronized String video(){return ts.video();}
+    synchronized String audio(){return ts.audio();}
 }

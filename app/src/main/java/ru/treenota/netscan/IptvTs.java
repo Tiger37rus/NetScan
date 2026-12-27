@@ -1,21 +1,25 @@
 package ru.treenota.netscan;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /** MPEG-TS continuity, PSI names and encryption flags. UDP loss is not inferred from CC errors. */
 final class IptvTs {
     static final int SIZE=188, NULL=0x1fff;
     int packets,errors,payloadBytes;
     boolean seen,encrypted;
-    String video="",audio="";
+    final Set<String> videos=new LinkedHashSet<>();
+    final Set<String> audios=new LinkedHashSet<>();
     private int syncMiss;
     private final Map<Integer,Integer> last=new HashMap<>();
     private final Map<Integer,Boolean> payload=new HashMap<>();
     void reset(){
         packets=errors=payloadBytes=syncMiss=0;
         seen=encrypted=false;
-        video=audio="";
+        videos.clear();
+        audios.clear();
         last.clear();
         payload.clear();
     }
@@ -100,14 +104,16 @@ final class IptvTs {
             p+=5+es;
         }
     }
+    String video(){return String.join(", ",videos);}
+    String audio(){return String.join(", ",audios);}
     private void name(int type){
-        if(type==0x01 || type==0x02)video="MPEG-2 Video";
-        else if(type==0x1b)video="H.264 / AVC";
-        else if(type==0x24)video="H.265 / HEVC";
-        else if(type==0x03 || type==0x04)audio="MPEG Audio";
-        else if(type==0x0f)audio="AAC";
-        else if(type==0x11)audio="AAC LATM";
-        else if(type==0x81)audio="AC-3";
-        else if(type==0x87)audio="E-AC-3";
+        if(type==0x01 || type==0x02)videos.add("MPEG-2 Video");
+        else if(type==0x1b)videos.add("H.264 / AVC");
+        else if(type==0x24)videos.add("H.265 / HEVC");
+        else if(type==0x03 || type==0x04)audios.add("MPEG Audio");
+        else if(type==0x0f)audios.add("AAC");
+        else if(type==0x11)audios.add("AAC LATM");
+        else if(type==0x81)audios.add("AC-3");
+        else if(type==0x87)audios.add("E-AC-3");
     }
 }
