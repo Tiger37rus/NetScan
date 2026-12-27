@@ -27,8 +27,8 @@ android {
         applicationId 'ru.treenota.netscan'
         minSdk 26
         targetSdk 35
-        versionCode 68
-        versionName '0.0.68 Alpha'
+        versionCode 69
+        versionName '0.0.69 Alpha'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

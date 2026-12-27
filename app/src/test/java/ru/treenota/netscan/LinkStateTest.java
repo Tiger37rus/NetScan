@@ -36,7 +36,13 @@ public class LinkStateTest {
         assertFalse(LinkHub.keepsActivity());
     }
     @Test public void titlesForHoldModes(){
-        assertEquals("NetScan · DHCP подключено",new LinkState(LinkState.Phase.CONNECTED,LinkState.Kind.DHCP,"","","10.0.0.2","","","",0,1,0,0,true,true,false,false,false).title());
+        LinkState dhcp=new LinkState(LinkState.Phase.CONNECTED,LinkState.Kind.DHCP,"","Маска 255.255.255.0\nШлюз 10.0.0.1\nDNS 10.0.0.1\nСервер 10.0.0.1\nАренда 43200 с","10.0.0.8","10.0.0.1","1000 Мбит/с","",1500,1,4,8,true,true,true,true,false);
+        assertEquals("NetScan · DHCP подключено",dhcp.title());
+        assertTrue(dhcp.detail(2000).contains("DHCP"));
+        assertTrue(dhcp.detail(2000).contains("Аренда 43200 с"));
+        assertTrue(dhcp.detail(2000).contains("ещё не подтверждён"));
+        assertFalse(dhcp.internetReady());
+        assertEquals("NetScan · DHCP подключено",NotifyText.title(dhcp));
         assertEquals("NetScan · Статический IP",new LinkState(LinkState.Phase.CONNECTED,LinkState.Kind.STATIC,"Дом","","10.0.0.3","","","",0,1,0,0,true,true,false,false,false).title());
         assertEquals("NetScan · Подключение…",new LinkState(LinkState.Phase.CONNECTING,LinkState.Kind.PPPOE,"","","","","","",0,1,0,0,false,false,false,false,false).title());
         assertEquals("NetScan · Ошибка подключения",new LinkState(LinkState.Phase.ERROR,LinkState.Kind.PPPOE,"","","","","","отказ",0,1,0,0,false,false,false,false,false).title());

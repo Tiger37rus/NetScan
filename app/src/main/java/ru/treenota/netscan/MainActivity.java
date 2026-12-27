@@ -368,7 +368,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode,resultCode,data);
         if(requestCode==Updates.SAVE) Updates.save(this,resultCode==RESULT_OK && data!=null ? data.getData() : null);
         if(requestCode==37){
-            if(dhcpAsix){
+            if(dhcpAsix || dhcpVpn){
                 if(resultCode==RESULT_OK)startDhcp(true);
                 else{
                     Toast.makeText(this,"Разрешение VPN не выдано. Останется только аренда DHCP.",Toast.LENGTH_LONG).show();
@@ -682,7 +682,7 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},38);
         Intent prepare=android.net.VpnService.prepare(this);
         if(prepare!=null)startActivityForResult(prepare,37);
-        else if(dhcpAsix)startDhcp(true);
+        else if(dhcpAsix || dhcpVpn)startDhcp(true);
         else startLink(true);
     }
     private void startLink(boolean internet){
@@ -732,8 +732,10 @@ public final class MainActivity extends Activity {
         liveState=label(box,state.detail(System.currentTimeMillis()),15);
         if(state.kind==LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
             label(box,"Интернет Android не включён. Сеанс работает внутри NetScan.",14);
-        if(state.kind!=LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
+        if(state.kind==LinkState.Kind.STATIC && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
             label(box,"Передача интернета Android для этого типа подключения будет отдельным этапом.",14);
+        if(state.kind==LinkState.Kind.DHCP && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
+            label(box,"Аренда получена. Интернет Android не включён.",14);
         label(box,"На Xiaomi разрешите NetScan работу без ограничений батареи, иначе система может остановить фон.",13);
         if(state.active())button(box,"Отключиться",v->PppVpnService.requestStop(this));
         else{
@@ -746,13 +748,23 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private boolean dhcpAsix,dhcpWantInternet;
+    private boolean dhcpAsix,dhcpVpn,dhcpWantInternet;
     private void connection(UsbDevice device){
         if(!CompatPolicy.longAllowed(compat(device,revs.get(device.getDeviceName())))){
             limited();
             return;
         }
         boolean asix=device.getVendorId()==0x0B95 && device.getProductId()==0x1790;
+        if(DhcpInternet.rtl(device.getVendorId(),device.getProductId())){
+            linkDevice=device;
+            dhcpVpn=true;
+            new AlertDialog.Builder(this).setTitle("Интернет через DHCP")
+                .setMessage("NetScan получит адрес у роутера и может направить интернет телефона через USB. Android попросит разрешение VPN. Wi-Fi и мобильная сеть не должны подменять это подключение.")
+                .setPositiveButton("Включить интернет",(v,i)->prepareVpn())
+                .setNegativeButton("Только аренда",(v,i)->startDhcp(false))
+                .setOnCancelListener(v->dhcpVpn=false).show();
+            return;
+        }
         if(!asix){
             new AlertDialog.Builder(this).setTitle("Подключить DHCP?")
                 .setMessage("NetScan будет продлевать аренду и в фоне. Интернет Android через DHCP на этом адаптере в этой сборке не включается.")
@@ -771,6 +783,7 @@ public final class MainActivity extends Activity {
     private void startDhcp(boolean internet){
         UsbDevice device=linkDevice;
         dhcpAsix=false;
+        dhcpVpn=false;
         dhcpWantInternet=internet;
         startHold(device,CableRun.Mode.CONNECT,null,"");
     }

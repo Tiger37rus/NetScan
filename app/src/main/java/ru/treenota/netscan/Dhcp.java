@@ -554,7 +554,11 @@ final class Dhcp implements EcmTrial.Input {
             }else if(run.mode==Mode.RATE){
                 result=new UsbRateCheck(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),first);
             }else if(run.mode==Mode.CONNECT){
-                if(run.lan && r.router!=null && r.mask!=null)
+                if(run.lan && !DhcpInternet.routeReady(r.router,r.mask)){
+                    run.stage("Аренда получена. Для интернета нужны маска и шлюз. Вымышленные параметры не подставлены.");
+                    hold(b,request,r,start);
+                    result="Аренда получена. Для интернета нужны маска и шлюз. Вымышленные параметры не подставлены.\n"+result;
+                }else if(run.lan)
                     result=new LanSession(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),start);
                 else hold(b,request,r,start);
             }

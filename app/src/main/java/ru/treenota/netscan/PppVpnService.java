@@ -59,7 +59,7 @@ public final class PppVpnService extends VpnService {
     @Override public void onRevoke(){
         internet=false;forwarding=false;
         LinkHub.set(state(LinkState.Phase.ERROR,"Системное разрешение VPN отозвано."));
-        requestStop();
+        haltNow("Системное разрешение VPN отозвано");
         super.onRevoke();
     }
     @Override public void onDestroy(){
@@ -77,8 +77,10 @@ public final class PppVpnService extends VpnService {
     private void requestStop(){life.requestStop();haltNow("остановка");}
     private void haltNow(String reason){
         if(!halt.begin(reason))return;
-        stopping=true;life.requestStop();LinkHub.stopRequested=true;LinkHub.haltIo=true;LinkHub.nextSession();
-        LinkHub.note("Аварийное отключение начато · "+reason
+        boolean emergency=reason!=null && (reason.contains("USB") || reason.contains("служб"));
+        boolean dhcp=LinkHub.pendingMode==CableRun.Mode.CONNECT;
+        stopping=true;life.requestStop();LinkHub.stopRequested=true;LinkHub.haltIo=!dhcp || emergency;LinkHub.nextSession();
+        LinkHub.note((LinkHub.haltIo?"Аварийное":"Штатное")+" отключение начато · "+reason
             +" · поток "+Thread.currentThread().getName());
         CableRun run=LinkHub.run;
         if(run!=null)run.cancel();
@@ -134,6 +136,7 @@ public final class PppVpnService extends VpnService {
         if(device==null || usb==null || !usb.hasPermission(device)){fail("USB-адаптер недоступен.");return;}
         LinkHub.note("USB · устройств "+usb.getDeviceList().size()+" · соединение открывается");
         boolean asix=device.getVendorId()==0x0B95 && device.getProductId()==0x1790;
+        boolean rtlInternet=DhcpInternet.forward(device.getVendorId(),device.getProductId(),LinkHub.pendingInternet);
         RtlEcm ecm=asix?null:RtlEcm.open(usb,device);
         StringBuilder asixLog=new StringBuilder();
         AsixPort port=asix?AsixPort.open(usb,device,LinkHub.allowForce,asixLog):null;
@@ -143,7 +146,8 @@ public final class PppVpnService extends VpnService {
         CableRun run=new CableRun(mode,this::stage,LinkHub.pendingStatic,LinkHub.pendingService);
         run.login=LinkHub.pendingLogin;
         run.target=LinkHub.pendingTarget;
-        run.lan=port!=null && mode==CableRun.Mode.CONNECT;
+        run.lan=(port!=null && mode==CableRun.Mode.CONNECT)
+            || (mode==CableRun.Mode.CONNECT && rtlInternet);
         run.session=LinkHub.nextSession();
         run.marks=new LinkMarks(System.nanoTime());
         run.marks.mark("Начало подключения");
@@ -287,9 +291,12 @@ public final class PppVpnService extends VpnService {
                 if(!ok)try{Thread.sleep(500);}catch(InterruptedException ignored){break;}
             }
         }
-        internet=ok && forwarding && !stopping;
+        boolean dns=!run.lan || DhcpInternet.dnsReady(run.dns);
+        internet=ok && forwarding && !stopping && dns;
         if(internet && run.marks!=null)run.marks.mark("Интернет подтверждён");
-        if(!stopping)LinkHub.set(connected(run,forwarding,internet,ok?"":"Доступ во внешний интернет не подтверждён."));
+        String note=internet?"":!dns?"DNS не получен. Интернет не подтверждён.":"Доступ во внешний интернет не подтверждён.";
+        if(run.lan)LinkHub.note(DhcpInternet.status(run.ipv4!=null && !run.ipv4.isEmpty(),forwarding,internet,dns));
+        if(!stopping)LinkHub.set(connected(run,forwarding,internet,note));
     }
     private void stage(String text){
         CableRun run=LinkHub.run;
@@ -331,7 +338,8 @@ public final class PppVpnService extends VpnService {
                 ip=end<0?rest:rest.substring(0,end);
             }
         }
-        String extra=run.mask==null||run.mask.isEmpty()?"":"Маска "+run.mask+"\nШлюз "+run.gateway+"\nDNS "+run.dns+"\nСервер "+run.server;
+        String extra=run.mask==null||run.mask.isEmpty()?"":"Маска "+run.mask+"\nШлюз "+run.gateway+"\nDNS "+run.dns+"\nСервер "+run.server
+            +(run.leaseSec>0?"\nАренда "+run.leaseSec+" с":"");
         return new LinkState(LinkState.Phase.CONNECTED,kind(),LinkHub.pendingProfile,extra,
             ip==null?"":ip,run.dns,run.link,error,run.mru,startedAt,rx,tx,
             true,ip!=null && !ip.isEmpty(),run.mode==CableRun.Mode.ONLINE || (run.lan && path),path,inet);

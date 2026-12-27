@@ -8,6 +8,7 @@ final class LanSession {
     private final LanMarker.Output output;
     private final CableRun run;
     private final java.util.function.LongSupplier clock;
+    private boolean firstOut;
     LanSession(EcmTrial.Input input,LanMarker.Output output,CableRun run,java.util.function.LongSupplier clock){
         this.input=input;this.output=output;this.run=run;this.clock=clock;
     }
@@ -23,8 +24,11 @@ final class LanSession {
         run.gateway=Dhcp.ip(ack.router,0);
         run.server=ack.server==null?"":Dhcp.ip(ack.server,0);
         run.dns=ack.dns==null?"":ack.dns;
+        run.leaseSec=ack.duration==0xffffffffL?0:ack.duration;
         run.mru=path.mtu;
-        boolean release=true;
+        run.stage("Начало передачи DHCP");
+        boolean release=true,firstIn=false;
+        firstOut=false;
         int renewals=0;
         long lifetime=ack.duration==0xffffffffL?Long.MAX_VALUE:ack.duration*1000L;
         long t2=ack.t2>0 && ack.t2<ack.duration?ack.t2*1000L:lifetime/8*7;
@@ -70,6 +74,7 @@ final class LanSession {
                 }
                 byte[] ip=path.unwrap(buffer,n,now);
                 if(ip!=null){
+                    if(!firstIn){firstIn=true;LinkHub.note("Первый входящий IPv4");}
                     if(step>0 && step<4 && path.echoReply(ip,ip.length,0x4e53,step,step==1?path.gateway:step==2?new byte[]{1,1,1,1}:new byte[]{8,8,8,8}))
                         probes=probeName(step-1)+" · ответ получен";
                     else if(step>0 && path.dnsReply(ip,ip.length,0x4e53,path.dns1))
@@ -89,7 +94,7 @@ final class LanSession {
         }catch(RuntimeException e){
             probes="Сеанс DHCP прерван при обмене по USB.";
         }finally{
-            if(release && !run.cancelled() && !LinkHub.haltIo)send(Dhcp.message(request,ack,true),path);
+            if(release && !LinkHub.haltIo)release(Dhcp.message(request,ack,true),path);
             else if(release)LinkHub.note("DHCPRELEASE пропущен при остановке.");
             run.stage(card(renewals)+"\n"+probes+"\n"+path.stats());
         }
@@ -97,7 +102,8 @@ final class LanSession {
     }
     private String card(int renewals){
         return "DHCP · адрес получен\nIP "+run.ipv4+"\nМаска "+run.mask+"\nШлюз "+run.gateway
-            +"\nDNS "+run.dns+"\nСервер "+run.server+"\nПродлений "+renewals;
+            +"\nDNS "+run.dns+"\nСервер "+run.server
+            +"\nАренда "+(run.leaseSec==0?"без срока":run.leaseSec+" с")+"\nПродлений "+renewals;
     }
     private String probeName(int step){
         return step==0?"шлюза":step==1?"1.1.1.1":step==2?"8.8.8.8":"DNS";
@@ -121,7 +127,9 @@ final class LanSession {
             path.tunIn++;
             if(!RoutePlan.dhcp(run.ipv4,path.prefix,path.mtu,run.dns,"").allows(packet,n)){path.drop("обход туннеля");continue;}
             byte[] frame=path.wrap(packet,n,now);
-            if(frame!=null)send(frame,path);
+            if(frame!=null){
+                if(send(frame,path) && !firstOut){firstOut=true;LinkHub.note("Первый исходящий IPv4");}
+            }
         }
     }
     private boolean send(byte[] frame,LanPath path){
@@ -130,6 +138,13 @@ final class LanSession {
         try{ok=output.send(frame)==frame.length;}catch(RuntimeException ignored){}
         path.sent(ok);
         if(!ok && path.usbFail==1)LinkHub.note("DHCP-сеть · первая ошибка передачи · "+path.stats());
+        return ok;
+    }
+    private boolean release(byte[] frame,LanPath path){
+        if(frame==null || LinkHub.haltIo)return false;
+        boolean ok=false;
+        try{ok=output.send(frame)==frame.length;}catch(RuntimeException ignored){}
+        path.sent(ok);
         return ok;
     }
 }

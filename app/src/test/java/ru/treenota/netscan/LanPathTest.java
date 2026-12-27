@@ -99,6 +99,24 @@ public class LanPathTest {
         assertNotNull(path.wrap(ping,ping.length,1));
         assertEquals(0,path.tunIn);
     }
+    @Test public void tcpUdpAndMtuStayOnPath(){
+        LanPath path=path();
+        path.learn(gw,router,1);
+        byte[] tcp=new byte[40];
+        tcp[0]=0x45;Dhcp.put(tcp,2,40);tcp[9]=6;
+        System.arraycopy(local,0,tcp,12,4);System.arraycopy(new byte[]{1,1,1,1},0,tcp,16,4);
+        assertNotNull(path.wrap(tcp,40,1));
+        byte[] udp=tcp.clone();udp[9]=17;
+        assertNotNull(path.wrap(udp,40,1));
+        byte[] big=new byte[1600];
+        big[0]=0x45;Dhcp.put(big,2,1600);big[9]=6;
+        System.arraycopy(local,0,big,12,4);System.arraycopy(gw,0,big,16,4);
+        assertNull(path.wrap(big,1600,1));
+        RoutePlan plan=RoutePlan.dhcp("192.168.1.205",24,1500,"192.168.1.1","");
+        assertTrue(plan.allows(tcp,40));
+        assertTrue(plan.allows(udp,40));
+        assertFalse(plan.allows(big,1600));
+    }
     @Test public void usbFailureIsNotDelivery(){
         LanPath path=path();
         path.sent(false);

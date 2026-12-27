@@ -279,6 +279,32 @@ public class DhcpTest {
     @Test public void broadcastRebind(){assertTrue(session(3).contains("Продлений 1"));}
     @Test public void unicastRenew(){assertTrue(session(4).contains("Продлений 1"));}
 
+    @Test public void connectLanNeedsRealGateway(){
+        long[] time={0};
+        int[] acks={0};
+        java.util.List<byte[]> packets=new java.util.ArrayList<>();
+        CableRun run=new CableRun(CableRun.Mode.CONNECT,s->{});
+        run.lan=true;
+        Dhcp check=new Dhcp((buf,t)->{
+            time[0]+=t*1000000L;
+            byte[] frame=reply(packets.get(packets.size()-1));
+            frame[6]=2;
+            if(packets.size()>=2){
+                frame[284]=5;
+                byte[] options={53,1,5,54,4,10,0,0,1,1,4,-1,-1,-1,0,6,4,1,1,1,1,51,4,0,0,0,60,-1};
+                java.util.Arrays.fill(frame,282,frame.length,(byte)0);
+                System.arraycopy(options,0,frame,282,options.length);
+                acks[0]++;
+                if(acks[0]>2){run.cancel();return -1;}
+            }
+            System.arraycopy(frame,0,buf,0,frame.length);
+            return frame.length;
+        },q->{packets.add(q.clone());return q.length;},run,new byte[]{2,1,2,3,4,5},()->time[0]);
+        check.read(new byte[2048],5000);
+        assertTrue(check.summary(),check.summary().contains("маска и шлюз") || check.summary().contains("Вымышленные"));
+        assertFalse(check.summary().contains("Интернет подтверждён"));
+    }
+
     @Test public void sameMacAndTiming(){
         for(CableRun.Mode mode:new CableRun.Mode[]{CableRun.Mode.OFFER,CableRun.Mode.OPERATOR}){
             byte[] mac={2,1,2,3,4,5};
