@@ -688,13 +688,27 @@ public final class MainActivity extends Activity {
         form.setPadding(dp(22),dp(10),dp(22),dp(12));
         body.addView(form);
         if(!names.isEmpty())label(form,"Профиль",14);
-        Spinner profiles=new Spinner(this);
-        java.util.List<String> entries=new java.util.ArrayList<>(names);
-        entries.add("Разовый вход без сохранения");
-        profiles.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,entries));
-        profiles.setSelection(Math.max(0,names.indexOf(ui.getString("last",""))));
-        profiles.setMinimumHeight(dp(48));
-        form.addView(profiles);
+        RadioGroup choices=new RadioGroup(this);
+        choices.setOrientation(LinearLayout.VERTICAL);
+        choices.setSaveEnabled(false);
+        for(int i=0;i<=names.size();i++){
+            RadioButton row=new RadioButton(this);
+            row.setId(View.generateViewId());
+            row.setSaveEnabled(false);
+            row.setText(i==names.size()?"Разовый вход без сохранения":names.get(i));
+            row.setTextColor(i==names.size()?accent:ink);
+            row.setTextSize(16);
+            row.setMinHeight(dp(48));
+            row.setPadding(dp(10),0,dp(6),0);
+            choices.addView(row,new RadioGroup.LayoutParams(-1,-2));
+        }
+        form.addView(choices);
+        if(names.size()<=1)choices.check(choices.getChildAt(0).getId());
+        java.util.function.IntSupplier selection=()->{
+            int id=choices.getCheckedRadioButtonId();
+            if(id==View.NO_ID)return -1;
+            return choices.indexOfChild(choices.findViewById(id));
+        };
         LinearLayout once=new LinearLayout(this);
         once.setOrientation(LinearLayout.VERTICAL);
         once.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -709,19 +723,9 @@ public final class MainActivity extends Activity {
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         }
         once.setVisibility(names.isEmpty()?View.VISIBLE:View.GONE);
-        profiles.setVisibility(names.isEmpty()?View.GONE:View.VISIBLE);
-        if(names.isEmpty())label(form,"Разовый вход. Сохранить профиль можно в разделе «Сеть» → «Управление профилями».",13);
-        profiles.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            @Override public void onNothingSelected(AdapterView<?> parent){}
-            @Override public void onItemSelected(AdapterView<?> parent,View view,int index,long id){
-                boolean temporary=index==names.size();
-                user.setText("");pass.setText("");serviceField.setText("");
-                pass.setError(null);user.setError(null);serviceField.setError(null);
-                user.setVisibility(temporary?View.VISIBLE:View.GONE);
-                serviceField.setVisibility(temporary?View.VISIBLE:View.GONE);
-                once.setVisibility(temporary?View.VISIBLE:View.GONE);
-            }
-        });
+        if(names.isEmpty())label(form,"Сохранить профиль можно в разделе «Сеть» → «Управление профилями».",13);
+        TextView selectedProfile=label(form,"",14);
+        selectedProfile.setTextColor(accent);
         CheckBox vpn=new CheckBox(this);
         vpn.setText("Интернет на телефоне через VPN");
         vpn.setChecked(ui.getBoolean("vpn",false));
@@ -748,15 +752,32 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Отмена",null).create();
         sheet.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if(!diagnostic)button(form,"Проверить линию без входа",v->{
-            String service=profiles.getSelectedItemPosition()==names.size()?serviceField.getText().toString().trim():"";
+            String service=selection.getAsInt()==names.size()?serviceField.getText().toString().trim():"";
             if(bytes(service)>255){serviceField.setError("До 255 байт");return;}
             sheet.dismiss();pppoeTest(device,service);
         });
         sheet.setOnDismissListener(d->{user.setText("");pass.setText("");serviceField.setText("");});
         sheet.show();
         Button go=sheet.getButton(DialogInterface.BUTTON_POSITIVE);
+        Runnable refreshChoice=()->{
+            int at=selection.getAsInt();
+            boolean temporary=at==names.size();
+            selectedProfile.setText(at<0?"Выберите профиль для подключения":
+                temporary?"Разовый вход":"Выбран профиль · "+names.get(at));
+            go.setEnabled(at>=0);
+            user.setVisibility(temporary?View.VISIBLE:View.GONE);
+            serviceField.setVisibility(temporary?View.VISIBLE:View.GONE);
+            once.setVisibility(temporary?View.VISIBLE:View.GONE);
+        };
+        choices.setOnCheckedChangeListener((group,id)->{
+            user.setText("");pass.setText("");serviceField.setText("");
+            user.setError(null);pass.setError(null);serviceField.setError(null);
+            pap.setChecked(false);
+            refreshChoice.run();
+        });
+        refreshChoice.run();
         go.setOnClickListener(v->{
-            int index=profiles.getSelectedItemPosition();
+            int index=selection.getAsInt();
             if(index<0)return;
             boolean temporary=index==names.size();
             String name=temporary?"":names.get(index);
@@ -764,8 +785,9 @@ public final class MainActivity extends Activity {
             int choice=mode.getSelectedItemPosition();
             java.util.function.Consumer<String[]> launch=data->{
                 if(!sheet.isShowing() || isFinishing() || isDestroyed())return;
+                for(int j=0;j<choices.getChildCount();j++)choices.getChildAt(j).setEnabled(true);
                 go.setEnabled(true);
-                if(index!=profiles.getSelectedItemPosition() || online!=(!diagnostic && vpn.isChecked())
+                if(index!=selection.getAsInt() || online!=(!diagnostic && vpn.isChecked())
                         || allowPap!=pap.isChecked() || choice!=mode.getSelectedItemPosition())return;
                 if(data[0].isEmpty() || bytes(data[0])>255 || bytes(data[1])>255 || bytes(data[2])>255){
                     Toast.makeText(this,"Проверьте поля профиля в разделе «Сеть»",Toast.LENGTH_LONG).show();return;
@@ -784,15 +806,15 @@ public final class MainActivity extends Activity {
                     }
                 }
                 sheet.dismiss();
-                if(!temporary)ui.edit().putString("last",name).apply();
+                String sessionName=temporary?"Разовый вход":name;
                 if(!diagnostic)ui.edit().putBoolean("vpn",online).apply();
                 PppLogin login=new PppLogin(data[0],password,allowPap);
                 if(choice==1){
-                    manualQuickVpn=online;
+                    manualQuickVpn=online;manualProfileName=sessionName;
                     manualDevice=device;manualService=data[2];manualLogin=login;
                     read(device,Task.PPPOE,null,data[2]);
                 }else quickLink(device,data[2],login,new PppTarget(choice==2?
-                    PppTarget.Mode.PREFERRED:PppTarget.Mode.AUTO,choice==2?ac:"",choice==2?mac:""),online);
+                    PppTarget.Mode.PREFERRED:PppTarget.Mode.AUTO,choice==2?ac:"",choice==2?mac:""),online,sessionName);
             };
             if(temporary){
                 String login=user.getText().toString().trim();
@@ -803,29 +825,32 @@ public final class MainActivity extends Activity {
                 return;
             }
             go.setEnabled(false);
+            for(int j=0;j<choices.getChildCount();j++)choices.getChildAt(j).setEnabled(false);
             IO.execute(()->{
                 try{
                     String[] data=PppoeVault.open(PppoeVault.key(false),name,vault.getString(name,""));
                     runOnUiThread(()->launch.accept(data));
                 }catch(Exception e){runOnUiThread(()->{
-                    if(sheet.isShowing()){go.setEnabled(true);Toast.makeText(this,"Не удалось открыть профиль",Toast.LENGTH_LONG).show();}
+                    if(sheet.isShowing()){for(int j=0;j<choices.getChildCount();j++)choices.getChildAt(j).setEnabled(true);go.setEnabled(true);Toast.makeText(this,"Не удалось открыть профиль",Toast.LENGTH_LONG).show();}
                 });}
             });
         });
     }
     private static int bytes(String value){return value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;}
     private boolean manualQuickVpn;
-    private void quickLink(UsbDevice device,String service,PppLogin login,PppTarget target,boolean online){
+    private String manualProfileName="";
+    private void quickLink(UsbDevice device,String service,PppLogin login,PppTarget target,boolean online,String sessionName){
         if(CompatPolicy.diagnosticPppoe(compat(device,revs.get(device.getDeviceName())))){
             read(device,Task.AUTH,null,service,login,target);
             return;
         }
         linkDevice=device;linkService=service;linkLogin=login;linkTarget=target;
-        linkProfile=target.ac.isEmpty()?"PPPoE":target.ac;
+        linkProfile=sessionName;
         if(online)prepareVpn();else startLink(false);
     }
     private void showManual(UsbDevice device,java.util.List<PppoeDiscovery.Seen> found){
         boolean quick=manualQuickVpn;manualQuickVpn=false;
+        String sessionName=manualProfileName;manualProfileName="";
         PppLogin login=manualLogin;
         String service=manualService;
         manualLogin=null;manualDevice=null;manualService=null;
@@ -845,7 +870,7 @@ public final class MainActivity extends Activity {
                 PppoeDiscovery.Seen seen=found.get(i);
                 PppTarget selected=new PppTarget(PppTarget.Mode.MANUAL,
                     seen.rawName.isEmpty()?seen.name:seen.rawName,seen.mac);
-                quickLink(device,service,login,selected,quick);
+                quickLink(device,service,login,selected,quick,sessionName);
             }).setNegativeButton("Отмена",(d,i)->login.clear())
             .setOnCancelListener(d->login.clear()).show();
     }
