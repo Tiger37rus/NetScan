@@ -35,7 +35,7 @@ public final class MainActivity extends Activity {
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
         ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), AUTH("проверка PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии"),
-        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут"), LAN_CHECK("проверка DHCP без VPN"), USB_RATE("испытание USB без VPN");
+        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут"), LAN_CHECK("проверка DHCP без VPN"), USB_RATE("испытание USB без VPN"), IPTV("IPTV / Multicast");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -101,7 +101,8 @@ public final class MainActivity extends Activity {
                 if (d != null) {
                     if (present(d) && usb.hasPermission(d)) {
                         log(id(d) + " · разрешение получено");
-                        read(d,Task.INFO);
+                        if(iptvPending){iptvPending=false;startIptv();}
+                        else read(d,Task.INFO);
                     } else log(id(d) + " · разрешение не получено или USB отключён");
                 }
             } else {
@@ -770,6 +771,10 @@ public final class MainActivity extends Activity {
 
     private boolean dhcpAsix,dhcpVpn,dhcpWantInternet,staticVpn;
     private StaticProfile staticProfile;
+    private IptvChannel iptvChannel;
+    private boolean iptvPending;
+    private String iptvListId="";
+    private java.util.List<IptvList> iptvLists=new java.util.ArrayList<>();
     private void offerStatic(UsbDevice device,StaticProfile profile){
         String rev=revs.get(device.getDeviceName());
         boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
@@ -903,7 +908,10 @@ public final class MainActivity extends Activity {
                 }
             }
             if(!activeRun.lastStage.isEmpty())displayStage(activeRun.lastStage);
-            button(box,activeRun.mode==CableRun.Mode.CHECK || activeRun.mode==CableRun.Mode.RATE?"Отменить проверку":activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
+            if(activeRun.mode==CableRun.Mode.IPTV){
+                button(box,"Продолжить ожидание",v->{if(activeRun!=null)activeRun.iptvContinue=true;});
+            }
+            button(box,activeRun.mode==CableRun.Mode.CHECK || activeRun.mode==CableRun.Mode.RATE || activeRun.mode==CableRun.Mode.IPTV?"Отменить проверку":activeRun.mode==CableRun.Mode.ONLINE || activeRun.profile!=null || activeRun.mode==CableRun.Mode.CONNECT?"Отключиться":"Остановить",v->{
                 LinkHub.note("Запрос отмены");
                 if(activeRun!=null)activeRun.cancel();
                 LinkHub.haltIo=true;
@@ -1236,6 +1244,239 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void fillChecks(){
+        if(iptvLists.isEmpty())iptvLists=IptvLibrary.load(getSharedPreferences(IptvLibrary.PREFS,0));
+        if(busy || pending!=null){
+            showProgress();
+            return;
+        }
+        LinearLayout box=card(devices,surface);
+        label(box,"IPTV / Multicast",20);
+        label(box,"Проверка одного выбранного потока. Списки хранятся только на телефоне и на сервер не отправляются.",14);
+        label(box,"Если поток идёт в отдельном VLAN, эта сборка его не настраивает. Произвольный адрес не подставляется.",13);
+        IptvList selected=selectedList();
+        action(box,selected==null?"Список не выбран":"Список · "+selected.name,true,v->pickList());
+        IptvChannel channel=selectedChannel(selected);
+        action(box,channel==null?"Канал не выбран":"Канал · "+channel.name,channel!=null || selected!=null,v->pickChannel());
+        action(box,"Управление списками",true,v->editLists());
+        action(box,"Добавить адрес вручную",true,v->manualChannel());
+        action(box,"Импорт M3U",true,v->importM3u());
+        action(box,"Экспорт M3U",selected!=null,v->exportM3u());
+        primary(box,"Запустить проверку",v->startIptv());
+        for(UsbDevice d:usb.getDeviceList().values())showResult(box,d.getDeviceName());
+        showResult(box,"system-ethernet");
+    }
+    private IptvList selectedList(){
+        for(IptvList list:iptvLists)if(list.id.equals(iptvListId))return list;
+        return iptvLists.isEmpty()?null:iptvLists.get(0);
+    }
+    private IptvChannel selectedChannel(IptvList list){
+        if(list==null || iptvChannel==null)return null;
+        IptvChannel found=list.find(iptvChannel.key());
+        return found!=null?found:iptvChannel;
+    }
+    private void saveIptv(){IptvLibrary.save(getSharedPreferences(IptvLibrary.PREFS,0),iptvLists);}
+    private void pickList(){
+        if(iptvLists.isEmpty()){editLists();return;}
+        String[] names=new String[iptvLists.size()];
+        for(int i=0;i<names.length;i++)names[i]=iptvLists.get(i).name;
+        new AlertDialog.Builder(this).setTitle("IPTV-список").setItems(names,(d,i)->{
+            iptvListId=iptvLists.get(i).id;iptvChannel=null;scan();
+        }).show();
+    }
+    private void pickChannel(){
+        IptvList list=selectedList();
+        if(list==null || list.channels.isEmpty()){manualChannel();return;}
+        String[] names=new String[list.channels.size()];
+        for(int i=0;i<names.length;i++)names[i]=list.channels.get(i).name;
+        new AlertDialog.Builder(this).setTitle("Канал").setItems(names,(d,i)->{
+            iptvChannel=list.channels.get(i);
+            if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV)activeRun.iptv=iptvChannel;
+            scan();
+        }).show();
+    }
+    private void editLists(){
+        String[] items={"Создать список","Изменить выбранный","Удалить выбранный"};
+        new AlertDialog.Builder(this).setTitle("Локальные списки").setItems(items,(d,i)->{
+            if(i==0)editList(null);
+            else if(i==1)editList(selectedList());
+            else deleteList();
+        }).show();
+    }
+    private void editList(IptvList existing){
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText name=field(form,"Название",existing==null?"":existing.name);
+        EditText operator=field(form,"Оператор, необязательно",existing==null?"":existing.operator);
+        EditText country=field(form,"Страна, необязательно",existing==null?"":existing.country);
+        EditText region=field(form,"Регион, необязательно",existing==null?"":existing.region);
+        EditText city=field(form,"Город, необязательно",existing==null?"":existing.city);
+        EditText comment=field(form,"Комментарий, необязательно",existing==null?"":existing.comment);
+        new AlertDialog.Builder(this).setTitle(existing==null?"Новый список":"Список").setView(form)
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Сохранить",(d,i)->{
+                try{
+                    IptvList list=existing==null?new IptvList(null,name.getText().toString()):existing;
+                    list.name=name.getText().toString().trim();
+                    if(list.name.isEmpty())throw new IllegalArgumentException("Укажите название списка");
+                    list.operator=operator.getText().toString().trim();
+                    list.country=country.getText().toString().trim();
+                    list.region=region.getText().toString().trim();
+                    list.city=city.getText().toString().trim();
+                    list.comment=comment.getText().toString().trim();
+                    if(existing==null){iptvLists.add(list);iptvListId=list.id;}
+                    saveIptv();scan();
+                }catch(RuntimeException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
+            }).show();
+    }
+    private void deleteList(){
+        IptvList list=selectedList();
+        if(list==null)return;
+        new AlertDialog.Builder(this).setTitle("Удалить список?")
+            .setMessage(list.name)
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Удалить",(d,i)->{
+                iptvLists.remove(list);iptvListId="";iptvChannel=null;saveIptv();scan();
+            }).show();
+    }
+    private EditText field(LinearLayout form,String hint,String value){
+        EditText edit=new EditText(this);
+        edit.setHint(hint);
+        edit.setText(value==null?"":value);
+        edit.setTextColor(ink);
+        edit.setHintTextColor(dark?0xff98aabc:0xff66788c);
+        form.addView(edit);
+        return edit;
+    }
+    private void manualChannel(){
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText name=field(form,"Название","");
+        EditText group=field(form,"Multicast IPv4","");
+        EditText port=field(form,"UDP-порт","");
+        EditText source=field(form,"Источник, необязательно","");
+        EditText comment=field(form,"Комментарий, необязательно","");
+        final boolean[] rtp={false};
+        CheckBox kind=new CheckBox(this);
+        kind.setText("Поток RTP");
+        kind.setTextColor(ink);
+        kind.setOnCheckedChangeListener((b,on)->rtp[0]=on);
+        form.addView(kind);
+        new AlertDialog.Builder(this).setTitle("Адрес потока").setView(form)
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Сохранить",(d,i)->{
+                try{
+                    IptvChannel channel=new IptvChannel(name.getText().toString(),group.getText().toString(),
+                        Integer.parseInt(port.getText().toString().trim()),
+                        rtp[0]?IptvChannel.Kind.RTP:IptvChannel.Kind.UDP,
+                        source.getText().toString(),comment.getText().toString());
+                    IptvList list=selectedList();
+                    if(list==null){
+                        list=new IptvList(null,"Мои каналы");
+                        iptvLists.add(list);iptvListId=list.id;
+                    }
+                    list.channels.add(channel);
+                    iptvChannel=channel;
+                    saveIptv();scan();
+                }catch(RuntimeException e){
+                    Toast.makeText(this,e.getMessage()==null?"Проверьте адрес и порт":e.getMessage(),Toast.LENGTH_LONG).show();
+                }
+            }).show();
+    }
+    private void importM3u(){
+        EditText edit=new EditText(this);
+        edit.setHint("Вставьте текст M3U");
+        edit.setMinLines(6);
+        new AlertDialog.Builder(this).setTitle("Импорт M3U").setView(edit)
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Импорт",(d,i)->{
+                java.util.List<IptvChannel> channels=IptvM3u.parse(edit.getText().toString());
+                if(channels.isEmpty()){
+                    Toast.makeText(this,"Подходящих multicast-адресов нет",Toast.LENGTH_LONG).show();
+                    return;
+                }
+                IptvList list=selectedList();
+                if(list==null){list=new IptvList(null,"Импорт M3U");iptvLists.add(list);iptvListId=list.id;}
+                list.channels.addAll(channels);
+                saveIptv();scan();
+            }).show();
+    }
+    private void exportM3u(){
+        IptvList list=selectedList();
+        if(list==null)return;
+        Intent send=new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT,IptvM3u.export(list));
+        startActivity(Intent.createChooser(send,"Экспорт M3U"));
+    }
+    private void startIptv(){
+        IptvChannel channel=selectedChannel(selectedList());
+        if(channel==null){
+            Toast.makeText(this,"Выберите канал или добавьте адрес",Toast.LENGTH_LONG).show();
+            return;
+        }
+        if(busy || LinkHub.keepsActivity() || UsbOwner.busy()){
+            Toast.makeText(this,"Сначала завершите текущее подключение",Toast.LENGTH_LONG).show();
+            return;
+        }
+        iptvChannel=channel;
+        UsbDevice rtl=null,classic=null,asixB=null;
+        if(usb!=null)for(UsbDevice d:usb.getDeviceList().values()){
+            String rev=revs.get(d.getDeviceName());
+            if(d.getVendorId()==0x0BDA && d.getProductId()==0x8153)rtl=d;
+            else if(DhcpInternet.classic(d.getVendorId(),d.getProductId(),rev))classic=d;
+            else if(DhcpInternet.ax88179b(d.getVendorId(),d.getProductId(),rev))asixB=d;
+        }
+        boolean system=monitor!=null && monitor.connected();
+        IptvPath.Kind path=IptvPath.choose(rtl!=null,classic!=null,rtl==null && classic==null && asixB!=null,system,LinkHub.forceAutonomous);
+        if(path==IptvPath.Kind.UNAVAILABLE){
+            board.put(ResultBoard.CHECKS,asixB!=null?asixB.getDeviceName():"system-ethernet",IptvMeter.unavailable(),time());
+            scan();
+            return;
+        }
+        if(path==IptvPath.Kind.SYSTEM){startIptvSystem(channel);return;}
+        UsbDevice device=path==IptvPath.Kind.RTL?rtl:classic;
+        if(device==null){Toast.makeText(this,"Подключите Ethernet-адаптер",Toast.LENGTH_LONG).show();return;}
+        if(!usb.hasPermission(device)){iptvPending=true;request(device);return;}
+        if(path==IptvPath.Kind.CLASSIC_USB && system){
+            new AlertDialog.Builder(this).setTitle("Принудительный автономный режим")
+                .setMessage("Штатный Ethernet будет временно отключён, пока NetScan держит адаптер. После проверки управление должно вернуться Android.")
+                .setNegativeButton("Отмена",null)
+                .setPositiveButton("Продолжить",(v,i)->read(device,Task.IPTV)).show();
+            return;
+        }
+        read(device,Task.IPTV);
+    }
+    private void startIptvSystem(IptvChannel channel){
+        originSection=ResultBoard.CHECKS;
+        CableRun run=new CableRun(CableRun.Mode.IPTV,stage->runOnUiThread(()->{
+            if(progressText!=null && activeRun!=null && !activeRun.cancelled())displayStage(stage);
+        }));
+        run.iptv=channel;
+        run.keepAcrossPause=true;
+        activeRun=run;
+        busy=true;
+        holdScreen(true);
+        scan();
+        IO.execute(()->{
+            String text;
+            try{
+                text=IptvSystem.open(monitor==null?null:monitor.network(),
+                    monitor==null?"":monitor.iface(),
+                    monitor==null?"":monitor.ipv4(),run);
+            }catch(RuntimeException e){text=IptvMeter.unavailable();}
+            String result=text;
+            runOnUiThread(()->{
+                busy=false;activeRun=null;holdScreen(false);
+                board.put(ResultBoard.CHECKS,"system-ethernet",result,time());
+                log(result);
+                scan();
+            });
+        });
+    }
+
     private void scan() {
         indicators.clear();
         resultLabels.clear();
@@ -1254,9 +1495,7 @@ public final class MainActivity extends Activity {
             showLink();
         }
         if(section==2){
-            LinearLayout empty=card(devices,surface);
-            label(empty,"Пользовательские проверки появятся здесь позже.",14);
-            for(UsbDevice d:usb.getDeviceList().values())showResult(empty,d.getDeviceName());
+            fillChecks();
             return;
         }
         if (busy || pending != null) {
@@ -1433,7 +1672,8 @@ public final class MainActivity extends Activity {
                 task==Task.OFFER?CableRun.Mode.OFFER:
                 task==Task.ASIX_WATCH?CableRun.Mode.WATCH:
                 task==Task.LAN_CHECK?CableRun.Mode.CHECK:
-                task==Task.USB_RATE?CableRun.Mode.RATE:null;
+                task==Task.USB_RATE?CableRun.Mode.RATE:
+                task==Task.IPTV?CableRun.Mode.IPTV:null;
         int token=generation;
         CableRun run=mode==null?null:new CableRun(mode,stage->runOnUiThread(()->{
             if(generation==token && progressText!=null && activeRun!=null && !activeRun.cancelled())
@@ -1441,7 +1681,8 @@ public final class MainActivity extends Activity {
         }),profile,service);
         if(run!=null){
             run.login=login;run.target=target;
-            if(task==Task.ASIX_WATCH || task==Task.LAN_CHECK || task==Task.USB_RATE)run.keepAcrossPause=true;
+            if(task==Task.ASIX_WATCH || task==Task.LAN_CHECK || task==Task.USB_RATE || task==Task.IPTV)run.keepAcrossPause=true;
+            if(task==Task.IPTV)run.iptv=iptvChannel;
             if(task==Task.LAN_CHECK){
                 run.deadlineNs=System.nanoTime()+55_000_000_000L;
                 run.uiStarted=SystemClock.elapsedRealtime();
@@ -1720,7 +1961,9 @@ public final class MainActivity extends Activity {
             byte[] mac=EcmAddress.read(raw,(index,lang,b)->c.controlTransfer(0x80,6,0x0300|index,lang,b,b.length,650));
             out.append(mac!=null?"MAC из ECM\n":"Временный MAC\n");
             test=(run.mode==CableRun.Mode.ONLINE || run.mode==CableRun.Mode.AUTH || run.mode==CableRun.Mode.PPPOE || run.mode==CableRun.Mode.SESSION)?new PppoeDiscovery(source,sink,run,mac,System::nanoTime):
-                run.mode==CableRun.Mode.STATIC?run.profile.check(source,sink,run,mac):new Dhcp(source,sink,run,mac,System::nanoTime);
+                run.mode==CableRun.Mode.STATIC?run.profile.check(source,sink,run,mac):
+                run.mode==CableRun.Mode.IPTV && run.profile!=null?new IptvSession(source,sink,run,mac,run.profile.local,System::nanoTime).input():
+                new Dhcp(source,sink,run,mac,System::nanoTime);
             if(run.mode==CableRun.Mode.OPERATOR){
                 Dhcp dhcp=(Dhcp)test;
                 test=new OperatorScan(dhcp,new PppoeDiscovery(source,sink,run,mac,System::nanoTime),run);
@@ -1735,8 +1978,9 @@ public final class MainActivity extends Activity {
                         claimed=management!=null && c.claimInterface(management,false);
                         if(claimed){
                             // CDC ECM SET_ETHERNET_PACKET_FILTER: directed and broadcast.
-                            int rc=c.controlTransfer(0x21,0x43,0x0c,0,null,0,600);
-                            out.append(" · ECM filter 0x0C=").append(rc==0?"OK":"отказ");
+                            int filter=run!=null && run.mode==CableRun.Mode.IPTV?0x0e:0x0c;
+                            int rc=c.controlTransfer(0x21,0x43,filter,0,null,0,600);
+                            out.append(" · ECM filter 0x").append(Integer.toHexString(filter)).append("=").append(rc==0?"OK":"отказ");
                         }else out.append(" · ECM filter недоступен");
                     }catch(RuntimeException e){out.append(" · ECM filter не установлен");}
                     return selected.read(buffer,timeout);
@@ -1848,8 +2092,31 @@ public final class MainActivity extends Activity {
             out.append("Интерфейс USB освобождён\n");
         }
     }
+    private String classicIptv(UsbDevice d,UsbDeviceConnection c,StringBuilder out,CableRun run){
+        boolean system=monitor!=null && monitor.connected();
+        if(system && !LinkHub.forceAutonomous)
+            return "Штатный Ethernet не перехватывается. Для своего драйвера включите инженерный автономный режим.";
+        if(run==null || run.mode!=CableRun.Mode.IPTV)return "Проверка IPTV не запускалась.";
+        if(run.cancelled())return "Проверка остановлена.";
+        AsixClassic port=AsixClassic.attach(c,d,true,false,out);
+        if(port==null)return "Не удалось открыть AX88179 для IPTV.";
+        try{
+            out.append("MAC адаптера · ").append(AsixPort.macText(port.mac)).append("\n");
+            macs.put(d.getDeviceName(),AsixPort.macText(port.mac));
+            if(!AsixGuard.networkAllowed(port.link))
+                return "Физический линк не восстановлен. Сетевой обмен не запускался.";
+            EcmTrial.Input test=run.profile!=null
+                ?new IptvSession(port.input(),port.output(),run,port.mac,run.profile.local,System::nanoTime).input()
+                :new Dhcp(port.input(),port.output(),run,port.mac,System::nanoTime);
+            return port.run(test);
+        }finally{
+            port.close();
+            out.append("Интерфейс USB освобождён\n");
+        }
+    }
     private String classicTrial(UsbDevice d,UsbDeviceConnection c,String rev,StringBuilder out,CableRun run,Task task){
         if(!AsixClassic.revision(rev))return "Ревизия не AX88179.";
+        if(task==Task.IPTV)return classicIptv(d,c,out,run);
         if(task!=Task.USB_RATE)return "Для AX88179 в этой сборке доступно только испытание USB без VPN.";
         if(!experimental)return "Включите экспериментальный захват. Штатный Ethernet не переключается сам.";
         if(run==null || run.mode!=CableRun.Mode.RATE)return "Обмен не запускался.";
@@ -1906,6 +2173,7 @@ public final class MainActivity extends Activity {
     }
     private String asixTrial(UsbDevice d,UsbDeviceConnection c,int active,String rev,StringBuilder out,CableRun run,Task task){
         if(!AsixPort.revision(rev))return "Это AX88179, не AX88179B. Драйвер для этой ревизии в сборке не включён.";
+        if(task==Task.IPTV)return IptvMeter.unavailable()+"Ограниченный режим AX88179B не менялся.";
         if(active!=1)return "Нужна конфигурация USB 1.";
         if(run!=null && run.cancelled())return "Проверка остановлена.";
         applyRxChoice();

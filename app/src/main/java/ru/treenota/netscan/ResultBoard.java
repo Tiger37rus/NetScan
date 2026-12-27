@@ -19,6 +19,7 @@ final class ResultBoard {
         if("AUTH".equals(task) || "ONLINE".equals(task) || "SESSION".equals(task)
                 || "CONNECT".equals(task) || "STATIC".equals(task) || "PPPOE".equals(task))
             return NET;
+        if("IPTV".equals(task))return CHECKS;
         if("INFO".equals(task))return ENGINEER;
         return ENGINEER;
     }

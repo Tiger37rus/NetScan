@@ -13,6 +13,8 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
     private final EthernetState<Network> state = new EthernetState<>();
     private boolean active;
     private String last;
+    private Network current;
+    private String ipv4="",iface="";
 
     EthernetMonitor(ConnectivityManager manager, Consumer<String> display, Consumer<String> log) {
         this.manager = manager;
@@ -68,6 +70,15 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
         for (InetAddress server : properties.getDnsServers()) dns.add(server.getHostAddress());
         state.dynamicHints(network,()->describe(properties));
         state.update(network, properties.getInterfaceName(), ips, gateways, dns);
+        current=network;
+        iface=properties.getInterfaceName()==null?"":properties.getInterfaceName();
+        ipv4="";
+        for(LinkAddress a:properties.getLinkAddresses()){
+            if(a.getAddress() instanceof java.net.Inet4Address){
+                ipv4=a.getAddress().getHostAddress();
+                break;
+            }
+        }
         render();
     }
 
@@ -75,6 +86,7 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
         if (!active) return;
         log.accept("Ethernet Android пропал · "+android.os.SystemClock.elapsedRealtime()+" мс");
         state.lost(network);
+        if(network.equals(current)){current=null;ipv4="";iface="";}
         render();
     }
 
@@ -94,6 +106,9 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
 
     String operatorInfo(){return state.operatorInfo();}
     boolean connected(){return active && state.hasEthernet();}
+    Network network(){return current;}
+    String ipv4(){return ipv4;}
+    String iface(){return iface;}
     boolean hasConnectionOrError() { return !active || state.hasEthernet(); }
 
     String currentStatus() {

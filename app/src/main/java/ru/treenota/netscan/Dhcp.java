@@ -481,7 +481,7 @@ final class Dhcp implements EcmTrial.Input {
         result="Подходящего предложения DHCP не получено.";
         long first=start,firstUsb=0;
         int discoverNo=1;
-        boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT || run.mode==Mode.CHECK || run.mode==Mode.RATE;
+        boolean retry=operator || run.mode==Mode.OFFER || run.mode==Mode.CONNECT || run.mode==Mode.CHECK || run.mode==Mode.RATE || run.mode==Mode.IPTV;
         if(operator)result="Оператор не определён. Нет подходящего предложения DHCP.";
         int last=0;
         for(int k=0;k<2048;k++){
@@ -553,6 +553,10 @@ final class Dhcp implements EcmTrial.Input {
                 result=new LanCheck(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),first);
             }else if(run.mode==Mode.RATE){
                 result=new UsbRateCheck(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),first);
+            }else if(run.mode==Mode.IPTV){
+                String iptv=new IptvSession(input,output,run,Arrays.copyOfRange(request,6,12),r.address,clock).open(b);
+                confirmed(b,request,r);
+                result=iptv+"\n"+result;
             }else if(run.mode==Mode.CONNECT){
                 if(run.lan && !DhcpInternet.routeReady(r.router,r.mask)){
                     run.stage("Аренда получена. Для интернета нужны маска и шлюз. Вымышленные параметры не подставлены.");

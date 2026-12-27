@@ -22,6 +22,7 @@ public class ResultBoardTest {
         assertEquals(ResultBoard.NET,ResultBoard.origin("CONNECT",false));
         assertEquals(ResultBoard.ENGINEER,ResultBoard.origin("OFFER",true));
         assertEquals(ResultBoard.ENGINEER,ResultBoard.origin("USB_RATE",false));
+        assertEquals(ResultBoard.CHECKS,ResultBoard.origin("IPTV",false));
         assertFalse(ResultBoard.showsResults(ResultBoard.SETTINGS));
     }
 

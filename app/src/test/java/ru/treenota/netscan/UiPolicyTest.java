@@ -10,7 +10,7 @@ public class UiPolicyTest {
         assertTrue(UiPolicy.showLongConnect(CompatPolicy.Mode.SYSTEM));
         assertFalse(UiPolicy.showPppoeSearchButton());
         assertFalse(UiPolicy.profilesNeedAdapter());
-        assertTrue(UiPolicy.checksEmpty());
+        assertFalse(UiPolicy.checksEmpty());
         assertTrue(UiPolicy.journalShare());
         assertTrue(UiPolicy.journalClearNeedsConfirm());
         assertTrue(UiPolicy.developerKeepsTools());

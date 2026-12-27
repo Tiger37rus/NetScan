@@ -10,7 +10,7 @@ final class UiPolicy {
     }
     static boolean showPppoeSearchButton(){return false;}
     static boolean profilesNeedAdapter(){return false;}
-    static boolean checksEmpty(){return true;}
+    static boolean checksEmpty(){return false;}
     static boolean journalShare(){return true;}
     static boolean journalClearNeedsConfirm(){return true;}
     static boolean developerKeepsTools(){return true;}

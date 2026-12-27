@@ -1,0 +1,256 @@
+package ru.treenota.netscan;
+
+import org.junit.After;
+import org.junit.Test;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import static org.junit.Assert.*;
+import static ru.treenota.netscan.Dhcp.put;
+
+public class IptvTest {
+    final byte[] mac={2,1,2,3,4,5};
+    final byte[] local={(byte)192,(byte)168,1,20};
+    final byte[] group={(byte)239,10,10,1};
+    final byte[] source={10,0,0,8};
+
+    @After public void clean(){LinkHub.haltIo=false;}
+
+    IptvChannel udp(){return new IptvChannel("Тест", "239.10.10.1",1234,IptvChannel.Kind.UDP,"","");}
+    IptvChannel rtp(){return new IptvChannel("RTP","239.10.10.2",5000,IptvChannel.Kind.RTP,"","");}
+
+    @Test public void listsValidateAndSurviveRestart(){
+        IptvList list=new IptvList(null,"МТС · Иваново");
+        list.operator="МТС";list.city="Иваново";
+        list.channels.add(udp());
+        String saved=IptvStore.encode(List.of(list));
+        List<IptvList> loaded=IptvStore.decode(saved);
+        assertEquals(1,loaded.size());
+        assertEquals("МТС · Иваново",loaded.get(0).name);
+        assertEquals("Иваново",loaded.get(0).city);
+        assertEquals("239.10.10.1",loaded.get(0).channels.get(0).group);
+        loaded.get(0).name="Дом";
+        loaded.get(0).channels.set(0,new IptvChannel("Другой","239.10.10.1",1234,IptvChannel.Kind.UDP,"10.0.0.8","заметка"));
+        List<IptvList> again=IptvStore.decode(IptvStore.encode(loaded));
+        assertEquals("Дом",again.get(0).name);
+        assertEquals("10.0.0.8",again.get(0).channels.get(0).source);
+        assertEquals(IptvCatalog.Origin.USER,IptvCatalog.local(again.get(0)).origin);
+        try{new IptvChannel("Плохой","192.168.1.1",1234,IptvChannel.Kind.UDP,"","");fail();}
+        catch(IllegalArgumentException expected){}
+        try{new IptvChannel("Порт","239.1.1.1",0,IptvChannel.Kind.UDP,"","");fail();}
+        catch(IllegalArgumentException expected){}
+        assertFalse(IptvAddress.multicast("192.168.1.1"));
+        assertTrue(IptvAddress.multicast("239.10.10.1"));
+        assertFalse(IptvAddress.port(0));
+    }
+
+    @Test public void m3uImportExportKeepsMulticastOnly(){
+        IptvList list=new IptvList("id1","Эфир");
+        list.channels.add(udp());
+        list.channels.add(rtp());
+        String text=IptvM3u.export(list);
+        assertTrue(text.contains("udp://@239.10.10.1:1234"));
+        assertTrue(text.contains("rtp://@239.10.10.2:5000"));
+        List<IptvChannel> parsed=IptvM3u.parse(text+"\n#EXTINF:-1,Чужой\nudp://@192.168.1.1:1234\n");
+        assertEquals(2,parsed.size());
+        assertEquals(IptvChannel.Kind.RTP,parsed.get(1).kind);
+        assertTrue(IptvM3u.parse("udp://@8.8.8.8:53").isEmpty());
+    }
+
+    @Test public void igmpPacketsAndQueries(){
+        byte[] report=Igmp.v2(local,group,false);
+        assertEquals(Igmp.V2_REPORT,Igmp.type(report,report.length));
+        assertEquals(65535,Dhcp.sum(report,20,8,0));
+        assertArrayEquals(group,Arrays.copyOfRange(report,16,20));
+        byte[] leave=Igmp.v2(local,group,true);
+        assertEquals(Igmp.LEAVE,Igmp.type(leave,leave.length));
+        assertEquals(224,leave[16]&255);
+        assertEquals(2,leave[19]&255);
+        byte[] v3=Igmp.v3(local,group,source);
+        assertEquals(Igmp.V3_REPORT,Igmp.type(v3,v3.length));
+        byte[] query=query(group);
+        assertTrue(Igmp.asks(query,query.length,group));
+        assertTrue(Igmp.asks(query(new byte[4]),query(new byte[4]).length,group));
+        assertEquals("IGMPv2",Igmp.version(Igmp.V2_REPORT));
+    }
+
+    @Test public void meterCountsUdpRtpAndMpegWithoutInventingLoss(){
+        IptvMeter udpMeter=new IptvMeter(udp(),0);
+        udpMeter.packet(udpIp(group,1234,source,new byte[]{1,2,3,4}),32,1_000_000_000L);
+        udpMeter.tick(2_000_000_000L,false,false,false);
+        String udpReport=udpMeter.report();
+        assertTrue(udpReport.contains("Поток принимается"));
+        assertTrue(udpReport.contains("Потери UDP не измеряются"));
+        assertFalse(udpReport.contains("RTP потери"));
+        IptvMeter rtpMeter=new IptvMeter(rtp(),0);
+        byte[] first=rtpPayload(10,1000,tsPacket(0,1));
+        byte[] second=rtpPayload(12,2000,tsPacket(0,3));
+        rtpMeter.packet(udpIp(new byte[]{(byte)239,10,10,2},5000,source,first),28+first.length,1_000_000_000L);
+        rtpMeter.packet(udpIp(new byte[]{(byte)239,10,10,2},5000,source,second),28+second.length,1_100_000_000L);
+        rtpMeter.tick(2_000_000_000L,false,false,false);
+        String rtpReport=rtpMeter.report();
+        assertTrue(rtpReport.contains("MPEG-TS есть"));
+        assertTrue(rtpReport.contains("RTP потери 1"));
+        assertTrue(rtpMeter.tsErrors>=1);
+        IptvMeter wait=new IptvMeter(udp(),0);
+        wait.tick(10_000_000_000L,false,false,false);
+        assertEquals(IptvMeter.State.TIMEOUT,wait.state);
+        wait.tick(11_000_000_000L,false,false,true);
+        assertEquals(IptvMeter.State.WAITING,wait.state);
+        wait.tick(12_000_000_000L,true,false,true);
+        wait.packet(udpIp(group,1234,source,new byte[]{9}),29,12_100_000_000L);
+        wait.tick(12_200_000_000L,true,false,true);
+        assertEquals(IptvMeter.State.INTERRUPTED,wait.state);
+        wait.tick(12_300_000_000L,false,true,true);
+        assertEquals(IptvMeter.State.STOPPED,wait.state);
+    }
+
+    @Test public void sessionJoinsReceivesSwitchesAndLeaves(){
+        CableRun run=new CableRun(CableRun.Mode.IPTV,s->{});
+        run.iptv=udp();
+        List<byte[]> sent=new ArrayList<>();
+        int[] reads={0};
+        long[] time={0};
+        IptvChannel next=new IptvChannel("Второй","239.10.10.3",1234,IptvChannel.Kind.UDP,"","");
+        IptvSession session=new IptvSession((b,t)->{
+            time[0]+=Math.max(1,t)*1_000_000L;
+            reads[0]++;
+            if(reads[0]==2){
+                byte[] frame=eth(group,udpIp(group,1234,source,new byte[]{1,2,3}));
+                System.arraycopy(frame,0,b,0,frame.length);
+                return frame.length;
+            }
+            if(reads[0]==4)run.iptv=next;
+            if(reads[0]==6){
+                byte[] frame=eth(new byte[]{(byte)239,10,10,3},udpIp(new byte[]{(byte)239,10,10,3},1234,source,new byte[]{4}));
+                System.arraycopy(frame,0,b,0,frame.length);
+                return frame.length;
+            }
+            if(reads[0]>10)run.cancel();
+            return -1;
+        },q->{sent.add(q.clone());return q.length;},run,mac,local,()->time[0]);
+        String result=session.open(new byte[2048]);
+        assertTrue(sent.stream().anyMatch(f->Igmp.type(ipOf(f),ipOf(f).length)==Igmp.V2_REPORT));
+        assertTrue(sent.stream().anyMatch(f->Igmp.type(ipOf(f),ipOf(f).length)==Igmp.LEAVE));
+        assertTrue(result.contains("Поток остановлен") || result.contains("239.10.10.3"));
+        assertTrue(result.contains("Пакетов"));
+    }
+
+    @Test public void timeoutAndLinkLossStayHonest(){
+        CableRun run=new CableRun(CableRun.Mode.IPTV,s->{});
+        run.iptv=udp();
+        long[] time={0};
+        IptvSession session=new IptvSession((b,t)->{
+            time[0]+=Math.max(1,t)*1_000_000L;
+            if(time[0]>12_000_000_000L)run.cancel();
+            return -1;
+        },q->q.length,run,mac,local,()->time[0]);
+        String result=session.open(new byte[2048]);
+        assertTrue(result.contains("Поток не обнаружен за 10 с") || result.contains("Поток остановлен"));
+        assertFalse(result.contains("IPTV отсутствует"));
+        CableRun lost=new CableRun(CableRun.Mode.IPTV,s->{});
+        lost.iptv=udp();
+        lost.link=RtlLink.DOWN;
+        int[] n={0};
+        long[] clock={0};
+        IptvSession down=new IptvSession((b,t)->{
+            clock[0]+=Math.max(1,t)*1_000_000L;
+            if(++n[0]==2){
+                byte[] frame=eth(group,udpIp(group,1234,source,new byte[]{7}));
+                System.arraycopy(frame,0,b,0,frame.length);
+                return frame.length;
+            }
+            if(n[0]>6)lost.cancel();
+            return -1;
+        },q->q.length,lost,mac,local,()->clock[0]);
+        String interrupted=down.open(new byte[2048]);
+        assertTrue(interrupted.contains("Поток прервался") || interrupted.contains("Поток остановлен"));
+    }
+
+    @Test public void dhcpStillWorksAndIptvUsesLeaseWithoutVpn(){
+        assertEquals(IptvPath.Kind.RTL,IptvPath.choose(true,false,false,false,false));
+        assertEquals(IptvPath.Kind.SYSTEM,IptvPath.choose(false,true,false,true,false));
+        assertEquals(IptvPath.Kind.CLASSIC_USB,IptvPath.choose(false,true,false,true,true));
+        assertEquals(IptvPath.Kind.UNAVAILABLE,IptvPath.choose(false,false,true,false,false));
+        assertFalse(CompatPolicy.allowed(CompatPolicy.Mode.DIAGNOSTIC,"IPTV"));
+        assertEquals(ResultBoard.CHECKS,ResultBoard.origin("IPTV",false));
+        long[] time={0};
+        List<byte[]> packets=new ArrayList<>();
+        CableRun run=new CableRun(CableRun.Mode.IPTV,s->{});
+        run.iptv=udp();
+        Dhcp dhcp=new Dhcp((buf,t)->{
+            time[0]+=Math.max(1,t)*1_000_000L;
+            int count=packets.size();
+            if(count==0)return -1;
+            if(count>=3){
+                run.cancel();
+                return -1;
+            }
+            byte[] frame=reply(packets.get(count-1));
+            frame[6]=2;
+            if(count>=2){
+                frame[284]=5;
+                frame[309]=51;frame[310]=4;frame[314]=8;frame[315]=-1;
+            }
+            System.arraycopy(frame,0,buf,0,frame.length);
+            return frame.length;
+        },q->{packets.add(q.clone());return q.length;},run,mac,()->time[0]);
+        dhcp.read(new byte[2048],5000);
+        String result=dhcp.summary();
+        assertTrue(result,result.contains("Ожидание потока") || result.contains("Поток остановлен") || result.contains("239.10.10.1"));
+        assertFalse(result.contains("VPN"));
+        assertTrue(packets.stream().anyMatch(q->q.length>284 && q[284]==7));
+    }
+
+    private byte[] reply(byte[] request){
+        byte[] b=request.clone();
+        b[29]=1; b[26]=10;
+        Dhcp.put(b,24,0);
+        Dhcp.put(b,24,~Dhcp.sum(b,14,20,0));
+        Dhcp.put(b,34,67);
+        Dhcp.put(b,36,68);
+        b[42]=2; b[58]=10; b[61]=88;
+        byte[] options={53,1,2,54,4,10,0,0,1,1,4,-1,-1,-1,0,3,4,10,0,0,1,6,4,1,1,1,1,-1};
+        System.arraycopy(options,0,b,282,options.length);
+        return b;
+    }
+    private byte[] query(byte[] target){
+        byte[] ip=new byte[28];
+        ip[0]=0x45;put(ip,2,28);ip[8]=1;ip[9]=2;
+        ip[12]=10;ip[16]=(byte)224;
+        ip[20]=0x11;System.arraycopy(target,0,ip,24,4);
+        return ip;
+    }
+    private byte[] udpIp(byte[] dest,int port,byte[] src,byte[] payload){
+        byte[] ip=new byte[28+payload.length];
+        ip[0]=0x45;put(ip,2,ip.length);ip[8]=1;ip[9]=17;
+        System.arraycopy(src,0,ip,12,4);System.arraycopy(dest,0,ip,16,4);
+        put(ip,20,4000);put(ip,22,port);put(ip,24,8+payload.length);
+        System.arraycopy(payload,0,ip,28,payload.length);
+        return ip;
+    }
+    private byte[] eth(byte[] destIp,byte[] ip){
+        byte[] frame=new byte[14+ip.length];
+        System.arraycopy(IptvAddress.mac(destIp),0,frame,0,6);
+        frame[6]=2;put(frame,12,0x0800);
+        System.arraycopy(ip,0,frame,14,ip.length);
+        return frame;
+    }
+    private byte[] ipOf(byte[] frame){
+        if(frame.length<34)return new byte[0];
+        int total=Dhcp.word(frame,16);
+        return Arrays.copyOfRange(frame,14,Math.min(frame.length,14+total));
+    }
+    private byte[] rtpPayload(int seq,int ts,byte[] body){
+        byte[] rtp=new byte[12+body.length];
+        rtp[0]=(byte)0x80;rtp[1]=33;
+        put(rtp,2,seq);put(rtp,4,ts>>>16);put(rtp,6,ts);
+        System.arraycopy(body,0,rtp,12,body.length);
+        return rtp;
+    }
+    private byte[] tsPacket(int pid,int cc){
+        byte[] ts=new byte[188];
+        ts[0]=0x47;ts[1]=(byte)((pid>>8)&0x1f);ts[2]=(byte)pid;ts[3]=(byte)(0x10|cc);
+        return ts;
+    }
+}
