@@ -77,6 +77,7 @@ final class PppoeProfiles {
         String[] labels={"Название профиля","Логин","Пароль","Имя сервиса (необязательно)","Предпочтительный AC-Name","MAC концентратора (необязательно)"};
         EditText[] fields=new EditText[6];
         CheckBox remember=new CheckBox(host);
+        remember.setSaveEnabled(false);
         remember.setText("Сохранить пароль на этом устройстве");
         remember.setChecked(!data[1].isEmpty());
         for(int i=0;i<6;i++){
@@ -87,9 +88,29 @@ final class PppoeProfiles {
             f.setSingleLine();f.setSaveEnabled(false);
             f.setTextColor(ink);f.setHintTextColor(night?0xff98aabc:0xff66788c);
             f.setInputType(InputType.TYPE_CLASS_TEXT | (i==2?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-            f.setText(i==0?old:i<4?data[i-1]:preferred.length>i-4?preferred[i-4]:"");form.addView(f);
+            f.setText(i==0?old:i<4?data[i-1]:preferred.length>i-4?preferred[i-4]:"");FormStyle.input(f);form.addView(f);
             if(i==2)form.addView(remember);
         }
+        CheckBox reveal=new CheckBox(host);
+        reveal.setText("Показать пароль");
+        reveal.setSaveEnabled(false);
+        reveal.setOnCheckedChangeListener((button,checked)->{
+            fields[2].setTransformationMethod(checked?null:android.text.method.PasswordTransformationMethod.getInstance());
+            fields[2].setSelection(fields[2].length());
+        });
+        Button advanced=new Button(host);
+        advanced.setAllCaps(false);
+        advanced.setText("Дополнительные параметры  ▾");
+        form.addView(reveal,form.indexOfChild(remember));
+        int firstExtra=form.indexOfChild(fields[3])-1;
+        form.addView(advanced,firstExtra);
+        int limit=form.getChildCount();
+        for(int i=firstExtra+1;i<limit;i++)form.getChildAt(i).setVisibility(View.GONE);
+        advanced.setOnClickListener(v->{
+            boolean expand=fields[3].getVisibility()!=View.VISIBLE;
+            for(int i=firstExtra+1;i<limit;i++)form.getChildAt(i).setVisibility(expand?View.VISIBLE:View.GONE);
+            advanced.setText(expand?"Скрыть параметры  ▴":"Дополнительные параметры  ▾");
+        });
         TextView info=new TextView(host);
         info.setText("Оставьте сервис пустым, если оператор его не указал. «Проверить» не отправляет логин и пароль. Изменения сохраняются только кнопкой «Сохранить».");
         form.addView(info);
@@ -119,7 +140,7 @@ final class PppoeProfiles {
                 }
                 String ac=fields[4].getText().toString().trim();
                 String mac=fields[5].getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
-                if(ac.length()>96){fields[4].setError("До 96 символов");return;}
+                if(ac.length()>96){if(fields[3].getVisibility()!=View.VISIBLE)advanced.performClick();fields[4].setError("До 96 символов");return;}
                 if(!mac.isEmpty() && !mac.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}")){
                     fields[5].setError("Формат aa:bb:cc:dd:ee:ff");return;
                 }
@@ -151,7 +172,7 @@ final class PppoeProfiles {
                 if(service.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>255){
                     fields[3].setError("До 255 байт");return;
                 }
-                if(ac.length()>96){fields[4].setError("До 96 символов");return;}
+                if(ac.length()>96){if(fields[3].getVisibility()!=View.VISIBLE)advanced.performClick();fields[4].setError("До 96 символов");return;}
                 if(!mac.isEmpty() && !mac.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}")){
                     fields[5].setError("Формат aa:bb:cc:dd:ee:ff");return;
                 }

@@ -85,7 +85,7 @@ public final class MainActivity extends Activity {
         LinearLayout box=new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16),dp(10),dp(16),dp(14));
-        box.setBackground(panel(color,20));
+        box.setBackground(panel(color,16));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.topMargin=dp(12);
         parent.addView(box,lp);
@@ -156,7 +156,7 @@ public final class MainActivity extends Activity {
         b.setTextColor(accent);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x22478CF0),
-            panel(dark?0xff20374a:0xffeaf3ff,13),null));
+            panel(dark?0xff203248:0xffeaf3ff,13),null));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.topMargin=dp(8);
         parent.addView(b,lp);
@@ -170,7 +170,7 @@ public final class MainActivity extends Activity {
     private TextView heading;
     private LinearLayout tools,profiles,net,dev,root,shell,navBar;
     private int savedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
-    private int savedUi,rootLeft,rootTop,rootRight,rootBottom;
+    private int savedUi;
     private boolean wide;
     private NavIcon icon(int kind,int color,int size){
         NavIcon d=new NavIcon(kind,color);d.setBounds(0,0,dp(size),dp(size));return d;
@@ -228,7 +228,7 @@ public final class MainActivity extends Activity {
         b.setTextColor(enabled?ink:dark?0xff98aabc:0xff66788c);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x22478cf0),
-            panel(dark?0xff1d3143:0xfff3f7fc,12),null));
+            panel(dark?0xff203248:0xfff3f7fc,12),null));
         if(enabled)b.setCompoundDrawables(null,null,icon(5,accent,16),null);
     }
     private AlertDialog.Builder dialog(){
@@ -239,7 +239,7 @@ public final class MainActivity extends Activity {
         b.setTextColor(Color.WHITE);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff175ec2,14),null));
+            android.content.res.ColorStateList.valueOf(0x44ffffff),panel(0xff1666c5,14),null));
         return b;
     }
 
@@ -254,9 +254,9 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(18),dp(12),dp(18),dp(24));
         dark=(getResources().getConfiguration().uiMode & 48)==32;
         ink=dark?0xffedf5ff:0xff142942;
-        surface=dark?0xff162534:Color.WHITE;
-        accent=dark?0xff9ecbff:0xff1357aa;
-        int background=dark?0xff0c1622:0xfff1f5fa;
+        surface=dark?0xff182434:Color.WHITE;
+        accent=dark?0xff86c2ff:0xff1357aa;
+        int background=dark?0xff0d1420:0xfff1f5fa;
         scroll.setBackgroundColor(background);
         getWindow().setStatusBarColor(background);
         getWindow().setNavigationBarColor(background);
@@ -270,13 +270,15 @@ public final class MainActivity extends Activity {
             int margin=Math.max(dp(28),(getResources().getDisplayMetrics().widthPixels-dp(820))/2);
             root.setPadding(margin,dp(22),margin,dp(32));
         }
-        setContentView(shell);
+        viewport=new FrameLayout(this);
+        viewport.addView(shell,new FrameLayout.LayoutParams(-1,-1));
+        setContentView(viewport);
         shell.setOnApplyWindowInsetsListener((v,i) -> {
             v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),
                     i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
             return i;
         });
-        heading=label(root,"NetScan",27);
+        heading=label(root,"NetScan",23);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         heading.setCompoundDrawablePadding(dp(10));
         heading.setCompoundDrawables(icon(4,accent,28),null,null,null);
@@ -636,7 +638,108 @@ public final class MainActivity extends Activity {
     private PppLogin manualLogin;
     private void openPppoe(UsbDevice device){
         boolean diagnostic=CompatPolicy.diagnosticPppoe(compat(device,revs.get(device.getDeviceName())));
-        new PppoeProfiles(this,diagnostic?null:service->pppoeTest(device,service),(service,login)->choosePpp(device,service,login),diagnostic).show();
+        PppoeProfiles manager=new PppoeProfiles(this,diagnostic?null:service->pppoeTest(device,service),(service,login)->choosePpp(device,service,login),diagnostic);
+        SharedPreferences vault=getSharedPreferences("pppoe_profiles",0);
+        java.util.List<String> names=new java.util.ArrayList<>(vault.getAll().keySet());
+        names.remove("preferred");
+        java.util.Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
+        if(diagnostic || names.isEmpty())manager.show();
+        else quickPpp(device,manager,vault,names);
+    }
+    private void quickPpp(UsbDevice device,PppoeProfiles manager,SharedPreferences vault,java.util.List<String> names){
+        SharedPreferences ui=getSharedPreferences("connection_ui",0);
+        ScrollView body=new ScrollView(this);
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(22),dp(10),dp(22),dp(12));
+        body.addView(form);
+        label(form,"Профиль",14);
+        Spinner profiles=new Spinner(this);
+        profiles.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));
+        profiles.setSelection(Math.max(0,names.indexOf(ui.getString("last",""))));
+        profiles.setMinimumHeight(dp(48));
+        form.addView(profiles);
+        CheckBox vpn=new CheckBox(this);
+        vpn.setText("Интернет на телефоне через VPN");
+        vpn.setChecked(ui.getBoolean("vpn",false));
+        form.addView(vpn);
+        String[] preferred=vault.getString("preferred","").split("\\n",-1);
+        String ac=preferred[0],mac=preferred.length>1?preferred[1]:"";
+        java.util.List<String> modes=new java.util.ArrayList<>();
+        modes.add("Автоматически");
+        modes.add("Выбрать из списка");
+        if(!ac.isEmpty())modes.add(ac);
+        label(form,"Концентратор",14);
+        Spinner mode=new Spinner(this);
+        mode.setMinimumHeight(dp(48));
+        mode.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,modes));
+        form.addView(mode);
+        label(form,"CHAP-MD5 · Подключайтесь только к доверенной линии.",14);
+        CheckBox pap=new CheckBox(this);
+        pap.setSaveEnabled(false);
+        pap.setText("Разрешить PAP один раз — пароль передаётся открытым текстом");
+        form.addView(pap);
+        AlertDialog sheet=dialog().setTitle("PPPoE").setView(body)
+            .setPositiveButton("Подключиться",null).setNegativeButton("Отмена",null).create();
+        button(form,"Проверить линию без входа",v->{sheet.dismiss();pppoeTest(device,"");});
+        button(form,"Профили и разовый вход",v->{sheet.dismiss();manager.show();});
+        sheet.show();
+        Button go=sheet.getButton(DialogInterface.BUTTON_POSITIVE);
+        go.setOnClickListener(v->{
+            String name=(String)profiles.getSelectedItem();
+            boolean online=vpn.isChecked(),allowPap=pap.isChecked();
+            int choice=mode.getSelectedItemPosition();
+            go.setEnabled(false);
+            IO.execute(()->{
+                try{
+                    String[] data=PppoeVault.open(PppoeVault.key(false),name,vault.getString(name,""));
+                    runOnUiThread(()->{
+                        if(!sheet.isShowing() || isFinishing() || isDestroyed())return;
+                        go.setEnabled(true);
+                        if(!name.equals(profiles.getSelectedItem()) || online!=vpn.isChecked()
+                            || allowPap!=pap.isChecked() || choice!=mode.getSelectedItemPosition())return;
+                        sheet.dismiss();
+                        java.util.function.Consumer<String> launch=password->{
+                            ui.edit().putString("last",name).putBoolean("vpn",online).apply();
+                            PppLogin login=new PppLogin(data[0],password,allowPap);
+                            if(choice==1){
+                                manualQuickVpn=online;
+                                manualDevice=device;manualService=data[2];manualLogin=login;
+                                read(device,Task.PPPOE,null,data[2]);
+                            }else quickLink(device,data[2],login,new PppTarget(choice==2?
+                                PppTarget.Mode.PREFERRED:PppTarget.Mode.AUTO,choice==2?ac:"",choice==2?mac:""),online);
+                        };
+                        if(data[0].isEmpty() || bytes(data[0])>255 || bytes(data[1])>255 || bytes(data[2])>255){
+                            Toast.makeText(this,"Проверьте поля профиля",Toast.LENGTH_LONG).show();return;
+                        }
+                        if(!data[1].isEmpty()){launch.accept(data[1]);return;}
+                        EditText pass=new EditText(this);
+                        pass.setHint("Пароль на один вход");
+                        pass.setSingleLine();pass.setSaveEnabled(false);
+                        pass.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+                        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                        AlertDialog ask=dialog().setTitle(name).setView(pass).setNegativeButton("Отмена",null)
+                            .setPositiveButton("Войти",null).create();
+                        ask.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                        ask.show();
+                        ask.getButton(-1).setOnClickListener(b->{
+                            String value=pass.getText().toString();
+                            if(value.isEmpty() || bytes(value)>255){pass.setError("От 1 до 255 байт");return;}
+                            ask.dismiss();launch.accept(value);
+                        });
+                    });
+                }catch(Exception e){runOnUiThread(()->{
+                    if(sheet.isShowing()){go.setEnabled(true);Toast.makeText(this,"Не удалось открыть профиль",Toast.LENGTH_LONG).show();}
+                });}
+            });
+        });
+    }
+    private static int bytes(String value){return value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;}
+    private Boolean manualQuickVpn;
+    private void quickLink(UsbDevice device,String service,PppLogin login,PppTarget target,boolean online){
+        linkDevice=device;linkService=service;linkLogin=login;linkTarget=target;
+        linkProfile=target.ac.isEmpty()?"PPPoE":target.ac;
+        if(online)prepareVpn();else startLink(false);
     }
     private void choosePpp(UsbDevice device,String service,PppLogin login){
         String[] pref=getSharedPreferences("pppoe_profiles",0).getString("preferred","\n").split("\n",-1);
@@ -645,7 +748,7 @@ public final class MainActivity extends Activity {
         String preferred=ac.isEmpty()?"Предпочтительный не задан":"Предпочтительный · "+ac+(mac.isEmpty()?"":" · "+mac);
         dialog().setTitle("Выбор концентратора")
             .setItems(new String[]{"Автоматически · первый ответивший",preferred,"Выбрать из списка"},(d,i)->{
-                if(i==2){manualDevice=device;manualService=service;manualLogin=login;read(device,Task.PPPOE,null,service);return;}
+                if(i==2){manualQuickVpn=null;manualDevice=device;manualService=service;manualLogin=login;read(device,Task.PPPOE,null,service);return;}
                 if(i==1 && ac.isEmpty()){
                     Toast.makeText(this,"Сначала укажите AC-Name в профиле",Toast.LENGTH_LONG).show();
                     login.clear();return;
@@ -655,6 +758,7 @@ public final class MainActivity extends Activity {
             .setOnCancelListener(d->login.clear()).show();
     }
     private void showManual(UsbDevice device,java.util.List<PppoeDiscovery.Seen> found){
+        Boolean quick=manualQuickVpn;manualQuickVpn=null;
         PppLogin login=manualLogin;
         String service=manualService;
         manualLogin=null;manualDevice=null;manualService=null;
@@ -672,8 +776,10 @@ public final class MainActivity extends Activity {
         dialog().setTitle("Выберите концентратор")
             .setItems(rows,(d,i)->{
                 PppoeDiscovery.Seen seen=found.get(i);
-                startPpp(device,service,login,new PppTarget(PppTarget.Mode.MANUAL,
-                    seen.rawName.isEmpty()?seen.name:seen.rawName,seen.mac));
+                PppTarget selected=new PppTarget(PppTarget.Mode.MANUAL,
+                    seen.rawName.isEmpty()?seen.name:seen.rawName,seen.mac);
+                if(quick==null)startPpp(device,service,login,selected);
+                else quickLink(device,service,login,selected,quick);
             }).setNegativeButton("Отмена",(d,i)->login.clear())
             .setOnCancelListener(d->login.clear()).show();
     }
@@ -1014,7 +1120,7 @@ public final class MainActivity extends Activity {
                 ping.setTypeface(Typeface.DEFAULT_BOLD);
                 ping.setTextColor(accent);
                 ping.setPadding(dp(10),dp(10),dp(10),dp(10));
-                ping.setBackground(panel(dark?0xff20374a:0xffeaf3ff,12));
+                ping.setBackground(panel(dark?0xff203248:0xffeaf3ff,12));
                 LinearLayout.LayoutParams lpPing=new LinearLayout.LayoutParams(-1,-2);
                 lpPing.topMargin=dp(8);
                 ping.setLayoutParams(lpPing);
@@ -1271,6 +1377,9 @@ public final class MainActivity extends Activity {
         action(box,"IPTV / Multicast",true,v->{iptvOpen=true;select(2);});
     }
     private void fillIptv(){
+        if(iptvFull){if(cinema!=null)viewport.removeView(cinema);cinema=new FrameLayout(this);
+            viewport.addView(cinema,new FrameLayout.LayoutParams(-1,-1));
+            playerControls(cinema,true);ensurePlayer();return;}
         if(iptvDiag){fillIptvDiag();return;}
         LinearLayout top=new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -1280,31 +1389,15 @@ public final class MainActivity extends Activity {
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         button(top,"⚙",v->pickIptvNet()).setLayoutParams(new LinearLayout.LayoutParams(dp(48),-2));
-        if(iptvFull){
-            FrameLayout stage=new FrameLayout(this);
-            stage.setBackgroundColor(Color.BLACK);
-            devices.addView(stage,new LinearLayout.LayoutParams(-1,Math.max(dp(240),getResources().getDisplayMetrics().heightPixels)));
-            attachPlayer(stage,true);
-            LinearLayout overlay=overlayBar();
-            stage.addView(overlay,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-            compact(overlay,iptvLiveNow()?"⏹":"▶",v->{if(iptvLiveNow()){stopIptvUi();leaveFull();}else startIptv();});
-            compact(overlay,livePlay()!=null && livePlay().muted?"🔇":"🔊",v->toggleMute());
-            compact(overlay,"⛶",v->leaveFull());
-            ensurePlayer();
-            return;
-        }
         FrameLayout stage=new FrameLayout(this);
-        stage.setBackgroundColor(Color.BLACK);
-        int width=Math.max(dp(160),getResources().getDisplayMetrics().widthPixels-dp(36));
-        devices.addView(stage,new LinearLayout.LayoutParams(-1,width*9/16));
-        attachPlayer(stage,false);
-        LinearLayout overlay=overlayBar();
-        stage.addView(overlay,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-        compact(overlay,"⏮",v->stepChannel(-1));
-        compact(overlay,iptvLiveNow()?"⏹":"▶",v->{if(iptvLiveNow()){stopIptvUi();scan();}else startIptv();});
-        compact(overlay,"⏭",v->stepChannel(1));
-        compact(overlay,livePlay()!=null && livePlay().muted?"🔇":"🔊",v->toggleMute());
-        compact(overlay,"⛶",v->enterFull());
+        devices.addView(stage,new LinearLayout.LayoutParams(-1,dp(190)));
+        stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            int h=(r-l)*9/16;
+            if(h>0 && v.getLayoutParams().height!=h){
+                ViewGroup.LayoutParams lp=v.getLayoutParams();lp.height=h;v.setLayoutParams(lp);
+            }
+        });
+        playerControls(stage,false);
         if(iptvChannel!=null)label(devices,iptvChannel.name,18).setTypeface(Typeface.DEFAULT_BOLD);
         else label(devices,"Канал не выбран",16);
         iptvStateView=label(devices,iptvHeadline(),14);
@@ -1324,6 +1417,10 @@ public final class MainActivity extends Activity {
         for(IptvChannel channel:iptvBook.channels){
             boolean selected=iptvChannel!=null && iptvChannel.key().equals(channel.key());
             Button row=button(devices,(selected?"● ":"")+channel.name+"\n"+(channel.kind==IptvChannel.Kind.RTP?"rtp://@":"udp://@")+channel.group+":"+channel.port,v->pickChannel(channel));
+            row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(16),dp(10),dp(12),dp(10));
+            row.setTextColor(selected?accent:ink);
+            row.setBackground(panel(selected?(dark?0xff193b59:0xffddecff):surface,12));
             row.setOnLongClickListener(v->{channelMenu(channel);return true;});
         }
         ensurePlayer();
@@ -1336,40 +1433,74 @@ public final class MainActivity extends Activity {
         overlay.setPadding(dp(6),dp(4),dp(6),dp(4));
         return overlay;
     }
-    private void enterFull(){
-        if(!iptvFull){
-            savedOrientation=getRequestedOrientation();
-            savedUi=getWindow().getDecorView().getSystemUiVisibility();
-            if(root!=null){
-                rootLeft=root.getPaddingLeft();rootTop=root.getPaddingTop();
-                rootRight=root.getPaddingRight();rootBottom=root.getPaddingBottom();
+    private FrameLayout viewport,cinema;
+    private void playerControls(FrameLayout stage,boolean full){
+        stage.setBackgroundColor(Color.BLACK);
+        attachPlayer(stage,full);
+        stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(iptvPlayer!=null && (r-l!=or-ol || b-t!=ob-ot))iptvPlayer.fit();
+        });
+        LinearLayout bar=overlayBar();
+        stage.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+        compact(bar,"⏮",v->stepChannel(-1));
+        compact(bar,iptvLiveNow()?"■":"▶",v->{if(iptvLiveNow()){stopIptvUi();scan();}else startIptv();});
+        compact(bar,"⏭",v->stepChannel(1));
+        compact(bar,livePlay()!=null && livePlay().muted?"Вкл":"Звук",v->toggleMute());
+        compact(bar,full?"↙":"⛶",v->{if(full)leaveFull();else enterFull();});
+        String[] labels={"Предыдущий канал",iptvLiveNow()?"Стоп":"Смотреть","Следующий канал",
+            livePlay()!=null && livePlay().muted?"Включить звук":"Выключить звук",full?"Свернуть":"Во весь экран"};
+        for(int i=0;i<5;i++)bar.getChildAt(i).setContentDescription(labels[i]);
+        Runnable hide=()->{if(iptvLiveNow() && !bar.hasFocus())bar.setVisibility(View.INVISIBLE);};
+        if(iptvLiveNow())bar.postDelayed(hide,3200);
+        GestureDetector gestures=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+            @Override public boolean onDown(MotionEvent e){return true;}
+            @Override public boolean onSingleTapConfirmed(MotionEvent e){
+                bar.removeCallbacks(hide);
+                bar.setVisibility(bar.getVisibility()==View.VISIBLE && iptvLiveNow()?View.INVISIBLE:View.VISIBLE);
+                if(bar.getVisibility()==View.VISIBLE)bar.postDelayed(hide,3200);
+                return true;
             }
-        }
+            @Override public boolean onDoubleTap(MotionEvent e){
+                if(stage.isAttachedToWindow()){if(full)leaveFull();else enterFull();}
+                return true;
+            }
+        });
+        stage.setOnTouchListener((v,e)->gestures.onTouchEvent(e));
+    }
+    private void enterFull(){
+        if(iptvFull)return;
+        savedOrientation=getRequestedOrientation();
+        savedUi=getWindow().getDecorView().getSystemUiVisibility();
         iptvFull=true;
-        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        shell.setVisibility(View.GONE);
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN
             |View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        if(navBar!=null)navBar.setVisibility(View.GONE);
-        if(root!=null)root.setPadding(0,0,0,0);
-        if(shell!=null)shell.setPadding(0,0,0,0);
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         scan();
     }
     private void leaveFull(){
+        if(!iptvFull)return;
         iptvFull=false;
-        setRequestedOrientation(savedOrientation);
+        if(cinema!=null){viewport.removeView(cinema);cinema=null;}
+        shell.setVisibility(View.VISIBLE);
         getWindow().getDecorView().setSystemUiVisibility(savedUi);
-        if(navBar!=null)navBar.setVisibility(View.VISIBLE);
-        if(root!=null)root.setPadding(rootLeft,rootTop,rootRight,rootBottom);
+        setRequestedOrientation(savedOrientation);
+        shell.requestApplyInsets();
         scan();
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        viewport.requestLayout();
+        shell.requestApplyInsets();
     }
     private void compact(LinearLayout row,String text,View.OnClickListener click){
         Button b=button(row,text,click);
         b.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         b.setTextSize(18);
         b.setTextColor(Color.WHITE);
-        b.setMinHeight(dp(40));
+        b.setMinHeight(dp(48));
         b.setBackgroundColor(Color.TRANSPARENT);
         b.setPadding(dp(4),dp(4),dp(4),dp(4));
     }
@@ -1550,7 +1681,7 @@ public final class MainActivity extends Activity {
         edit.setText(value==null?"":value);
         edit.setTextColor(ink);
         edit.setHintTextColor(dark?0xff98aabc:0xff66788c);
-        form.addView(edit);
+        FormStyle.input(edit);form.addView(edit);
         return edit;
     }
     private void editChannel(IptvChannel existing){
@@ -1568,25 +1699,31 @@ public final class MainActivity extends Activity {
         EditText comment=field(extra,"Комментарий, необязательно",existing==null?"":existing.comment);
         Button more=button(form,"Дополнительно",v->extra.setVisibility(extra.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
         more.setVisibility(extra.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
-        dialog().setTitle(existing==null?"Новый канал":"Канал").setView(form)
+        AlertDialog editor=dialog().setTitle(existing==null?"Новый канал":"Канал").setView(form)
             .setNegativeButton("Отмена",null)
-            .setPositiveButton("Сохранить",(d,i)->{
+            .setPositiveButton("Сохранить",null).show();
+        editor.getButton(-1).setOnClickListener(v->{
                 try{
                     IptvChannel parsed=IptvM3u.parseAddress(name.getText().toString(),address.getText().toString());
                     if(parsed==null)throw new IllegalArgumentException("Нужен адрес udp://@ или rtp://@");
                     IptvChannel channel=new IptvChannel(parsed.name,parsed.group,parsed.port,parsed.kind,
                         source.getText().toString(),comment.getText().toString());
+                    for(IptvChannel item:book().channels){
+                        if(item!=existing && item.key().equals(channel.key())){
+                            address.setError("Адрес уже используется каналом «"+item.name+"»");address.requestFocus();return;
+                        }
+                    }
                     if(existing!=null){
                         int at=book().channels.indexOf(existing);
                         if(at<0)for(int n=0;n<book().channels.size();n++)if(book().channels.get(n).key().equals(existing.key()))at=n;
                         if(at>=0)book().channels.set(at,channel);else book().channels.add(channel);
                     }else book().channels.add(channel);
                     iptvChannel=channel;
-                    saveIptv();scan();
+                    saveIptv();editor.dismiss();scan();
                 }catch(RuntimeException e){
                     Toast.makeText(this,e.getMessage()==null?"Проверьте название и адрес":e.getMessage(),Toast.LENGTH_LONG).show();
                 }
-            }).show();
+            });
     }
     private void deleteChannel(IptvChannel channel){
         dialog().setTitle("Удалить канал?")

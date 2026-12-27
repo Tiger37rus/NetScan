@@ -52,7 +52,7 @@ final class ProfileDialog {
         int ink=night?0xffedf5ff:0xff142942;
         TextView note=new TextView(host);
         note.setText(check==null?"Здесь можно подготовить профиль. Сетью управляет Android.":
-            "Укажите свободный адрес и маску. Шлюз и DNS можно оставить пустыми. Пустые поля не заполняются сами. Системная сеть Android не меняется.");
+            "Для локального доступа достаточно адреса и маски.");
         note.setTextColor(ink);
         form.addView(note);
         String[] captions={"Название","IPv4","Маска подсети","Шлюз (необязательно)","DNS 1 (необязательно)","DNS 2 (необязательно)"};
@@ -69,7 +69,7 @@ final class ProfileDialog {
             field.setHintTextColor(night?0xff98aabc:0xff66788c);
             if(i>0)field.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789."));
             field.setText(i==0?old:data.length==5?data[i-1]:"");
-            form.addView(field);
+            FormStyle.input(field);form.addView(field);
         }
         TextView error=new TextView(host);
         error.setTextColor(0xffc62828);
