@@ -719,7 +719,11 @@ public final class MainActivity extends Activity {
         LinkHub.pendingProfile=name==null?"":name;
         LinkHub.pendingInternet=dhcpWantInternet;
         dhcpWantInternet=false;
-        LinkHub.allowForce=forceOwn(device,revs.get(device.getDeviceName()));
+        String rev=revs.get(device.getDeviceName());
+        LinkHub.pendingRevision=rev==null?"":rev;
+        LinkHub.systemEthernet=monitor!=null && monitor.connected();
+        boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),LinkHub.pendingRevision);
+        LinkHub.allowForce=forceOwn(device,rev) || (classic && LinkHub.forceAutonomous);
         if(mode!=CableRun.Mode.ONLINE)startForegroundService(new Intent(this,PppVpnService.class));
         scan();
         return true;
@@ -758,15 +762,28 @@ public final class MainActivity extends Activity {
             limited();
             return;
         }
+        String rev=revs.get(device.getDeviceName());
         boolean asix=device.getVendorId()==0x0B95 && device.getProductId()==0x1790;
-        if(DhcpInternet.rtl(device.getVendorId(),device.getProductId())){
-            linkDevice=device;
-            dhcpVpn=true;
-            new AlertDialog.Builder(this).setTitle("Интернет через DHCP")
-                .setMessage("NetScan получит адрес у роутера и может направить интернет телефона через USB. Android попросит разрешение VPN. Wi-Fi и мобильная сеть не должны подменять это подключение.")
-                .setPositiveButton("Включить интернет",(v,i)->prepareVpn())
-                .setNegativeButton("Только аренда",(v,i)->startDhcp(false))
-                .setOnCancelListener(v->dhcpVpn=false).show();
+        boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
+        boolean system=monitor!=null && monitor.connected();
+        boolean force=classic && LinkHub.forceAutonomous;
+        if(EthernetChoice.systemDhcp(system,force)){
+            String status=monitor==null?"":monitor.currentStatus();
+            if(ethernet!=null && ethernet.getText()!=null)status=ethernet.getText().toString();
+            new AlertDialog.Builder(this).setTitle("Штатное подключение")
+                .setMessage(EthernetChoice.systemText(status))
+                .setPositiveButton("Понятно",null).show();
+            return;
+        }
+        if(DhcpInternet.rtl(device.getVendorId(),device.getProductId()) || classic){
+            if(classic && system){
+                new AlertDialog.Builder(this).setTitle("Принудительный автономный режим")
+                    .setMessage("Штатный Ethernet будет временно отключён, пока NetScan держит адаптер. После отключения управление должно вернуться Android. Если сеть не появится, переподключите адаптер.")
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Продолжить",(v,i)->offerDhcp(device,classic)).show();
+                return;
+            }
+            offerDhcp(device,classic);
             return;
         }
         if(!asix){
@@ -776,13 +793,17 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Подключить",(v,i)->startHold(device,CableRun.Mode.CONNECT,null,"")).show();
             return;
         }
+        offerDhcp(device,false);
+    }
+    private void offerDhcp(UsbDevice device,boolean classic){
         linkDevice=device;
-        dhcpAsix=true;
+        dhcpVpn=true;
+        dhcpAsix=!classic && device.getVendorId()==0x0B95;
         new AlertDialog.Builder(this).setTitle("Интернет через DHCP")
             .setMessage("NetScan получит адрес у роутера и может направить интернет телефона через USB. Android попросит разрешение VPN. Wi-Fi и мобильная сеть не должны подменять это подключение.")
             .setPositiveButton("Включить интернет",(v,i)->prepareVpn())
             .setNegativeButton("Только аренда",(v,i)->startDhcp(false))
-            .setOnCancelListener(v->dhcpAsix=false).show();
+            .setOnCancelListener(v->{dhcpVpn=false;dhcpAsix=false;}).show();
     }
     private void startDhcp(boolean internet){
         UsbDevice device=linkDevice;
@@ -997,6 +1018,7 @@ public final class MainActivity extends Activity {
                     if(asixClassic){
                         action(expBox,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
                         if(experimental)action(expBox,"Испытание USB без VPN",true,v->read(d,Task.USB_RATE));
+                        action(expBox,LinkHub.forceAutonomous?"Принудительный автономный режим включён":"Принудительный автономный режим",true,v->toggleForce());
                     }
                 }
                 showResult(linkBox,key);
@@ -1034,10 +1056,22 @@ public final class MainActivity extends Activity {
         select(3);
     }
 
+    private void toggleForce(){
+        if(LinkHub.forceAutonomous){
+            LinkHub.forceAutonomous=false;
+            scan();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Принудительный автономный режим")
+            .setMessage("Этот режим только для сравнения. Штатный Ethernet будет временно отключён, когда вы начнёте подключение. Сам режим подключение не запускает. После перезапуска приложения он выключится.")
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Включить",(d,i)->{LinkHub.forceAutonomous=true;scan();}).show();
+    }
     private void disableEngineer(){
         engineerOpen=false;
         engineerOn=false;
         engineerGate.reset();
+        LinkHub.forceAutonomous=false;
         getSharedPreferences(EngineerGate.PREFS,0).edit().putBoolean(EngineerGate.KEY,false).apply();
         select(3);
     }
@@ -1203,7 +1237,9 @@ public final class MainActivity extends Activity {
             boolean asixClassic=granted && id(d).equals("0B95:1790") && "0100".equals(revs.get(key));
             CompatPolicy.Mode compat=compat(d,revs.get(key));
             boolean diagnostic=compat==CompatPolicy.Mode.DIAGNOSTIC;
-            boolean systemMode=asix && compat==CompatPolicy.Mode.SYSTEM;
+            boolean systemMode=compat==CompatPolicy.Mode.SYSTEM;
+            boolean forceClassic=asixClassic && LinkHub.forceAutonomous;
+            boolean classicOwn=asixClassic && (!systemMode || forceClassic);
             boolean direct=(rtl||asix) && !systemMode;
             boolean nativeMode=granted && configs.getOrDefault(key,0)==1;
             if("0200".equals(revs.get(key)))name="ASIX AX88179B";
@@ -1248,18 +1284,18 @@ public final class MainActivity extends Activity {
                 label(box,AdapterSight.text(AdapterSight.State.NO_LINK),13);
             if(section==0){
                 if(!direct)label(box,reason,14);
-                if(direct && !diagnostic)primary(box,"Подключиться",v->select(1));
+                if((direct||classicOwn) && !diagnostic)primary(box,"Подключиться",v->select(1));
                 else if(!diagnostic)primary(box,"Открыть подключение",v->select(1));
-                action(box,"Определить оператора",direct||system,v->{
-                    if(direct)read(d,Task.OPERATOR);else operator.performClick();
+                action(box,"Определить оператора",direct||classicOwn||system,v->{
+                    if(direct||classicOwn)read(d,Task.OPERATOR);else operator.performClick();
                 });
-                action(box,"Проверить DHCP",direct,v->read(d,Task.OFFER));
+                action(box,"Проверить DHCP",direct||classicOwn,v->read(d,Task.OFFER));
                 showResult(box,key);
                 continue;
             }
             if(section==1){
                 if(UiPolicy.showLongConnect(compat)){
-                    action(box,"DHCP автоматически",direct,v->connection(d));
+                    action(box,"DHCP автоматически",direct || classicOwn || (asixClassic && systemMode),v->connection(d));
                     action(box,"Статический IP",direct,v->new ProfileDialog(this,p->startHold(d,CableRun.Mode.STATIC,p,p.name)).show());
                     action(box,"PPPoE",direct,v->openPppoe(d));
                     if(direct && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));

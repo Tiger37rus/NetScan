@@ -8,7 +8,8 @@ final class LinkHub {
     private static final CopyOnWriteArrayList<Consumer<LinkState>> listeners=new CopyOnWriteArrayList<>();
     private static final CopyOnWriteArrayList<Runnable> journals=new CopyOnWriteArrayList<>();
     static PppLogin pendingLogin;
-    static String pendingDevice="",pendingService="",pendingProfile="";
+    static String pendingDevice="",pendingService="",pendingProfile="",pendingRevision="";
+    static volatile boolean forceAutonomous,systemEthernet;
     static PppTarget pendingTarget;
     static boolean pendingInternet,allowForce;
     static String lastJournal="";

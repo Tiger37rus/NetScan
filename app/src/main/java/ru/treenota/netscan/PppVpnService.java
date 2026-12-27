@@ -144,32 +144,47 @@ public final class PppVpnService extends VpnService {
         if(device==null || usb==null || !usb.hasPermission(device)){fail("USB-адаптер недоступен.");return;}
         LinkHub.note("USB · устройств "+usb.getDeviceList().size()+" · соединение открывается");
         boolean asix=device.getVendorId()==0x0B95 && device.getProductId()==0x1790;
-        boolean rtlInternet=DhcpInternet.forward(device.getVendorId(),device.getProductId(),LinkHub.pendingInternet);
-        RtlEcm ecm=asix?null:RtlEcm.open(usb,device);
-        StringBuilder asixLog=new StringBuilder();
-        AsixPort port=asix?AsixPort.open(usb,device,LinkHub.allowForce,asixLog):null;
-        if(ecm==null && port==null){fail(asix?"Не удалось открыть AX88179B.":"Не удалось открыть Realtek ECM.");return;}
-        try{
+        boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),LinkHub.pendingRevision);
         CableRun.Mode mode=LinkHub.pendingMode==null?CableRun.Mode.ONLINE:LinkHub.pendingMode;
+        boolean classicPath=classic && (!LinkHub.systemEthernet || LinkHub.forceAutonomous);
+        if(mode==CableRun.Mode.CONNECT && LinkHub.systemEthernet && !classicPath){
+            fail("Штатный Ethernet не перехватывается.");
+            return;
+        }
+        if(classic && mode!=CableRun.Mode.CONNECT){
+            fail("Для AX88179 в этой сборке доступен DHCP. PPPoE этим путём не запускается.");
+            return;
+        }
+        RtlEcm ecm=!asix && !classic?RtlEcm.open(usb,device):null;
+        StringBuilder asixLog=new StringBuilder();
+        AsixClassic chip=classicPath?AsixClassic.open(usb,device,LinkHub.allowForce || LinkHub.forceAutonomous,asixLog):null;
+        AsixPort port=asix && !classic?AsixPort.open(usb,device,LinkHub.allowForce,asixLog):null;
+        if(ecm==null && port==null && chip==null){
+            fail(classic?"Не удалось открыть AX88179.":asix?"Не удалось открыть AX88179B.":"Не удалось открыть Realtek ECM.");
+            return;
+        }
+        try{
         CableRun run=new CableRun(mode,this::stage,LinkHub.pendingStatic,LinkHub.pendingService);
         run.login=LinkHub.pendingLogin;
         run.target=LinkHub.pendingTarget;
+        boolean rtlInternet=ecm!=null && DhcpInternet.forward(device.getVendorId(),device.getProductId(),LinkHub.pendingInternet)
+            && !LinkHub.systemEthernet;
         run.lan=(port!=null && mode==CableRun.Mode.CONNECT)
-            || (mode==CableRun.Mode.CONNECT && rtlInternet);
+            || (mode==CableRun.Mode.CONNECT && (rtlInternet || chip!=null));
         run.session=LinkHub.nextSession();
         run.marks=new LinkMarks(System.nanoTime());
         run.marks.mark("Начало подключения");
         LinkHub.note("Сессия "+run.session+" · "+mode);
-        String link=port!=null?port.link:ecm.link;
-        byte[] mac=port!=null?port.mac:ecm.mac;
+        String link=chip!=null?chip.link:port!=null?port.link:ecm.link;
+        byte[] mac=chip!=null?chip.mac:port!=null?port.mac:ecm.mac;
         run.link=link==null?"":link;
-        run.phy=ecm!=null?ecm::readLink:port::liveLink;
+        run.phy=chip!=null?chip::liveLink:ecm!=null?ecm::readLink:port::liveLink;
         LinkHub.run=run;
         startPhy(run);
         try{
             if(RtlLink.DOWN.equals(link)){LinkHub.set(state(LinkState.Phase.ERROR,"Нет линка. Подключите кабель."));return;}
             if(ecm!=null)ecm.filter();
-            EcmTrial.Input raw=port!=null?port.input():ecm.input();
+            EcmTrial.Input raw=chip!=null?chip.input():port!=null?port.input():ecm.input();
             EcmTrial.Input source=(buffer,timeout)->{
                 if(find(usb,LinkHub.pendingDevice)==null){
                     LinkHub.note("USB нет в списке Android во время чтения");
@@ -178,7 +193,7 @@ public final class PppVpnService extends VpnService {
                 }
                 return raw.read(buffer,timeout);
             };
-            LanMarker.Output sink=port!=null?port.output():ecm.output();
+            LanMarker.Output sink=chip!=null?chip.output():port!=null?port.output():ecm.output();
             EcmTrial.Input test=mode==CableRun.Mode.ONLINE
                 ?new PppoeDiscovery(source,sink,run,mac,System::nanoTime)
                 :mode==CableRun.Mode.STATIC && LinkHub.pendingStatic!=null
@@ -186,7 +201,7 @@ public final class PppVpnService extends VpnService {
                     :new Dhcp(source,sink,run,mac,System::nanoTime);
             if(mode==CableRun.Mode.ONLINE || (mode==CableRun.Mode.CONNECT && run.lan && LinkHub.pendingInternet))
                 run.onOnline=()->bringUp(run);
-            String result=port!=null?port.run(test):EcmTrial.run(ecm.port(),new StringBuilder(),test);
+            String result=chip!=null?chip.run(test):port!=null?port.run(test):EcmTrial.run(ecm.port(),new StringBuilder(),test);
             if(run.marks!=null)LinkHub.note(run.marks.report());
             if(LinkClock.sameSession(run.session,LinkHub.generation)
                     && LinkHub.snapshot().phase!=LinkState.Phase.LINK_LOST)finish(result,run);
@@ -200,7 +215,9 @@ public final class PppVpnService extends VpnService {
             stopPhy();
             closeTun();
             if(port!=null)port.close(run.lan);
+            if(chip!=null)chip.close();
             if(ecm!=null)ecm.close();
+            if(classicPath && LinkHub.systemEthernet)noteRestore();
             LinkHub.note("Остановка USB/VPN · "+((System.nanoTime()-begin)/1000000L)
                 +" мс · аварийное="+(halt.started()?"да":"нет")
                 +(halt.started()?" · "+halt.elapsedMs()+" мс":""));
@@ -222,6 +239,7 @@ public final class PppVpnService extends VpnService {
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
             stopPhy();
             if(port!=null)port.close();
+            if(chip!=null)chip.close();
             if(ecm!=null)ecm.close();
             UsbOwner.release("link");
             finishService();
@@ -331,6 +349,21 @@ public final class PppVpnService extends VpnService {
         if(stopping)LinkHub.set(state(LinkState.Phase.ERROR,reason.isEmpty()?"Подключение остановлено.":reason));
         else if(lost)LinkHub.set(state(LinkState.Phase.LINK_LOST,"USB-адаптер недоступен. Повторный вход сам не выполняется."));
         else LinkHub.set(state(LinkState.Phase.ERROR,reason.isEmpty()?"Сессия завершена.":reason));
+    }
+    private void noteRestore(){
+        boolean back=false;
+        ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+        for(int i=0;i<6 && !back;i++){
+            if(cm!=null){
+                for(Network network:cm.getAllNetworks()){
+                    NetworkCapabilities caps=cm.getNetworkCapabilities(network);
+                    if(caps!=null && caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                            && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))back=true;
+                }
+            }
+            if(!back)try{Thread.sleep(500);}catch(InterruptedException e){Thread.currentThread().interrupt();break;}
+        }
+        LinkHub.note(back?"Штатный Ethernet снова виден Android.":EthernetChoice.restoreText());
     }
     private void fail(String error){
         LinkHub.note("Ошибка запуска · "+error);

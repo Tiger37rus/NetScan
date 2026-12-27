@@ -41,6 +41,22 @@ final class AsixClassic implements AutoCloseable {
     }
     static boolean revision(String rev){return "0100".equals(rev);}
     static boolean chipOk(int status){return AsixFrame.chip(status)==CHIP_179;}
+    static AsixClassic open(UsbManager usb,UsbDevice device,boolean allowForce,StringBuilder log){
+        if(usb==null || device==null)return null;
+        UsbDeviceConnection c=usb.openDevice(device);
+        if(c==null)return null;
+        AsixClassic port=attach(c,device,allowForce,true,log);
+        if(port==null)try{c.close();}catch(RuntimeException ignored){}
+        return port;
+    }
+    String liveLink(){
+        byte[] raw=new byte[2];
+        int n;
+        try{n=connection.controlTransfer(0xc0,ACCESS_PHY,PHY_ID,AsixPhy.PHYSR,raw,2,800);}
+        catch(RuntimeException e){n=-1;}
+        int v=n==2?(raw[0]&255)|((raw[1]&255)<<8):0;
+        return AsixGuard.phyStatus(n,v);
+    }
     static AsixClassic attach(UsbDeviceConnection c,UsbDevice device,boolean allowForce,boolean owned,StringBuilder log){
         if(log==null)log=new StringBuilder();
         long started=System.nanoTime();

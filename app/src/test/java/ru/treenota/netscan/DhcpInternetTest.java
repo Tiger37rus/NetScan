@@ -10,6 +10,9 @@ public class DhcpInternetTest {
         assertFalse(DhcpInternet.forward(0x0B95,0x1790,true));
         assertFalse(DhcpInternet.rtl(0x0B95,0x1790));
         assertFalse(DhcpInternet.forward(0x0B95,0x1790,false));
+        assertTrue(DhcpInternet.classic(0x0B95,0x1790,"0100"));
+        assertFalse(DhcpInternet.classic(0x0B95,0x1790,"0200"));
+        assertTrue(DhcpInternet.ax88179b(0x0B95,0x1790,"0200"));
         assertTrue(CompatPolicy.allowed(CompatPolicy.Mode.AUTONOMOUS,"CONNECT"));
         assertFalse(CompatPolicy.allowed(CompatPolicy.Mode.DIAGNOSTIC,"CONNECT"));
         assertTrue(UiPolicy.adapterCardOn(0));

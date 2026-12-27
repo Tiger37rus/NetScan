@@ -1,9 +1,15 @@
 package ru.treenota.netscan;
 
-/** Full DHCP internet is enabled only for the field-proven RTL8153 path. */
+/** Full DHCP internet uses the existing stack. Classic AX88179 is a separate revision. */
 final class DhcpInternet {
     static boolean rtl(int vendor,int product){
         return vendor==0x0BDA && product==0x8153;
+    }
+    static boolean classic(int vendor,int product,String revision){
+        return vendor==0x0B95 && product==0x1790 && "0100".equals(revision);
+    }
+    static boolean ax88179b(int vendor,int product,String revision){
+        return vendor==0x0B95 && product==0x1790 && "0200".equals(revision);
     }
     static boolean forward(int vendor,int product,boolean internet){
         return rtl(vendor,product) && internet;
