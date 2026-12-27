@@ -1188,7 +1188,7 @@ public final class MainActivity extends Activity {
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             finally {
                 if(login!=null)login.clear();
-                LinkHub.haltIo=false;LinkHub.stopRequested=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.asyncRx=false;LinkHub.rxSlots=AsixRxDepth.DEFAULT;LinkHub.rxRecover=false;LinkHub.pulse=null;LinkHub.run=null;LinkHub.endRelease();
+                LinkHub.haltIo=false;LinkHub.stopRequested=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.asyncRx=false;LinkHub.rxSlots=AsixRxDepth.DEFAULT;LinkHub.rxRecover=false;LinkHub.xferMode=AsixXferMode.SYNC;LinkHub.pulse=null;LinkHub.run=null;LinkHub.endRelease();
                 UsbOwner.release("diag");
             }
             java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
@@ -1582,9 +1582,10 @@ public final class MainActivity extends Activity {
         }
     }
     private void applyRxChoice(){
-        LinkHub.asyncRx=rxChoice.async;
-        LinkHub.rxSlots=AsixRxDepth.clamp(rxChoice.depth);
-        LinkHub.rxRecover=rxChoice.async && rxChoice.recover;
+        LinkHub.xferMode=AsixXferMode.clamp(rxChoice.mode);
+        LinkHub.asyncRx=AsixXferMode.usbRx(LinkHub.xferMode);
+        LinkHub.rxSlots=AsixXferMode.rxSlots(LinkHub.xferMode,rxChoice.depth);
+        LinkHub.rxRecover=LinkHub.xferMode==AsixXferMode.ASYNC63 && rxChoice.recover;
     }
     private String asixTrial(UsbDevice d,UsbDeviceConnection c,int active,String rev,StringBuilder out,CableRun run){
         return asixTrial(d,c,active,rev,out,run,null);

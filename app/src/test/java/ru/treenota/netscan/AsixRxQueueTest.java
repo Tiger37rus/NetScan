@@ -60,7 +60,19 @@ public class AsixRxQueueTest {
         choice.tap();
         assertTrue(choice.recover);
         assertEquals(4,choice.depth);
-        while(choice.async)choice.tap();
+        choice.tap();assertEquals(1,choice.depth);
+        choice.tap();assertEquals(2,choice.depth);
+        choice.tap();assertEquals(8,choice.depth);
+        choice.tap();
+        assertEquals(AsixXferMode.FULL,choice.mode);
+        assertTrue(choice.label().contains("Режим 1"));
+        choice.tap();
+        assertEquals(AsixXferMode.MIN,choice.mode);
+        choice.tap();
+        assertEquals(AsixXferMode.SEQ,choice.mode);
+        choice.tap();
+        assertEquals(AsixXferMode.SYNC,choice.mode);
+        assertFalse(choice.async);
         assertFalse(choice.recover);
         assertEquals(4,choice.depth);
     }

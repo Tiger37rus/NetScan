@@ -13,6 +13,8 @@ interface UsbPulse {
     long queueDwellMs();
     long lastRxAgoMs();
     int txErrors();
+    default int activeTx(){return 0;}
+    default int txDone(){return 0;}
     boolean usbPresent();
     boolean recoverEnabled();
     boolean recovering();

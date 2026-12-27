@@ -161,6 +161,7 @@ final class UsbRateCheck {
         int frames=tick.frames;
         int done=pulse==null?0:pulse.usbDone();
         int active=pulse==null?0:pulse.active();
+        int activeTx=pulse==null?0:pulse.activeTx();
         int queueErrors=pulse==null?0:pulse.queueErrors();
         int timeouts=pulse==null?0:pulse.timeouts();
         int waits=pulse==null?0:pulse.waitCalls();
@@ -174,7 +175,8 @@ final class UsbRateCheck {
             +" · новых ответов "+(replies-tick.replies)
             +" · кадров Ethernet "+(frames-tick.frames0)
             +" · UsbRequest завершено "+Math.max(0,done-tick.done)
-            +" · активных запросов "+active
+            +" · активных RX "+active
+            +" · активных TX "+activeTx
             +" · ошибок постановки "+Math.max(0,queueErrors-tick.queueErrors)
             +" · тайм-аутов "+Math.max(0,timeouts-tick.timeouts)
             +" · requestWait "+Math.max(0,waits-tick.waits)
