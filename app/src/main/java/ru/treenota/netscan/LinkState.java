@@ -1,7 +1,7 @@
 package ru.treenota.netscan;
 
 final class LinkState {
-    enum Phase { IDLE, CONNECTING, CONNECTED, DISCONNECTING, ERROR, LINK_LOST }
+    enum Phase { IDLE, CONNECTING, CONNECTED, WAIT_LINK, RECOVERING, DISCONNECTING, ERROR, LINK_LOST }
     enum Kind { NONE, PPPOE, DHCP, STATIC }
     final Phase phase;
     final Kind kind;
@@ -27,7 +27,8 @@ final class LinkState {
         return new LinkState(Phase.IDLE,Kind.NONE,"","","","","","",0,0,0,0,false,false,false,false,false);
     }
     boolean active(){
-        return phase==Phase.CONNECTING || phase==Phase.CONNECTED || phase==Phase.DISCONNECTING;
+        return phase==Phase.CONNECTING || phase==Phase.CONNECTED || phase==Phase.WAIT_LINK
+            || phase==Phase.RECOVERING || phase==Phase.DISCONNECTING;
     }
     boolean internetReady(){return internet && androidPath && session;}
     String title(){
@@ -36,6 +37,8 @@ final class LinkState {
         if(phase==Phase.LINK_LOST)return "NetScan · USB-адаптер недоступен";
         if(phase==Phase.DISCONNECTING)return "NetScan · Отключение…";
         if(phase==Phase.CONNECTED && kind==Kind.PPPOE)return "NetScan · PPPoE подключено";
+        if(phase==Phase.WAIT_LINK)return "NetScan · Ожидание линка";
+        if(phase==Phase.RECOVERING)return "NetScan · Восстановление подключения";
         if(phase==Phase.CONNECTED && kind==Kind.DHCP)return "NetScan · DHCP подключено";
         if(phase==Phase.CONNECTED && kind==Kind.STATIC)return "NetScan · Статический IP";
         return "NetScan";
@@ -55,8 +58,10 @@ final class LinkState {
             s.append("\nДлительность · ").append(sec/60).append(':').append(sec%60<10?"0":"").append(sec%60);
         }
         if(rx>0 || tx>0)s.append("\nПринято · ").append(rx).append(" Б · передано · ").append(tx).append(" Б");
+        if(phase==Phase.WAIT_LINK)s.append("\nОжидание линка. Интернет недоступен.");
+        if(phase==Phase.RECOVERING)s.append("\nВосстановление подключения.");
         s.append("\nИнтернет Android · ").append(internetReady()?"подтверждён":
-            androidPath?"сеанс есть, доступ ещё не подтверждён":"не включён");
+            androidPath && phase==Phase.CONNECTED?"сеанс есть, доступ ещё не подтверждён":"не включён");
         if(!error.isEmpty())s.append('\n').append(error);
         return s.toString();
     }

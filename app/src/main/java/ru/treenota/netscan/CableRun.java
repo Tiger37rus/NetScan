@@ -15,6 +15,8 @@ final class CableRun {
     volatile boolean ready;
     volatile String lastStage="";
     volatile String link="";
+    volatile boolean waitLink,recovering;
+    PhyWatch.Reader phy;
     PppTarget target;
     String chosenName="";
     java.util.List<PppoeDiscovery.Seen> discovered=java.util.List.of();

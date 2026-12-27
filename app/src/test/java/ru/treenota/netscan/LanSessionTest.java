@@ -84,8 +84,8 @@ public class LanSessionTest {
             time[0]+=t*1000000L;
             reads[0]++;
             if(reads[0]==1){byte[] a=arpReply();System.arraycopy(a,0,buf,0,a.length);return a.length;}
-            if(reads[0]==2){byte[] in=inbound();System.arraycopy(in,0,buf,0,in.length);return in.length;}
-            run.cancel();
+            if(online[0] && inboundSeen[0]==null){byte[] in=inbound();System.arraycopy(in,0,buf,0,in.length);return in.length;}
+            if(online[0] && inboundSeen[0]!=null)run.cancel();
             return -1;
         },q->{sent.add(q.clone());return q.length;},run,()->time[0]);
         String result=session.open(new byte[2048],Dhcp.discover(),ack(60),client,0);
@@ -155,7 +155,7 @@ public class LanSessionTest {
                 System.arraycopy(ack,0,buf,0,ack.length);
                 return ack.length;
             }
-            if(reads[0]>8)run.cancel();
+            if(time[0]>3_000_000_000L)run.cancel();
             return -1;
         },q->{sent.add(q.clone());return q.length;},run,()->time[0]);
         Dhcp.Reply lease=ack(4);
@@ -173,6 +173,35 @@ public class LanSessionTest {
         assertEquals("Для интернета нужны маска и шлюз.",
             new LanSession((b,t)->-1,q->q.length,new CableRun(CableRun.Mode.CONNECT,s->{}),()->0)
                 .open(new byte[64],Dhcp.discover(),noMask,client,0));
+    }
+
+    @Test public void lostLinkKeepsLeaseAndDropsTx(){
+        CableRun run=new CableRun(CableRun.Mode.CONNECT,s->{});
+        run.link="1000 Мбит/с · Full Duplex";
+        long[] time={0};
+        int[] reads={0};
+        int[] tunReads={0};
+        run.tunnel=new CableRun.Tunnel(){
+            public boolean ready(){return true;}
+            public int read(byte[] packet){
+                tunReads[0]++;
+                packet[0]=0x45;put(packet,2,20);
+                return 20;
+            }
+            public void write(byte[] packet,int n){}
+        };
+        run.phy=()->reads[0]<2?"1000 Мбит/с · Full Duplex":RtlLink.DOWN;
+        LanSession session=new LanSession((buf,t)->{
+            time[0]+=Math.max(1,t)*1000000L;
+            reads[0]++;
+            if(reads[0]==1){byte[] a=arpReply();System.arraycopy(a,0,buf,0,a.length);return a.length;}
+            if(reads[0]>6)run.cancel();
+            return -1;
+        },q->q.length,run,()->time[0]);
+        String result=session.open(new byte[2048],Dhcp.discover(),ack(60),client,0);
+        assertTrue(result.contains("DHCP · адрес получен"));
+        assertTrue(tunReads[0]>0);
+        assertFalse(result.contains("Интернет подтверждён"));
     }
 
     @Test public void missingDnsIsNotReplaced(){

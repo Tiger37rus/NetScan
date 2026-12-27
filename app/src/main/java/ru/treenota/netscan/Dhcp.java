@@ -558,9 +558,22 @@ final class Dhcp implements EcmTrial.Input {
                     run.stage("Аренда получена. Для интернета нужны маска и шлюз. Вымышленные параметры не подставлены.");
                     hold(b,request,r,start);
                     result="Аренда получена. Для интернета нужны маска и шлюз. Вымышленные параметры не подставлены.\n"+result;
-                }else if(run.lan)
+                }else if(run.lan){
                     result=new LanSession(input,output,run,clock).open(b,request,r,Arrays.copyOfRange(request,6,12),start);
-                else hold(b,request,r,start);
+                    if(LanSession.REBIND.equals(result) && !run.cancelled()){
+                        selected=null;
+                        request=discover();
+                        if(EcmAddress.unicast(adapter)){
+                            System.arraycopy(adapter,0,request,6,6);
+                            System.arraycopy(adapter,0,request,70,6);
+                        }
+                        run.stage("Повторное получение аренды DHCP");
+                        if(output.send(request)!=request.length){result="Не удалось отправить запрос по USB.";return -1;}
+                        start=clock.getAsLong();
+                        retry=true;
+                        continue;
+                    }
+                }else hold(b,request,r,start);
             }
             else confirmed(b,request,r);
             return n;

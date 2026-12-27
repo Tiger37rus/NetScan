@@ -23,7 +23,15 @@ public final class PppVpnService extends VpnService {
     private int startId;
     private ConnectivityManager.NetworkCallback netCallback;
     private final Handler ui=new Handler(Looper.getMainLooper());
-    private final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,1000);}};
+    private final Runnable tick=new Runnable(){public void run(){
+        CableRun run=LinkHub.run;
+        LinkState now=LinkHub.snapshot();
+        if(run!=null && (now.phase==LinkState.Phase.CONNECTED || now.phase==LinkState.Phase.WAIT_LINK
+                || now.phase==LinkState.Phase.RECOVERING))
+            LinkHub.set(connected(run,forwarding,internet,now.error));
+        else refresh();
+        ui.postDelayed(this,1000);
+    }};
     private final BroadcastReceiver usbWatchReceiver=new BroadcastReceiver(){
         public void onReceive(Context context,Intent intent){
             if(!UsbManager.ACTION_USB_DEVICE_DETACHED.equals(intent.getAction()))return;
@@ -155,7 +163,9 @@ public final class PppVpnService extends VpnService {
         String link=port!=null?port.link:ecm.link;
         byte[] mac=port!=null?port.mac:ecm.mac;
         run.link=link==null?"":link;
+        run.phy=ecm!=null?ecm::readLink:port::liveLink;
         LinkHub.run=run;
+        startPhy(run);
         try{
             if(RtlLink.DOWN.equals(link)){LinkHub.set(state(LinkState.Phase.ERROR,"Нет линка. Подключите кабель."));return;}
             if(ecm!=null)ecm.filter();
@@ -187,6 +197,7 @@ public final class PppVpnService extends VpnService {
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
         }finally{
             long begin=System.nanoTime();
+            stopPhy();
             closeTun();
             if(port!=null)port.close(run.lan);
             if(ecm!=null)ecm.close();
@@ -209,6 +220,7 @@ public final class PppVpnService extends VpnService {
         }
         }catch(RuntimeException e){
             LinkHub.set(state(LinkState.Phase.ERROR,"Обмен по USB прерван."));
+            stopPhy();
             if(port!=null)port.close();
             if(ecm!=null)ecm.close();
             UsbOwner.release("link");
@@ -230,6 +242,7 @@ public final class PppVpnService extends VpnService {
             return;
         }
         try{
+            if(tun!=null)closeTun();
             Ipcp ip=new Ipcp();
             ip.local=parse(run.ipv4);
             ip.dns1=parse(run.dns.split(",")[0].trim());
@@ -340,14 +353,45 @@ public final class PppVpnService extends VpnService {
         }
         String extra=run.mask==null||run.mask.isEmpty()?"":"Маска "+run.mask+"\nШлюз "+run.gateway+"\nDNS "+run.dns+"\nСервер "+run.server
             +(run.leaseSec>0?"\nАренда "+run.leaseSec+" с":"");
-        return new LinkState(LinkState.Phase.CONNECTED,kind(),LinkHub.pendingProfile,extra,
+        LinkState.Phase phase=run.waitLink?LinkState.Phase.WAIT_LINK
+            :run.recovering?LinkState.Phase.RECOVERING:LinkState.Phase.CONNECTED;
+        boolean ready=path && !run.waitLink && !run.recovering;
+        return new LinkState(phase,kind(),LinkHub.pendingProfile,extra,
             ip==null?"":ip,run.dns,run.link,error,run.mru,startedAt,rx,tx,
-            true,ip!=null && !ip.isEmpty(),run.mode==CableRun.Mode.ONLINE || (run.lan && path),path,inet);
+            LinkSight.physicalUp(run.link),ip!=null && !ip.isEmpty(),
+            run.mode==CableRun.Mode.ONLINE || (run.lan && path),ready,inet && ready);
     }
     private LinkState state(LinkState.Phase phase,String error){
         LinkState old=LinkHub.snapshot();
-        return new LinkState(phase,kind(),LinkHub.pendingProfile,old.operator,old.ipv4,old.dns,old.link,
-            error,old.mtu,startedAt,rx,tx,old.linkUp,old.params,old.session,false,false);
+        CableRun run=LinkHub.run;
+        String link=run!=null && run.link!=null && !run.link.isEmpty()?run.link:old.link;
+        return new LinkState(phase,kind(),LinkHub.pendingProfile,old.operator,old.ipv4,old.dns,link,
+            error,old.mtu,startedAt,rx,tx,LinkSight.physicalUp(link),old.params,old.session,false,false);
+    }
+    private Thread phyThread;
+    private void startPhy(CableRun run){
+        stopPhy();
+        phyThread=new Thread(()->{
+            PhyWatch watch=new PhyWatch(run.phy);
+            while(!stopping && !run.cancelled() && LinkHub.run==run){
+                String before=run.link;
+                watch.poll(run,System.nanoTime());
+                if(run.link!=null && !run.link.equals(before)){
+                    LinkState now=LinkHub.snapshot();
+                    if(now.phase==LinkState.Phase.CONNECTED || now.phase==LinkState.Phase.WAIT_LINK
+                            || now.phase==LinkState.Phase.RECOVERING)
+                        LinkHub.set(connected(run,now.androidPath || forwarding,internet,""));
+                    else refresh();
+                }
+                try{Thread.sleep(1000);}catch(InterruptedException e){return;}
+            }
+        },"netscan-phy");
+        phyThread.start();
+    }
+    private void stopPhy(){
+        Thread thread=phyThread;
+        phyThread=null;
+        if(thread!=null)thread.interrupt();
     }
     private LinkState.Kind kind(){
         if(LinkHub.pendingMode==CableRun.Mode.CONNECT)return LinkState.Kind.DHCP;

@@ -736,6 +736,10 @@ public final class MainActivity extends Activity {
             label(box,"Передача интернета Android для этого типа подключения будет отдельным этапом.",14);
         if(state.kind==LinkState.Kind.DHCP && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
             label(box,"Аренда получена. Интернет Android не включён.",14);
+        if(state.phase==LinkState.Phase.WAIT_LINK)
+            label(box,"Кабель отключён. Аренда и VPN сохранены. Отправка кадров приостановлена.",14);
+        if(state.phase==LinkState.Phase.RECOVERING)
+            label(box,"Линк восстановлен. Проверяем аренду и шлюз.",14);
         label(box,"На Xiaomi разрешите NetScan работу без ограничений батареи, иначе система может остановить фон.",13);
         if(state.active())button(box,"Отключиться",v->PppVpnService.requestStop(this));
         else{
@@ -1206,6 +1210,8 @@ public final class MainActivity extends Activity {
             else if("0100".equals(revs.get(key)))name="ASIX AX88179";
             String mac=macs.get(key);
             if(section==0 && mac!=null)label(box,"MAC адаптера · "+mac,14);
+            if(LinkHub.keepsActivity() && key.equals(LinkHub.pendingDevice) && !LinkHub.snapshot().link.isEmpty())
+                links.put(key,LinkHub.snapshot().link);
             if(granted && section==0){
                 LinearLayout hero=card(box,0xff123752);
                 ((LinearLayout.LayoutParams)hero.getLayoutParams()).topMargin=dp(4);

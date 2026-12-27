@@ -77,6 +77,11 @@ final class RtlEcm implements AutoCloseable {
             public boolean release(){return connection.releaseInterface(idle);}
         };
     }
+    String readLink(){
+        return AdapterLink.read("0BDA:8153","3100",2,true,
+            (type,req,val,idx,buf,ms)->connection.controlTransfer(type,req,val,idx,buf,buf.length,ms),
+            new StringBuilder());
+    }
     void filter(){
         boolean claimed=false;
         try{

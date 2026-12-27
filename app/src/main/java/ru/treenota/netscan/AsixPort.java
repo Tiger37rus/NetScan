@@ -256,6 +256,7 @@ final class AsixPort implements AutoCloseable {
     static String readLink(UsbDeviceConnection c){
         return notePhy(c,new StringBuilder(),"PHY",System.nanoTime());
     }
+    String liveLink(){return readLink(connection);}
     static String notePhy(UsbDeviceConnection c,StringBuilder log,String stage){
         return notePhy(c,log,stage,System.nanoTime());
     }

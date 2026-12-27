@@ -14,7 +14,12 @@ final class LanPath {
     private final long[] seen=new long[8];
     private int cached;
     int tunIn,frames,usbOk,usbFail,ethIn,arpIn,ipv4In,tunOut,dropped;
+    int usbRxBytes,usbTxBytes,dnsTx,dnsRx,dropLink,queuePeak;
+    long handleNs,handleMaxNs;
     String dropWhy="";
+    void clearArp(){cached=0;}
+    void handled(long ns){if(ns>0){handleNs+=ns;if(ns>handleMaxNs)handleMaxNs=ns;}}
+    void queue(int depth){if(depth>queuePeak)queuePeak=depth;}
     LanPath(byte[] mac,byte[] local,byte[] mask,byte[] gateway,byte[] dns1,byte[] dns2,int mtu){
         this.mac=mac.clone();this.local=local.clone();this.mask=mask.clone();
         this.gateway=gateway==null?new byte[4]:gateway.clone();
@@ -129,12 +134,15 @@ final class LanPath {
         System.arraycopy(who,0,frame,0,6);System.arraycopy(mac,0,frame,6,6);
         put(frame,12,0x0800);System.arraycopy(ip,0,frame,14,total);
         frames++;
+        usbTxBytes+=frame.length;
+        if(ip[9]==17 && n>=24 && word(ip,22)==53)dnsTx++;
         return frame;
     }
     byte[] unwrap(byte[] frame,int n,long now){
         if(frame==null || n<34){drop("короткий кадр");return null;}
         ethIn++;
         int type=word(frame,12);
+        usbRxBytes+=n;
         if(type==0x0806){arpIn++;takeArp(frame,n,now);return null;}
         if(type!=0x0800){drop("не IPv4 Ethernet");return null;}
         if((frame[14]&0xf0)!=0x40){drop("не IPv4");return null;}
@@ -145,6 +153,7 @@ final class LanPath {
         if(!Arrays.equals(dest,local)){drop("чужой IPv4");return null;}
         learn(Arrays.copyOfRange(frame,26,30),Arrays.copyOfRange(frame,6,12),now);
         ipv4In++;
+        if(frame[23]==17 && total>=28 && word(frame,34)==53)dnsRx++;
         return Arrays.copyOfRange(frame,14,14+total);
     }
     private void takeArp(byte[] frame,int n,long now){
@@ -175,6 +184,11 @@ final class LanPath {
     String stats(){
         return "TUN "+tunIn+" · кадров "+frames+" · USB OK "+usbOk+" · USB ошибок "+usbFail
             +" · Ethernet "+ethIn+" · ARP "+arpIn+" · IPv4 "+ipv4In+" · в TUN "+tunOut
-            +" · отброшено "+dropped+(dropWhy.isEmpty()?"":" · "+dropWhy);
+            +" · отброшено "+dropped+(dropWhy.isEmpty()?"":" · "+dropWhy)
+            +" · USB RX "+usbRxBytes+" Б · USB TX "+usbTxBytes+" Б"
+            +" · DNS TX "+dnsTx+" · DNS RX "+dnsRx
+            +" · очередь "+queuePeak
+            +" · задержка макс "+(handleMaxNs/1000000L)+" мс"
+            +(dropLink==0?"":" · без линка "+dropLink);
     }
 }

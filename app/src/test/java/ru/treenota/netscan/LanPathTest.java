@@ -98,6 +98,9 @@ public class LanPathTest {
         path.learn(gw,router,1);
         assertNotNull(path.wrap(ping,ping.length,1));
         assertEquals(0,path.tunIn);
+        path.clearArp();
+        assertNull(path.cached(gw,1));
+        assertTrue(path.stats().contains("DNS TX"));
     }
     @Test public void tcpUdpAndMtuStayOnPath(){
         LanPath path=path();
