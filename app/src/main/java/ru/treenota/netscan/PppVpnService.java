@@ -137,7 +137,7 @@ public final class PppVpnService extends VpnService {
         RtlEcm ecm=asix?null:RtlEcm.open(usb,device);
         StringBuilder asixLog=new StringBuilder();
         AsixPort port=asix?AsixPort.open(usb,device,LinkHub.allowForce,asixLog):null;
-        if(ecm==null && port==null){fail(asix?(LinkHub.allowForce?"Не удалось открыть AX88179B.":"Не удалось открыть AX88179B. Если обычный захват отклонён, включите экспериментальный захват."):"Не удалось открыть Realtek ECM.");return;}
+        if(ecm==null && port==null){fail(asix?"Не удалось открыть AX88179B.":"Не удалось открыть Realtek ECM.");return;}
         try{
         CableRun.Mode mode=LinkHub.pendingMode==null?CableRun.Mode.ONLINE:LinkHub.pendingMode;
         CableRun run=new CableRun(mode,this::stage,LinkHub.pendingStatic,LinkHub.pendingService);
