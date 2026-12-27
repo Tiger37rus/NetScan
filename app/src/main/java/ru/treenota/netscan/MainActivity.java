@@ -330,7 +330,7 @@ public final class MainActivity extends Activity {
         profiles=card(root,surface);
         label(profiles,"Управление профилями",18);
         action(profiles,"Профили IPv4",true,v->new ProfileDialog(this,null).show());
-        action(profiles,"Профили PPPoE",true,v->new PppoeProfiles(this,null).show());
+        action(profiles,"Профили PPPoE",true,v->new PppoeProfiles(this).show());
         tools=new LinearLayout(this);
         tools.setOrientation(LinearLayout.VERTICAL);
         root.addView(tools);
@@ -669,31 +669,56 @@ public final class MainActivity extends Activity {
     private PppLogin manualLogin;
     private void openPppoe(UsbDevice device){
         boolean diagnostic=CompatPolicy.diagnosticPppoe(compat(device,revs.get(device.getDeviceName())));
-        PppoeProfiles manager=new PppoeProfiles(this,diagnostic?null:service->pppoeTest(device,service),(service,login)->choosePpp(device,service,login),diagnostic);
         SharedPreferences vault=getSharedPreferences("pppoe_profiles",0);
         java.util.List<String> names=new java.util.ArrayList<>(vault.getAll().keySet());
         names.remove("preferred");
         java.util.Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
-        if(diagnostic || names.isEmpty())manager.show();
-        else quickPpp(device,manager,vault,names);
-    }
-    private void quickPpp(UsbDevice device,PppoeProfiles manager,SharedPreferences vault,java.util.List<String> names){
         SharedPreferences ui=getSharedPreferences("connection_ui",0);
         ScrollView body=new ScrollView(this);
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(22),dp(10),dp(22),dp(12));
         body.addView(form);
-        label(form,"Профиль",14);
+        if(!names.isEmpty())label(form,"Профиль",14);
         Spinner profiles=new Spinner(this);
-        profiles.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));
+        java.util.List<String> entries=new java.util.ArrayList<>(names);
+        entries.add("Разовый вход без сохранения");
+        profiles.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,entries));
         profiles.setSelection(Math.max(0,names.indexOf(ui.getString("last",""))));
         profiles.setMinimumHeight(dp(48));
         form.addView(profiles);
+        LinearLayout once=new LinearLayout(this);
+        once.setOrientation(LinearLayout.VERTICAL);
+        once.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        form.addView(once);
+        EditText user=field(once,"Логин","");
+        EditText pass=field(once,"Пароль","");
+        EditText serviceField=field(once,"Имя сервиса (необязательно)","");
+        for(EditText f:new EditText[]{user,pass,serviceField}){
+            f.setSingleLine();
+            f.setSaveEnabled(false);
+            f.setInputType(android.text.InputType.TYPE_CLASS_TEXT | (f==pass?
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        }
+        once.setVisibility(names.isEmpty()?View.VISIBLE:View.GONE);
+        profiles.setVisibility(names.isEmpty()?View.GONE:View.VISIBLE);
+        if(names.isEmpty())label(form,"Разовый вход. Сохранить профиль можно в разделе «Сеть» → «Управление профилями».",13);
+        profiles.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int index,long id){
+                boolean temporary=index==names.size();
+                user.setText("");pass.setText("");serviceField.setText("");
+                pass.setError(null);user.setError(null);serviceField.setError(null);
+                user.setVisibility(temporary?View.VISIBLE:View.GONE);
+                serviceField.setVisibility(temporary?View.VISIBLE:View.GONE);
+                once.setVisibility(temporary?View.VISIBLE:View.GONE);
+            }
+        });
         CheckBox vpn=new CheckBox(this);
         vpn.setText("Интернет на телефоне через VPN");
         vpn.setChecked(ui.getBoolean("vpn",false));
-        form.addView(vpn);
+        if(diagnostic)label(form,"Только проверка входа. Сеанс завершится после проверки.",14);
+        else form.addView(vpn);
         String[] preferred=vault.getString("preferred","").split("\\n",-1);
         String ac=preferred[0],mac=preferred.length>1?preferred[1]:"";
         java.util.List<String> modes=new java.util.ArrayList<>();
@@ -711,54 +736,69 @@ public final class MainActivity extends Activity {
         pap.setText("Разрешить PAP один раз — пароль передаётся открытым текстом");
         form.addView(pap);
         AlertDialog sheet=dialog().setTitle("PPPoE").setView(body)
-            .setPositiveButton("Подключиться",null).setNegativeButton("Отмена",null).create();
-        button(form,"Проверить линию без входа",v->{sheet.dismiss();pppoeTest(device,"");});
-        button(form,"Профили и разовый вход",v->{sheet.dismiss();manager.show();});
+            .setPositiveButton(diagnostic?"Проверить вход":"Подключиться",null)
+            .setNegativeButton("Отмена",null).create();
+        sheet.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(!diagnostic)button(form,"Проверить линию без входа",v->{
+            String service=profiles.getSelectedItemPosition()==names.size()?serviceField.getText().toString().trim():"";
+            if(bytes(service)>255){serviceField.setError("До 255 байт");return;}
+            sheet.dismiss();pppoeTest(device,service);
+        });
+        sheet.setOnDismissListener(d->{user.setText("");pass.setText("");serviceField.setText("");});
         sheet.show();
         Button go=sheet.getButton(DialogInterface.BUTTON_POSITIVE);
         go.setOnClickListener(v->{
-            String name=(String)profiles.getSelectedItem();
-            boolean online=vpn.isChecked(),allowPap=pap.isChecked();
+            int index=profiles.getSelectedItemPosition();
+            if(index<0)return;
+            boolean temporary=index==names.size();
+            String name=temporary?"":names.get(index);
+            boolean online=!diagnostic && vpn.isChecked(),allowPap=pap.isChecked();
             int choice=mode.getSelectedItemPosition();
+            java.util.function.Consumer<String[]> launch=data->{
+                if(!sheet.isShowing() || isFinishing() || isDestroyed())return;
+                go.setEnabled(true);
+                if(index!=profiles.getSelectedItemPosition() || online!=(!diagnostic && vpn.isChecked())
+                        || allowPap!=pap.isChecked() || choice!=mode.getSelectedItemPosition())return;
+                if(data[0].isEmpty() || bytes(data[0])>255 || bytes(data[1])>255 || bytes(data[2])>255){
+                    Toast.makeText(this,"Проверьте поля профиля в разделе «Сеть»",Toast.LENGTH_LONG).show();return;
+                }
+                String password=data[1];
+                if(password.isEmpty()){
+                    if(once.getVisibility()!=View.VISIBLE){
+                        pass.setText("");
+                        user.setVisibility(View.GONE);
+                        serviceField.setVisibility(View.GONE);
+                        once.setVisibility(View.VISIBLE);
+                    }
+                    password=pass.getText().toString();
+                    if(password.isEmpty() || bytes(password)>255){
+                        pass.requestFocus();pass.setError("Введите пароль на один вход (до 255 байт)");return;
+                    }
+                }
+                sheet.dismiss();
+                if(!temporary)ui.edit().putString("last",name).apply();
+                if(!diagnostic)ui.edit().putBoolean("vpn",online).apply();
+                PppLogin login=new PppLogin(data[0],password,allowPap);
+                if(choice==1){
+                    manualQuickVpn=online;
+                    manualDevice=device;manualService=data[2];manualLogin=login;
+                    read(device,Task.PPPOE,null,data[2]);
+                }else quickLink(device,data[2],login,new PppTarget(choice==2?
+                    PppTarget.Mode.PREFERRED:PppTarget.Mode.AUTO,choice==2?ac:"",choice==2?mac:""),online);
+            };
+            if(temporary){
+                String login=user.getText().toString().trim();
+                String service=serviceField.getText().toString().trim();
+                if(login.isEmpty() || bytes(login)>255){user.setError("Введите логин (до 255 байт)");return;}
+                if(bytes(service)>255){serviceField.setError("До 255 байт");return;}
+                launch.accept(new String[]{login,"",service});
+                return;
+            }
             go.setEnabled(false);
             IO.execute(()->{
                 try{
                     String[] data=PppoeVault.open(PppoeVault.key(false),name,vault.getString(name,""));
-                    runOnUiThread(()->{
-                        if(!sheet.isShowing() || isFinishing() || isDestroyed())return;
-                        go.setEnabled(true);
-                        if(!name.equals(profiles.getSelectedItem()) || online!=vpn.isChecked()
-                            || allowPap!=pap.isChecked() || choice!=mode.getSelectedItemPosition())return;
-                        sheet.dismiss();
-                        java.util.function.Consumer<String> launch=password->{
-                            ui.edit().putString("last",name).putBoolean("vpn",online).apply();
-                            PppLogin login=new PppLogin(data[0],password,allowPap);
-                            if(choice==1){
-                                manualQuickVpn=online;
-                                manualDevice=device;manualService=data[2];manualLogin=login;
-                                read(device,Task.PPPOE,null,data[2]);
-                            }else quickLink(device,data[2],login,new PppTarget(choice==2?
-                                PppTarget.Mode.PREFERRED:PppTarget.Mode.AUTO,choice==2?ac:"",choice==2?mac:""),online);
-                        };
-                        if(data[0].isEmpty() || bytes(data[0])>255 || bytes(data[1])>255 || bytes(data[2])>255){
-                            Toast.makeText(this,"Проверьте поля профиля",Toast.LENGTH_LONG).show();return;
-                        }
-                        if(!data[1].isEmpty()){launch.accept(data[1]);return;}
-                        EditText pass=new EditText(this);
-                        pass.setHint("Пароль на один вход");
-                        pass.setSingleLine();pass.setSaveEnabled(false);
-                        pass.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-                        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                        AlertDialog ask=dialog().setTitle(name).setView(pass).setNegativeButton("Отмена",null)
-                            .setPositiveButton("Войти",null).create();
-                        ask.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                        ask.show();
-                        ask.getButton(-1).setOnClickListener(b->{
-                            String value=pass.getText().toString();
-                            if(value.isEmpty() || bytes(value)>255){pass.setError("От 1 до 255 байт");return;}
-                            ask.dismiss();launch.accept(value);
-                        });
-                    });
+                    runOnUiThread(()->launch.accept(data));
                 }catch(Exception e){runOnUiThread(()->{
                     if(sheet.isShowing()){go.setEnabled(true);Toast.makeText(this,"Не удалось открыть профиль",Toast.LENGTH_LONG).show();}
                 });}
@@ -766,30 +806,18 @@ public final class MainActivity extends Activity {
         });
     }
     private static int bytes(String value){return value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;}
-    private Boolean manualQuickVpn;
+    private boolean manualQuickVpn;
     private void quickLink(UsbDevice device,String service,PppLogin login,PppTarget target,boolean online){
+        if(CompatPolicy.diagnosticPppoe(compat(device,revs.get(device.getDeviceName())))){
+            read(device,Task.AUTH,null,service,login,target);
+            return;
+        }
         linkDevice=device;linkService=service;linkLogin=login;linkTarget=target;
         linkProfile=target.ac.isEmpty()?"PPPoE":target.ac;
         if(online)prepareVpn();else startLink(false);
     }
-    private void choosePpp(UsbDevice device,String service,PppLogin login){
-        String[] pref=getSharedPreferences("pppoe_profiles",0).getString("preferred","\n").split("\n",-1);
-        String ac=pref.length>0?pref[0].trim():"";
-        String mac=pref.length>1?pref[1].trim():"";
-        String preferred=ac.isEmpty()?"Предпочтительный не задан":"Предпочтительный · "+ac+(mac.isEmpty()?"":" · "+mac);
-        dialog().setTitle("Выбор концентратора")
-            .setItems(new String[]{"Автоматически · первый ответивший",preferred,"Выбрать из списка"},(d,i)->{
-                if(i==2){manualQuickVpn=null;manualDevice=device;manualService=service;manualLogin=login;read(device,Task.PPPOE,null,service);return;}
-                if(i==1 && ac.isEmpty()){
-                    Toast.makeText(this,"Сначала укажите AC-Name в профиле",Toast.LENGTH_LONG).show();
-                    login.clear();return;
-                }
-                startPpp(device,service,login,new PppTarget(i==0?PppTarget.Mode.AUTO:PppTarget.Mode.PREFERRED,ac,mac));
-            }).setNegativeButton("Отмена",(d,i)->login.clear())
-            .setOnCancelListener(d->login.clear()).show();
-    }
     private void showManual(UsbDevice device,java.util.List<PppoeDiscovery.Seen> found){
-        Boolean quick=manualQuickVpn;manualQuickVpn=null;
+        boolean quick=manualQuickVpn;manualQuickVpn=false;
         PppLogin login=manualLogin;
         String service=manualService;
         manualLogin=null;manualDevice=null;manualService=null;
@@ -809,8 +837,7 @@ public final class MainActivity extends Activity {
                 PppoeDiscovery.Seen seen=found.get(i);
                 PppTarget selected=new PppTarget(PppTarget.Mode.MANUAL,
                     seen.rawName.isEmpty()?seen.name:seen.rawName,seen.mac);
-                if(quick==null)startPpp(device,service,login,selected);
-                else quickLink(device,service,login,selected,quick);
+                quickLink(device,service,login,selected,quick);
             }).setNegativeButton("Отмена",(d,i)->login.clear())
             .setOnCancelListener(d->login.clear()).show();
     }
@@ -819,23 +846,6 @@ public final class MainActivity extends Activity {
     private String linkService,linkProfile;
     private PppLogin linkLogin;
     private PppTarget linkTarget;
-    private void startPpp(UsbDevice device,String service,PppLogin login,PppTarget target){
-        if(CompatPolicy.diagnosticPppoe(compat(device,revs.get(device.getDeviceName())))){
-            read(device,Task.AUTH,null,service,login,target);
-            return;
-        }
-        offerInternet(device,service,login,target);
-    }
-    private void offerInternet(UsbDevice device,String service,PppLogin login,PppTarget target){
-        linkDevice=device;linkService=service;linkLogin=login;linkTarget=target;
-        linkProfile=target==null||target.ac.isEmpty()?"PPPoE":target.ac;
-        dialog().setTitle("Интернет через NetScan")
-            .setMessage("Можно направить интернет телефона через это PPPoE-подключение. Android попросит разрешение VPN. Без него сеанс останется только внутри NetScan. Wi-Fi и мобильный интернет не должны подменять проверку.")
-            .setPositiveButton("Включить интернет",(d,i)->prepareVpn())
-            .setNegativeButton("Только сеанс",(d,i)->startLink(false))
-            .setOnCancelListener(d->{if(linkLogin!=null)linkLogin.clear();linkLogin=null;})
-            .show();
-    }
     private void prepareVpn(){
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},38);
