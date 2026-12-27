@@ -16,6 +16,9 @@ final class IptvSystem {
         if(network==null)return IptvMeter.unavailable()+"Системный Ethernet сейчас недоступен.";
         IptvChannel channel=run.iptv;
         IptvMeter meter=new IptvMeter(channel,System.nanoTime());
+        run.iptvPipe.open();
+        meter.tap=run.iptvPipe;
+        run.iptvPlay.start(System.nanoTime());
         MulticastSocket socket=null;
         InetAddress group=null;
         try{
@@ -28,7 +31,10 @@ final class IptvSystem {
                     leave(socket,group);
                     socket.close();
                     channel=run.iptv;
+                    run.iptvPipe.clear();
                     meter=new IptvMeter(channel,System.nanoTime());
+                    meter.tap=run.iptvPipe;
+                    run.iptvPlay.start(System.nanoTime());
                     socket=bind(network,iface,channel);
                     group=InetAddress.getByName(channel.group);
                 }
@@ -40,6 +46,9 @@ final class IptvSystem {
                     now=System.nanoTime();
                     byte[] ip=frame(channel,packet);
                     meter.packet(ip,ip.length,now);
+                    if(meter.packets>0)run.iptvPlay.receiving();
+                    if(run.iptvPipe.encrypted())run.iptvPlay.encrypted();
+                    run.iptvPlay.codecs(run.iptvPipe.video(),run.iptvPipe.audio());
                 }catch(java.net.SocketTimeoutException ignored){}
                 meter.tick(System.nanoTime(),false,false,run.iptvContinue);
                 if(meter.state==IptvMeter.State.TIMEOUT && !run.iptvContinue){
@@ -62,6 +71,8 @@ final class IptvSystem {
         }finally{
             if(socket!=null)try{socket.close();}catch(RuntimeException ignored){}
             meter.tick(System.nanoTime(),false,true,run.iptvContinue);
+            run.iptvPipe.close();
+            run.iptvPlay.stop();
             run.stage(meter.report());
         }
         return meter.report();

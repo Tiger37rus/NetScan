@@ -28,6 +28,9 @@ final class IptvSession {
             return "Нет адреса IPv4. Произвольный адрес не подставлен.";
         current=run.iptv;
         IptvMeter meter=new IptvMeter(current,clock.getAsLong());
+        run.iptvPipe.open();
+        meter.tap=run.iptvPipe;
+        run.iptvPlay.start(clock.getAsLong());
         LinkHub.note("IPTV · конфигурация "+IptvAddress.text(local));
         LinkHub.note("IPTV · источник IGMP "+IptvAddress.text(local));
         LinkHub.note("IPTV · версия IGMP IGMPv2");
@@ -40,7 +43,10 @@ final class IptvSession {
                 if(run.iptv!=null && !run.iptv.key().equals(current.key())){
                     leave(current);
                     current=run.iptv;
+                    run.iptvPipe.clear();
                     meter=new IptvMeter(current,clock.getAsLong());
+                    meter.tap=run.iptvPipe;
+                    run.iptvPlay.start(clock.getAsLong());
                     if(!join(current))return "Не удалось переключить канал.";
                 }
                 long now=clock.getAsLong();
@@ -53,7 +59,11 @@ final class IptvSession {
                 if(n>0){
                     feed(meter,buffer,n,now);
                     meter.tick(now,down,false,run.iptvContinue);
+                    if(meter.packets>0)run.iptvPlay.receiving();
+                    if(run.iptvPipe.encrypted())run.iptvPlay.encrypted();
+                    run.iptvPlay.codecs(run.iptvPipe.video(),run.iptvPipe.audio());
                 }
+                if(down && meter.firstNs>0)run.iptvPlay.interrupted();
                 if(meter.state==IptvMeter.State.TIMEOUT && !run.iptvContinue){
                     run.stage(meter.report()+"\nМожно продолжить ожидание.");
                     while(!run.cancelled() && !run.iptvContinue && !LinkHub.haltIo){
@@ -67,6 +77,8 @@ final class IptvSession {
         }finally{
             leave(current);
             meter.tick(clock.getAsLong(),false,true,run.iptvContinue);
+            run.iptvPipe.close();
+            run.iptvPlay.stop();
             run.waitLink=false;
             run.stage(meter.report());
         }

@@ -197,7 +197,7 @@ public final class MainActivity extends Activity {
         if(!wide)shell.addView(bar,new LinearLayout.LayoutParams(-1,-2));
     }
     private void select(int target){
-        if(target!=2)iptvOpen=false;
+        if(target!=2){stopIptvUi();iptvOpen=false;}
         section=target;
         for(int i=0;i<tabs.length;i++){
             boolean active=section==i;
@@ -430,7 +430,7 @@ public final class MainActivity extends Activity {
             if(liveTitle!=null)liveTitle.setText(nowState.title().replace("NetScan · ",""));
             if(liveState!=null)liveState.setText(nowState.detail(System.currentTimeMillis()));
             if(nowState.phase!=shownPhase){shownPhase=nowState.phase;scan();}
-            else if(iptvOpen && LinkHub.run!=null && (LinkHub.run.iptvLive || LinkHub.run.iptv!=null && LinkHub.keepsActivity()))scan();
+            else if(iptvOpen && iptvLiveNow())refreshIptvLive();
         }
     };
     private final java.util.function.Consumer<LinkState> linkListener=state->runOnUiThread(()->{
@@ -781,8 +781,11 @@ public final class MainActivity extends Activity {
     private boolean dhcpAsix,dhcpVpn,dhcpWantInternet,staticVpn;
     private StaticProfile staticProfile;
     private IptvChannel iptvChannel;
-    private boolean iptvPending,iptvOpen;
+    private boolean iptvPending,iptvOpen,iptvDetails,iptvFull;
     private IptvList iptvBook;
+    private IptvPlayer iptvPlayer;
+    private TextView iptvStateView,iptvReportView,iptvPlayView;
+    private String iptvPlayKey="";
     private void offerStatic(UsbDevice device,StaticProfile profile){
         String rev=revs.get(device.getDeviceName());
         boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
@@ -1143,7 +1146,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed(){
         if(engineerOpen){closeEngineer();return;}
-        if(iptvOpen){iptvOpen=false;select(2);return;}
+        if(iptvFull){iptvFull=false;scan();return;}
+        if(iptvOpen){stopIptvUi();iptvOpen=false;select(2);return;}
         super.onBackPressed();
     }
 
@@ -1263,8 +1267,33 @@ public final class MainActivity extends Activity {
         action(box,"IPTV / Multicast",true,v->{iptvOpen=true;select(2);});
     }
     private void fillIptv(){
-        action(devices,"Назад к проверкам",true,v->{iptvOpen=false;select(2);});
+        if(iptvFull){
+            attachPlayer(devices,true);
+            button(devices,"Выйти из полного экрана",v->{iptvFull=false;scan();});
+            ensurePlayer();
+            return;
+        }
+        action(devices,"Назад к проверкам",true,v->{stopIptvUi();iptvOpen=false;select(2);});
         LinearLayout box=card(devices,surface);
+        attachPlayer(box,false);
+        if(iptvChannel!=null){
+            label(box,iptvChannel.name,18).setTypeface(Typeface.DEFAULT_BOLD);
+            label(box,(iptvChannel.kind==IptvChannel.Kind.RTP?"rtp://@":"udp://@")+iptvChannel.group+":"+iptvChannel.port,14);
+        }else label(box,"Канал не выбран",16);
+        iptvStateView=label(box,iptvStateText(),15);
+        iptvPlayView=label(box,iptvPlayText(),14);
+        LinearLayout controls=new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(controls);
+        button(controls,"◀",v->stepChannel(-1)).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        button(controls,iptvLiveNow()?"Стоп":"Смотреть",v->{if(iptvLiveNow())stopIptvUi();else startIptv();scan();}).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        button(controls,"▶",v->stepChannel(1)).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        button(box,livePlay()!=null && livePlay().muted?"Включить звук":"Выключить звук",v->toggleMute());
+        button(box,"Полный экран",v->{iptvFull=true;scan();});
+        action(box,iptvDetails?"Скрыть подробности":"Подробные сведения",true,v->{iptvDetails=!iptvDetails;scan();});
+        iptvReportView=label(box,iptvReportText(),13);
+        iptvReportView.setTextIsSelectable(true);
+        iptvReportView.setVisibility(iptvDetails?View.VISIBLE:View.GONE);
         LinearLayout head=new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         box.addView(head);
@@ -1278,10 +1307,7 @@ public final class MainActivity extends Activity {
         for(IptvChannel channel:iptvBook.channels){
             boolean selected=iptvChannel!=null && iptvChannel.key().equals(channel.key());
             Button row=button(box,(selected?"● ":"")+channel.name+"\n"+(channel.kind==IptvChannel.Kind.RTP?"rtp://@":"udp://@")+channel.group+":"+channel.port,v->{
-                iptvChannel=channel;
-                if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV)activeRun.iptv=channel;
-                if(LinkHub.run!=null && LinkHub.run.iptvLive)LinkHub.run.iptv=channel;
-                scan();
+                pickChannel(channel);
             });
             row.setOnLongClickListener(v->{channelMenu(channel);return true;});
         }
@@ -1291,31 +1317,114 @@ public final class MainActivity extends Activity {
         }
         action(box,iptvNetLabel(),true,v->pickIptvNet());
         CableRun live=LinkHub.run;
-        if(live!=null && (live.iptvLive || live.iptv!=null && LinkHub.keepsActivity()
-                && (live.mode==CableRun.Mode.STATIC || live.mode==CableRun.Mode.CONNECT))){
+        if(live!=null && live.iptv!=null && LinkHub.keepsActivity()
+                && (live.mode==CableRun.Mode.STATIC || live.mode==CableRun.Mode.CONNECT))
             label(box,"Используется текущее подключение "+(live.ipv4==null || live.ipv4.isEmpty()?"без адреса":live.ipv4),14);
-            if(live.iptvReport!=null && !live.iptvReport.isEmpty())label(box,live.iptvReport,14).setTextIsSelectable(true);
-            button(box,"Продолжить ожидание",v->live.iptvContinue=true);
-            button(box,"Остановить IPTV",v->{live.iptv=null;live.iptvLive=false;live.iptvWantFilter=false;scan();});
-            return;
+        if(iptvLiveNow() && liveWait())
+            button(box,"Продолжить ожидание",v->{if(LinkHub.run!=null)LinkHub.run.iptvContinue=true;if(activeRun!=null)activeRun.iptvContinue=true;});
+        if(!iptvLiveNow()){
+            String last=board.visible(ResultBoard.CHECKS,"iptv");
+            if(last!=null)label(box,last,14).setTextIsSelectable(true);
         }
-        if(busy && activeRun!=null && activeRun.mode==CableRun.Mode.IPTV){
-            showProgress();
-            return;
+        ensurePlayer();
+    }
+    private void attachPlayer(LinearLayout parent,boolean full){
+        if(iptvPlayer==null)iptvPlayer=new IptvPlayer(this);
+        android.view.SurfaceView surface=iptvPlayer.view(this);
+        if(surface.getParent()!=null)((android.view.ViewGroup)surface.getParent()).removeView(surface);
+        int width=Math.max(dp(160),getResources().getDisplayMetrics().widthPixels-dp(full?0:56));
+        int height=full?LinearLayout.LayoutParams.MATCH_PARENT:width*9/16;
+        parent.addView(surface,new LinearLayout.LayoutParams(-1,height));
+    }
+    private boolean iptvLiveNow(){
+        if(busy && activeRun!=null && activeRun.mode==CableRun.Mode.IPTV && !activeRun.cancelled())return true;
+        CableRun live=LinkHub.run;
+        return live!=null && (live.iptvLive || live.iptv!=null) && (live.mode==CableRun.Mode.IPTV
+            || live.mode==CableRun.Mode.STATIC || live.mode==CableRun.Mode.CONNECT);
+    }
+    private boolean liveWait(){
+        CableRun run=activeRun!=null?activeRun:LinkHub.run;
+        return run!=null && run.iptvReport!=null && run.iptvReport.contains("Можно продолжить ожидание");
+    }
+    private IptvPlay livePlay(){
+        if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV)return activeRun.iptvPlay;
+        return LinkHub.run==null?null:LinkHub.run.iptvPlay;
+    }
+    private IptvPipe livePipe(){
+        if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV)return activeRun.iptvPipe;
+        return LinkHub.run==null?null:LinkHub.run.iptvPipe;
+    }
+    private String iptvStateText(){
+        IptvPlay play=livePlay();
+        if(play!=null && play.state!=IptvPlay.State.IDLE)return play.title();
+        CableRun run=activeRun!=null?activeRun:LinkHub.run;
+        if(run!=null && run.iptvReport!=null && !run.iptvReport.isEmpty())return run.iptvReport.split("\n",2)[0];
+        return "Воспроизведение остановлено";
+    }
+    private String iptvPlayText(){
+        IptvPlay play=livePlay();
+        if(play==null)return "Видеокодек ещё не определён\nАудиокодек ещё не определён";
+        return play.report();
+    }
+    private String iptvReportText(){
+        CableRun run=activeRun!=null?activeRun:LinkHub.run;
+        String report=run==null?"":run.mode==CableRun.Mode.IPTV?run.lastStage:run.iptvReport;
+        if(report==null || report.isEmpty())report=board.visible(ResultBoard.CHECKS,"iptv");
+        return report==null?"":report;
+    }
+    private void refreshIptvLive(){
+        if(iptvPlayer!=null)iptvPlayer.snapshot();
+        if(iptvStateView!=null)iptvStateView.setText(iptvStateText());
+        if(iptvPlayView!=null)iptvPlayView.setText(iptvPlayText());
+        if(iptvReportView!=null)iptvReportView.setText(iptvReportText());
+        ensurePlayer();
+    }
+    private void ensurePlayer(){
+        if(!iptvLiveNow())return;
+        IptvPipe pipe=livePipe();
+        IptvPlay play=livePlay();
+        if(pipe==null || play==null || iptvChannel==null)return;
+        if(iptvPlayer==null)iptvPlayer=new IptvPlayer(this);
+        if(!iptvChannel.key().equals(iptvPlayKey)){
+            iptvPlayKey=iptvChannel.key();
+            iptvPlayer.restart(pipe,play);
         }
-        primary(box,"Запустить проверку",v->startIptv());
-        String last=board.visible(ResultBoard.CHECKS,"iptv");
-        if(last!=null){
-            label(box,last,14).setTextIsSelectable(true);
-            if(last.contains("не обнаружен за 10 с") || last.contains("Ожидание потока"))
-                label(box,"Если поток идёт в отдельном VLAN, эта сборка его не настраивает.",13);
+    }
+    private void pickChannel(IptvChannel channel){
+        iptvChannel=channel;
+        if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV)activeRun.iptv=channel;
+        if(LinkHub.run!=null && (LinkHub.run.iptvLive || LinkHub.run.iptv!=null))LinkHub.run.iptv=channel;
+        scan();
+    }
+    private void stepChannel(int delta){
+        if(iptvBook==null || iptvBook.channels.isEmpty())return;
+        int at=0;
+        if(iptvChannel!=null)for(int i=0;i<iptvBook.channels.size();i++)
+            if(iptvBook.channels.get(i).key().equals(iptvChannel.key()))at=i;
+        at=(at+delta+iptvBook.channels.size())%iptvBook.channels.size();
+        pickChannel(iptvBook.channels.get(at));
+        if(!iptvLiveNow())startIptv();
+    }
+    private void toggleMute(){
+        IptvPlay play=livePlay();
+        boolean muted=play==null || !play.muted;
+        if(play!=null)play.muted=muted;
+        if(iptvPlayer!=null)iptvPlayer.mute(muted);
+        scan();
+    }
+    private void stopIptvUi(){
+        iptvFull=false;
+        iptvPlayKey="";
+        if(iptvPlayer!=null)iptvPlayer.release();
+        iptvPlayer=null;
+        CableRun live=LinkHub.run;
+        if(live!=null && live.mode!=CableRun.Mode.IPTV && (live.iptvLive || live.iptv!=null)){
+            live.iptv=null;live.iptvLive=false;live.iptvWantFilter=false;
         }
-        if(usb!=null)for(UsbDevice d:usb.getDeviceList().values()){
-            String info=board.visible(ResultBoard.CHECKS,d.getDeviceName());
-            if(info!=null)label(box,info,14).setTextIsSelectable(true);
+        if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV){
+            activeRun.cancel();
+            LinkHub.haltIo=true;
         }
-        if(board.visible(ResultBoard.CHECKS,"system-ethernet")!=null)
-            label(box,board.visible(ResultBoard.CHECKS,"system-ethernet"),14);
     }
     private IptvList book(){
         if(iptvBook==null)iptvBook=IptvLibrary.load(getSharedPreferences(IptvLibrary.PREFS,0));
@@ -1334,7 +1443,7 @@ public final class MainActivity extends Activity {
     }
     private void channelMenu(IptvChannel channel){
         dialog().setTitle(channel.name).setItems(new String[]{"Выбрать","Изменить","Удалить"},(d,i)->{
-            if(i==0){iptvChannel=channel;if(activeRun!=null && activeRun.mode==CableRun.Mode.IPTV)activeRun.iptv=channel;scan();}
+            if(i==0)pickChannel(channel);
             else if(i==1)editChannel(channel);
             else deleteChannel(channel);
         }).show();
@@ -1530,6 +1639,10 @@ public final class MainActivity extends Activity {
     private void scan() {
         indicators.clear();
         resultLabels.clear();
+        if(iptvPlayer!=null){
+            android.view.SurfaceView surface=iptvPlayer.view(this);
+            if(surface.getParent()!=null)((android.view.ViewGroup)surface.getParent()).removeView(surface);
+        }
         devices.removeAllViews();
         if(engineerOpen){
             fillDev();

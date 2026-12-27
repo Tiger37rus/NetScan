@@ -26,6 +26,10 @@ final class IptvMeter {
     final Set<String> igmp=new LinkedHashSet<>();
     int ethernet,multicastFrames,udp,selected,dropped,vlan;
     String lastDrop="",dropNote="";
+    IptvTap tap;
+    final IptvTs mpeg=new IptvTs();
+    long tsBytes;
+    int tsBps;
     private final Map<String,Flow> flows=new LinkedHashMap<>();
     private static final class Flow {
         final String key,reason;
@@ -83,7 +87,11 @@ final class IptvMeter {
         int ihl=(ip[0]&15)*4;
         byte[] payload=Arrays.copyOfRange(ip,ihl+8,ihl+8+parsed.payload);
         noteRtp(payload,now);
-        noteTs(payload);
+        mpeg.feed(payload);
+        tsBytes+=mpeg.media(payload).length;
+        ts=mpeg.seen;
+        tsErrors=mpeg.errors;
+        if(tap!=null)tap.payload(payload,now);
     }
     private void drop(String reason,IptvParse.Udp parsed,int size){
         dropped++;
@@ -104,6 +112,7 @@ final class IptvMeter {
         long span=now-windowStartNs;
         if(span>=1_000_000_000L){
             currentBps=(int)(windowBytes*8_000_000_000L/span);
+            tsBps=currentBps;
             pps=(int)(windowPackets*1_000_000_000L/span);
             if(windowBytes>0){
                 if(currentBps<minBps)minBps=currentBps;
@@ -128,7 +137,8 @@ final class IptvMeter {
         s.append("Тип ").append(channel.kind==IptvChannel.Kind.RTP?"RTP":"UDP").append('\n');
         s.append("Источник ").append(source.isEmpty()?"ещё не виден":source).append('\n');
         s.append("Первый пакет ").append(firstNs==0?"нет":((firstNs-startedNs)/1_000_000L)+" мс").append('\n');
-        s.append("Битрейт сейчас ").append(packets==0?"нет":kbps(currentBps)).append('\n');
+        s.append("Битрейт сети ").append(packets==0?"нет":kbps(currentBps)).append('\n');
+        s.append("Данные MPEG-TS ").append(tsBytes).append(" Б\n");
         s.append("Средний ").append(packets==0?"нет":kbps(avgBps)).append('\n');
         s.append("Минимум ").append(minBps==Integer.MAX_VALUE?"нет":kbps(minBps)).append('\n');
         s.append("Максимум ").append(maxBps==0?"нет":kbps(maxBps)).append('\n');
@@ -154,6 +164,9 @@ final class IptvMeter {
         s.append("IGMP ").append(igmp.isEmpty()?"версия не подтверждена":String.join(", ",igmp)).append('\n');
         s.append("MPEG-TS ").append(ts?"есть":"не обнаружен").append('\n');
         if(ts)s.append("Ошибки последовательности MPEG-TS ").append(tsErrors).append('\n');
+        if(mpeg.encrypted)s.append("Обнаружены признаки шифрования MPEG-TS.\n");
+        if(!mpeg.video.isEmpty())s.append("Видео по таблице потока ").append(mpeg.video).append('\n');
+        if(!mpeg.audio.isEmpty())s.append("Аудио по таблице потока ").append(mpeg.audio).append('\n');
         if(rtp){
             s.append("RTP потери ").append(rtpLost).append(" · принято ").append(rtpReceived).append('\n');
             s.append("RTP jitter ").append(Math.round(jitter)).append('\n');
@@ -189,29 +202,5 @@ final class IptvMeter {
         lastRtpTs=ts;
         lastArrivalNs=now;
         rtpReceived++;
-    }
-    private void noteTs(byte[] udp){
-        int at=rtp && udp.length>12?12:0;
-        if(udp.length-at<188 || (udp[at]&255)!=0x47)return;
-        ts=true;
-        int pid=((udp[at+1]&0x1f)<<8)|(udp[at+2]&255);
-        int cc=udp[at+3]&15;
-        Integer previous=ccOf(pid);
-        if(previous!=null){
-            int expect=(previous+1)&15;
-            if(cc!=expect && (udp[at+3]&0x20)==0)tsErrors++;
-        }
-        remember(pid,cc);
-    }
-    private final int[] pids=new int[32];
-    private final int[] ccs=new int[32];
-    private final boolean[] used=new boolean[32];
-    private Integer ccOf(int pid){
-        for(int i=0;i<pids.length;i++)if(used[i] && pids[i]==pid)return ccs[i];
-        return null;
-    }
-    private void remember(int pid,int cc){
-        for(int i=0;i<pids.length;i++)if(used[i] && pids[i]==pid){ccs[i]=cc;return;}
-        for(int i=0;i<pids.length;i++)if(!used[i]){used[i]=true;pids[i]=pid;ccs[i]=cc;return;}
     }
 }

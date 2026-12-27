@@ -28,6 +28,7 @@ final class IptvAttach {
             run.iptvAttach.start(run.iptv);
         }else if(!run.iptv.key().equals(run.iptvAttach.current.key())){
             run.iptvAttach.leave();
+            run.iptvPipe.clear();
             run.iptvAttach.start(run.iptv);
         }
         run.iptvAttach.meter.tick(clock.getAsLong(),PhyWatch.down(run),false,run.iptvContinue);
@@ -46,6 +47,9 @@ final class IptvAttach {
     private void start(IptvChannel channel){
         current=channel;
         meter=new IptvMeter(channel,clock.getAsLong());
+        run.iptvPipe.open();
+        meter.tap=run.iptvPipe;
+        run.iptvPlay.start(clock.getAsLong());
         LinkHub.note("IPTV · конфигурация "+IptvAddress.text(local));
         LinkHub.note("IPTV · источник IGMP "+IptvAddress.text(local));
         LinkHub.note("IPTV · версия IGMP IGMPv2");
@@ -68,6 +72,9 @@ final class IptvAttach {
         long before=meter.packets;
         int drops=meter.dropped;
         meter.frame(frame,n,now);
+        if(meter.packets>0)run.iptvPlay.receiving();
+        if(run.iptvPipe.encrypted())run.iptvPlay.encrypted();
+        run.iptvPlay.codecs(run.iptvPipe.video(),run.iptvPipe.audio());
         if(meter.packets>before && before==0)LinkHub.note("IPTV · получен первый multicast-кадр");
         else if(meter.dropped>drops && meter.packets==0 && meter.dropNote.isEmpty()){
             meter.dropNote=meter.lastDrop;
@@ -99,6 +106,8 @@ final class IptvAttach {
         run.iptvAttach=null;
         run.iptvLive=false;
         run.iptvWantFilter=false;
+        run.iptvPipe.close();
+        run.iptvPlay.stop();
     }
     private void send(byte[] group,byte[] ip){
         byte[] frame=new byte[Math.max(60,14+ip.length)];

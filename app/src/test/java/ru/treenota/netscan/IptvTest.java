@@ -186,6 +186,62 @@ public class IptvTest {
         return n;
     }
 
+    @Test public void continuityCounterTracksEachPidAndAllPackets(){
+        IptvTs ts=new IptvTs();
+        byte[] burst=new byte[188*7];
+        for(int i=0;i<7;i++)System.arraycopy(tsPacket(256,i),0,burst,i*188,188);
+        ts.feed(burst);
+        byte[] next=new byte[188*7];
+        for(int i=0;i<7;i++)System.arraycopy(tsPacket(256,7+i),0,next,i*188,188);
+        ts.feed(next);
+        assertEquals(14,ts.packets);
+        assertEquals(0,ts.errors);
+        IptvTs wrap=new IptvTs();
+        wrap.feed(tsPacket(100,15));
+        wrap.feed(tsPacket(100,0));
+        wrap.feed(tsPacket(200,1));
+        wrap.feed(tsPacket(200,2));
+        assertEquals(0,wrap.errors);
+        wrap.feed(tsPacket(100,3));
+        assertEquals(1,wrap.errors);
+        IptvTs special=new IptvTs();
+        special.feed(tsPacket(300,4));
+        special.feed(adaptOnly(300,4));
+        special.feed(tsPacket(300,4));
+        special.feed(nullPacket());
+        byte[] disc=tsPacket(300,9);
+        disc[3]=(byte)(0x30|9);
+        disc[4]=1;disc[5]=(byte)0x80;
+        special.feed(disc);
+        special.feed(tsPacket(300,10));
+        assertEquals(0,special.errors);
+        IptvMeter meter=new IptvMeter(udp(),0);
+        IptvPipe pipe=new IptvPipe();
+        pipe.open();
+        meter.tap=pipe;
+        meter.packet(udpIp(group,1234,source,burst),28+burst.length,1);
+        assertEquals(188*7,pipe.available());
+        pipe.clear();
+        assertEquals(0,pipe.available());
+        pipe.close();
+        IptvPlay play=new IptvPlay();
+        play.start(0);
+        play.decodeError();
+        meter.packet(udpIp(group,1234,source,next),28+next.length,2);
+        assertEquals(2,meter.packets);
+        assertEquals(IptvPlay.State.DECODE,play.state);
+        play.unsupported();
+        assertEquals(IptvPlay.State.UNSUPPORTED,play.state);
+        play.stop();
+        assertEquals(IptvPlay.State.IDLE,play.state);
+        pipe.open();
+        pipe.payload(burst,3);
+        pipe.clear();
+        assertEquals(0,pipe.available());
+        pipe.close();
+        assertTrue(pipe.closed());
+    }
+
     @Test public void meterCountsUdpRtpAndMpegWithoutInventingLoss(){
         IptvMeter udpMeter=new IptvMeter(udp(),0);
         udpMeter.packet(udpIp(group,1234,source,new byte[]{1,2,3,4}),32,1_000_000_000L);
@@ -418,6 +474,17 @@ public class IptvTest {
     private byte[] tsPacket(int pid,int cc){
         byte[] ts=new byte[188];
         ts[0]=0x47;ts[1]=(byte)((pid>>8)&0x1f);ts[2]=(byte)pid;ts[3]=(byte)(0x10|cc);
+        return ts;
+    }
+    private byte[] adaptOnly(int pid,int cc){
+        byte[] ts=new byte[188];
+        ts[0]=0x47;ts[1]=(byte)((pid>>8)&0x1f);ts[2]=(byte)pid;ts[3]=(byte)(0x20|cc);
+        ts[4]=1;ts[5]=0;
+        return ts;
+    }
+    private byte[] nullPacket(){
+        byte[] ts=new byte[188];
+        ts[0]=0x47;ts[1]=0x1f;ts[2]=(byte)0xff;ts[3]=0x10;
         return ts;
     }
 }

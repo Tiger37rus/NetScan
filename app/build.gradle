@@ -27,15 +27,20 @@ android {
         applicationId 'ru.treenota.netscan'
         minSdk 26
         targetSdk 35
-        versionCode 76
-        versionName '0.0.76 Alpha'
+        versionCode 77
+        versionName '0.0.77 Alpha'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
-dependencies { testImplementation 'junit:junit:4.13.2' }
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-extractor:1.4.1'
+    implementation 'androidx.media3:media3-datasource:1.4.1'
+    testImplementation 'junit:junit:4.13.2'
+}
 
 def releaseName = "NetScan-${android.defaultConfig.versionName.replace(' ', '-')}-build${android.defaultConfig.versionCode}.apk"
 def outputDir = new File(System.getProperty('user.home'), 'Desktop/Project/NetScan/Releases')
