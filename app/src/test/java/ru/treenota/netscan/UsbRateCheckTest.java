@@ -112,6 +112,10 @@ public class UsbRateCheckTest {
             public int active(){return 4;}
             public int queueErrors(){return 0;}
             public int timeouts(){return 12;}
+            public int waitCalls(){return 12;}
+            public long waitMs(){return 240;}
+            public int earlyTimeouts(){return 0;}
+            public long queueDwellMs(){return 0;}
             public long lastRxAgoMs(){return 5000;}
             public int txErrors(){return 0;}
             public boolean usbPresent(){return true;}

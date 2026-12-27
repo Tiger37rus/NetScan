@@ -429,6 +429,10 @@ final class AsixPort implements AutoCloseable {
             public int active(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.active();}
             public int queueErrors(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.queueErrors;}
             public int timeouts(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.waitTimeouts;}
+            public int waitCalls(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.waitCalls;}
+            public long waitMs(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.waitMs;}
+            public int earlyTimeouts(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.earlyTimeouts;}
+            public long queueDwellMs(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.queueDwellMs;}
             public long lastRxAgoMs(){
                 long at=lastUsbAt>0?lastUsbAt:lastRxAt;
                 return at<=0?-1:(System.nanoTime()-at)/1000000L;

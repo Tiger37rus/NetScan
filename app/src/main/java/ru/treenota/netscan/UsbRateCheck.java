@@ -163,6 +163,10 @@ final class UsbRateCheck {
         int active=pulse==null?0:pulse.active();
         int queueErrors=pulse==null?0:pulse.queueErrors();
         int timeouts=pulse==null?0:pulse.timeouts();
+        int waits=pulse==null?0:pulse.waitCalls();
+        long waited=pulse==null?0:pulse.waitMs();
+        int early=pulse==null?0:pulse.earlyTimeouts();
+        long dwell=pulse==null?0:pulse.queueDwellMs();
         long lastRx=pulse==null?-1:pulse.lastRxAgoMs();
         int tx=pulse==null?(path==null?0:path.usbFail):pulse.txErrors();
         note("Секунда "+elapsed(started)
@@ -173,6 +177,10 @@ final class UsbRateCheck {
             +" · активных запросов "+active
             +" · ошибок постановки "+Math.max(0,queueErrors-tick.queueErrors)
             +" · тайм-аутов "+Math.max(0,timeouts-tick.timeouts)
+            +" · requestWait "+Math.max(0,waits-tick.waits)
+            +" · ожидание "+Math.max(0,waited-tick.waited)+" мс"
+            +" · ранних тайм-аутов "+Math.max(0,early-tick.early)
+            +" · в очереди "+(done==tick.done?0:Math.max(0,dwell-tick.dwell)/(Math.max(1,done-tick.done)))+" мс"
             +" · с последнего RX "+(lastRx<0?"нет":lastRx+" мс")
             +" · ошибок Bulk OUT "+tx);
         tick.mark=now;
@@ -182,6 +190,14 @@ final class UsbRateCheck {
         tick.done=done;
         tick.queueErrors=queueErrors;
         tick.timeouts=timeouts;
+        tick.waits=waits;
+        tick.waited=waited;
+        tick.early=early;
+        tick.dwell=dwell;
+        if(!tick.rxStopped && lastRx>=1000){
+            tick.rxStopped=true;
+            note("Успешный RX прекратился · "+lastRx+" мс назад");
+        }
         if(pulse==null || !pulse.recoverEnabled())return;
         long replyAgo=tick.lastReplyAt<=0?AsixRxRecover.SILENCE_MS:(now-tick.lastReplyAt)/1_000_000L;
         if(!AsixRxRecover.confirmedStop(!stopped(),pulse.usbPresent(),LinkHub.asyncRx,true,
@@ -191,7 +207,9 @@ final class UsbRateCheck {
     }
     private static final class Tick {
         long mark,lastReplyAt;
-        int sent,replies,frames,frames0,done,queueErrors,timeouts,sentSinceReply;
+        int sent,replies,frames,frames0,done,queueErrors,timeouts,sentSinceReply,waits,early;
+        long waited,dwell;
+        boolean rxStopped;
         Tick(long mark){this.mark=mark;}
     }
 }

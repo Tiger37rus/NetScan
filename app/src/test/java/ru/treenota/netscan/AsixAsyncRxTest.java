@@ -38,7 +38,9 @@ public class AsixAsyncRxTest {
         AsixAsyncRx.Packet packet=rx.take(20);
         assertEquals(AsixAsyncRx.TIMEOUT,packet.status);
         assertEquals(1,rx.waitTimeouts);
-        assertTrue(pipe.lastTimeout>=0 && pipe.lastTimeout<=20);
+        assertTrue(rx.waitCalls>=1);
+        assertTrue(rx.waitMs>=15);
+        assertTrue(pipe.lastTimeout>=1 && pipe.lastTimeout<=20);
         assertFalse(AsixRxRecover.timeoutIsUsbFailure());
         assertTrue((System.nanoTime()-started)<1_000_000_000L);
         rx.cancelAndClose();
@@ -128,7 +130,10 @@ public class AsixAsyncRxTest {
                 if(delayCancel>0){delayCancel--;return AsixAsyncRx.TIMEOUT;}
                 return cancelNext<slots?cancelNext++:AsixAsyncRx.TIMEOUT;
             }
-            if(timeout)return AsixAsyncRx.TIMEOUT;
+            if(timeout){
+                if(timeoutMs>0)try{Thread.sleep(timeoutMs);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+                return AsixAsyncRx.TIMEOUT;
+            }
             if(staleOnce){staleOnce=false;return AsixAsyncRx.STALE;}
             return next++%slots;
         }

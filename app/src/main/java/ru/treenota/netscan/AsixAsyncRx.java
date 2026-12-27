@@ -23,7 +23,10 @@ final class AsixAsyncRx {
     private final int slots;
     private final int generation;
     private final boolean[] queued;
+    private final long[] queuedAt;
     int queuedCount,completed,queueErrors,waitTimeouts,waitErrors,stale,bytes;
+    int waitCalls,earlyTimeouts,requeues,emptyCompletions;
+    long waitMs,queueDwellMs,maxQueueDwellMs,rxStoppedAt;
     int cancelBefore,cancelDrained,cancelTimeouts,cancelErrors;
     long cancelMs;
     boolean cancelComplete;
@@ -34,6 +37,7 @@ final class AsixAsyncRx {
         this.slots=AsixRxDepth.clamp(slots);
         this.generation=generation;
         this.queued=new boolean[this.slots];
+        this.queuedAt=new long[this.slots];
     }
     int slots(){return slots;}
     int generation(){return generation;}
@@ -46,16 +50,30 @@ final class AsixAsyncRx {
     synchronized Packet take(int timeoutMs){
         if(closed || LinkHub.haltIo)return new Packet(HALT,0,null);
         if(!fill())return new Packet(ERROR,0,null);
-        long deadline=System.nanoTime()+Math.max(0,timeoutMs)*1_000_000L;
+        int requested=Math.max(0,timeoutMs);
+        long deadline=System.nanoTime()+requested*1_000_000L;
         int staleTries=0;
         while(true){
             if(closed || LinkHub.haltIo)return new Packet(HALT,0,null);
-            int remain=(int)Math.max(0,(deadline-System.nanoTime())/1_000_000L);
+            long now=System.nanoTime();
+            int remain=(int)Math.max(0,(deadline-now)/1_000_000L);
+            if(requested>0 && remain<1){
+                if(now>=deadline){waitTimeouts++;return new Packet(TIMEOUT,0,null);}
+                remain=1;
+            }
+            long waitedAt=System.nanoTime();
             int slot;
             try{slot=pipe.waitDone(remain);}
             catch(RuntimeException e){waitErrors++;return new Packet(ERROR,0,null);}
+            int actual=(int)Math.max(0,(System.nanoTime()-waitedAt)/1_000_000L);
+            waitCalls++;
+            waitMs+=actual;
             if(LinkHub.haltIo)return new Packet(HALT,0,null);
-            if(slot==TIMEOUT){waitTimeouts++;return new Packet(TIMEOUT,0,null);}
+            if(slot==TIMEOUT){
+                if(actual+1<remain && System.nanoTime()<deadline){earlyTimeouts++;continue;}
+                waitTimeouts++;
+                return new Packet(TIMEOUT,0,null);
+            }
             if(slot==STALE || slot<0 || slot>=slots || !queued[slot]){
                 stale++;
                 if(++staleTries>slots*2 || remain<=0){waitErrors++;return new Packet(ERROR,0,null);}
@@ -67,10 +85,13 @@ final class AsixAsyncRx {
             if(n<0 || live==null || n>live.length){waitErrors++;return new Packet(ERROR,0,null);}
             byte[] copy=n==0?new byte[0]:Arrays.copyOf(live,n);
             completed++;
+            if(n==0)emptyCompletions++;
+            noteDwell(slot);
             bytes+=n;
             if(!pipe.queue(slot)){queueErrors++;return new Packet(n,n,copy);}
-            queued[slot]=true;
+            markQueued(slot);
             queuedCount++;
+            requeues++;
             return new Packet(n,n,copy);
         }
     }
@@ -135,6 +156,13 @@ final class AsixAsyncRx {
             +" · тайм-ауты ожидания "+waitTimeouts
             +" · ошибки ожидания "+waitErrors
             +" · устаревшие завершения "+stale
+            +"\nОжидание UsbRequest · вызовов "+waitCalls
+            +" · фактически "+waitMs+" мс"
+            +" · ранних тайм-аутов "+earlyTimeouts
+            +" · повторных постановок "+requeues
+            +" · пустых завершений "+emptyCompletions
+            +"\nВремя в очереди · среднее "+(completed==0?0:queueDwellMs/completed)
+            +" мс · наибольшее "+maxQueueDwellMs+" мс"
             +"\n"+cancelReport()
             +"\nПоколение очереди · "+generation;
     }
@@ -143,10 +171,22 @@ final class AsixAsyncRx {
         for(int i=0;i<slots;i++){
             if(queued[i]){any=true;continue;}
             if(!pipe.queue(i)){queueErrors++;continue;}
-            queued[i]=true;
+            markQueued(i);
             queuedCount++;
             any=true;
         }
         return any;
+    }
+    private void markQueued(int slot){
+        queued[slot]=true;
+        queuedAt[slot]=System.nanoTime();
+    }
+    private void noteDwell(int slot){
+        long at=queuedAt[slot];
+        queuedAt[slot]=0;
+        if(at<=0)return;
+        long dwell=Math.max(0,(System.nanoTime()-at)/1_000_000L);
+        queueDwellMs+=dwell;
+        if(dwell>maxQueueDwellMs)maxQueueDwellMs=dwell;
     }
 }

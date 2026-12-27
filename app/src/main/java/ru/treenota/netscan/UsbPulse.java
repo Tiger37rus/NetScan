@@ -7,6 +7,10 @@ interface UsbPulse {
     int active();
     int queueErrors();
     int timeouts();
+    int waitCalls();
+    long waitMs();
+    int earlyTimeouts();
+    long queueDwellMs();
     long lastRxAgoMs();
     int txErrors();
     boolean usbPresent();

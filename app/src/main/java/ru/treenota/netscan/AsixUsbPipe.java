@@ -44,7 +44,8 @@ final class AsixUsbPipe implements AsixAsyncRx.Pipe {
     public int waitDone(int timeoutMs){
         if(closed)return AsixAsyncRx.ERROR;
         try{
-            UsbRequest done=connection.requestWait(Math.max(0,timeoutMs));
+            int waitMs=Math.max(0,timeoutMs);
+            UsbRequest done=connection.requestWait(waitMs);
             if(done==null)return AsixAsyncRx.ERROR;
             synchronized(this){
                 for(int i=0;i<slots;i++){
