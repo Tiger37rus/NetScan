@@ -49,7 +49,7 @@ final class Igmp {
     private static byte[] packet(byte[] local,byte[] group,int type,byte[] target){
         byte[] body=new byte[8];
         body[0]=(byte)type;
-        body[1]=(byte)(type==LEAVE?0:1);
+        body[1]=0;
         System.arraycopy(target,0,body,4,4);
         put(body,2,~sum(body,0,8,0));
         return wrap(local,group,body);

@@ -1,7 +1,5 @@
 package ru.treenota.netscan;
 
-import java.util.Arrays;
-
 /** One multicast membership at a time on the existing Ethernet pipe. No DHCP and no VPN. */
 final class IptvSession {
     private final EcmTrial.Input input;
@@ -76,22 +74,23 @@ final class IptvSession {
     }
     private void feed(IptvMeter meter,byte[] frame,int n,long now){
         byte[] ip=ipv4(frame,n);
-        if(ip==null){
-            if(n>=14 && Dhcp.word(frame,12)==0x0800 && meter.packets==0 && meter.igmp.isEmpty())
-                LinkHub.note("IPTV · кадр отброшен: неполный IPv4");
-            return;
+        if(ip!=null){
+            int kind=Igmp.type(ip,ip.length);
+            String version=Igmp.version(kind);
+            if(!version.isEmpty()){
+                meter.igmp.add(version);
+                if(kind==Igmp.QUERY)LinkHub.note("IPTV · получен IGMP Query · "+Igmp.queryVersion(ip,ip.length));
+            }
+            if(Igmp.asks(ip,ip.length,IptvAddress.parse(current.group)))join(current);
         }
-        int kind=Igmp.type(ip,ip.length);
-        String version=Igmp.version(kind);
-        if(!version.isEmpty()){
-            meter.igmp.add(version);
-            if(kind==Igmp.QUERY)LinkHub.note("IPTV · получен IGMP Query · "+Igmp.queryVersion(ip,ip.length));
-        }
-        if(Igmp.asks(ip,ip.length,IptvAddress.parse(current.group)))join(current);
         long before=meter.packets;
-        meter.packet(ip,ip.length,now);
+        int drops=meter.dropped;
+        meter.frame(frame,n,now);
         if(meter.packets>before && before==0)LinkHub.note("IPTV · получен первый multicast-кадр");
-        else if(ip[9]==17 && before==meter.packets && meter.packets==0)LinkHub.note("IPTV · UDP-кадр отброшен: адрес или порт не совпали");
+        else if(meter.dropped>drops && meter.packets==0 && meter.dropNote.isEmpty()){
+            meter.dropNote=meter.lastDrop;
+            LinkHub.note("IPTV · UDP не выбранный поток · "+meter.lastDrop);
+        }
     }
     private boolean join(IptvChannel channel){
         byte[] group=IptvAddress.parse(channel.group);
@@ -117,9 +116,6 @@ final class IptvSession {
         try{return output.send(frame)==frame.length;}catch(RuntimeException e){return false;}
     }
     static byte[] ipv4(byte[] frame,int n){
-        if(frame==null || n<34 || Dhcp.word(frame,12)!=0x0800)return null;
-        int total=Dhcp.word(frame,16);
-        if(total<20 || 14+total>n)return null;
-        return Arrays.copyOfRange(frame,14,14+total);
+        return IptvParse.ipv4(frame,n);
     }
 }

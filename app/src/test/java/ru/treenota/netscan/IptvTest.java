@@ -92,6 +92,98 @@ public class IptvTest {
         assertTrue(Igmp.asks(query(new byte[4]),query(new byte[4]).length,group));
         assertEquals("IGMPv2",Igmp.version(Igmp.V2_REPORT));
         assertEquals("IGMPv2",Igmp.queryVersion(query,query.length));
+        assertEquals(1,report[8]&255);
+        assertEquals(0,report[25]&255);
+        assertEquals(4,report[21]&255);
+        assertEquals(0,report[22]|report[23]);
+        assertEquals(65535,Dhcp.sum(report,0,24,0));
+        byte[] mac=IptvAddress.mac(group);
+        assertEquals(1,mac[0]&255);
+        assertEquals(0,mac[1]&255);
+        assertEquals(0x5e,mac[2]&255);
+        assertEquals(group[1]&0x7f,mac[3]&255);
+        assertEquals(group[2],mac[4]);
+        assertEquals(group[3],mac[5]);
+    }
+
+    @Test public void uriAndUdpFilterUseDestinationAddressAndPort(){
+        IptvChannel channel=IptvM3u.parseAddress("Эфир","udp://@239.10.37.1:5000");
+        assertEquals("239.10.37.1",channel.group);
+        assertEquals(5000,channel.port);
+        byte[] dest={(byte)239,10,37,1};
+        byte[] other={(byte)239,10,37,2};
+        byte[] from={10,0,0,8};
+        IptvMeter meter=new IptvMeter(channel,0);
+        byte[] match=eth(dest,udpIp(dest,5000,from,new byte[]{1,2,3,4}));
+        meter.frame(match,match.length,1_000_000_000L);
+        assertEquals(1,meter.packets);
+        assertEquals(1,meter.selected);
+        byte[] wrongPort=eth(dest,udpIp(dest,5001,from,new byte[]{1}));
+        meter.frame(wrongPort,wrongPort.length,1_100_000_000L);
+        byte[] wrongGroup=eth(other,udpIp(other,5000,from,new byte[]{1}));
+        meter.frame(wrongGroup,wrongGroup.length,1_200_000_000L);
+        byte[] sourcePort=udpIp(dest,5000,from,new byte[]{9});
+        put(sourcePort,20,5000);
+        put(sourcePort,22,4000);
+        byte[] swapped=eth(dest,sourcePort);
+        meter.frame(swapped,swapped.length,1_300_000_000L);
+        assertEquals(1,meter.packets);
+        assertEquals(3,meter.dropped);
+        assertTrue(meter.report().contains("порт назначения не совпал") || meter.lastDrop.contains("порт"));
+        assertTrue(meter.report().contains("Обнаруженные UDP-потоки"));
+        IptvParse.Udp parsed=IptvParse.udp(IptvParse.ipv4(match,match.length),IptvParse.ipv4(match,match.length).length);
+        assertEquals(5000,parsed.dstPort);
+        assertArrayEquals(dest,parsed.dst);
+        assertEquals(4,parsed.payload);
+    }
+
+    @Test public void ipv4OptionsKeepUdpPortsAfterHeader(){
+        IptvChannel channel=IptvM3u.parseAddress("Эфир","udp://@239.10.37.1:5000");
+        byte[] dest={(byte)239,10,37,1};
+        byte[] ip=new byte[32];
+        ip[0]=0x46;put(ip,2,32);ip[8]=1;ip[9]=17;
+        ip[12]=10;ip[16]=(byte)239;ip[17]=10;ip[18]=37;ip[19]=1;
+        ip[20]=(byte)0x94;ip[21]=4;
+        put(ip,24,4000);put(ip,26,5000);put(ip,28,12);
+        ip[32-4]=1;ip[31]=2;ip[30]=3;ip[29]=4;
+        byte[] frame=eth(dest,ip);
+        IptvMeter meter=new IptvMeter(channel,0);
+        meter.frame(frame,frame.length,1_000_000_000L);
+        assertEquals(1,meter.packets);
+        byte[] parsed=IptvParse.ipv4(frame,frame.length);
+        assertEquals(24,(parsed[0]&15)*4);
+        assertEquals(5000,IptvParse.udp(parsed,parsed.length).dstPort);
+        assertEquals(4000,IptvParse.udp(parsed,parsed.length).srcPort);
+    }
+
+    @Test public void repeatedMismatchedUdpDoesNotFloodJournal(){
+        LinkHub.lastJournal="";
+        CableRun run=new CableRun(CableRun.Mode.IPTV,s->{});
+        run.iptv=udp();
+        int[] reads={0};
+        long[] time={0};
+        byte[] other={(byte)239,10,10,9};
+        IptvSession session=new IptvSession((b,t)->{
+            time[0]+=Math.max(1,t)*1_000_000L;
+            if(++reads[0]<=5){
+                byte[] frame=eth(other,udpIp(other,9999,source,new byte[]{1}));
+                System.arraycopy(frame,0,b,0,frame.length);
+                return frame.length;
+            }
+            run.cancel();
+            return -1;
+        },q->q.length,run,mac,local,()->time[0]);
+        String result=session.open(new byte[2048]);
+        assertEquals(1,count(LinkHub.lastJournal,"UDP не выбранный поток"));
+        assertTrue(result.contains("Отброшено"));
+        assertTrue(result.contains("UDP-пакетов"));
+        assertFalse(result.contains("Поток принимается"));
+    }
+
+    private static int count(String text,String part){
+        int n=0,at=0;
+        while(text!=null && (at=text.indexOf(part,at))>=0){n++;at+=part.length();}
+        return n;
     }
 
     @Test public void meterCountsUdpRtpAndMpegWithoutInventingLoss(){

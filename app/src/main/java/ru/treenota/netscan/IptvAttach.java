@@ -56,22 +56,23 @@ final class IptvAttach {
     }
     private void feed(byte[] frame,int n,long now){
         byte[] ip=IptvSession.ipv4(frame,n);
-        if(ip==null){
-            if(n>=14 && Dhcp.word(frame,12)==0x0800 && meter.packets==0 && meter.igmp.isEmpty())
-                LinkHub.note("IPTV · кадр отброшен: неполный IPv4");
-            return;
+        if(ip!=null){
+            int kind=Igmp.type(ip,ip.length);
+            String version=Igmp.version(kind);
+            if(!version.isEmpty()){
+                meter.igmp.add(version);
+                if(kind==Igmp.QUERY)LinkHub.note("IPTV · получен IGMP Query · "+Igmp.queryVersion(ip,ip.length));
+            }
+            if(Igmp.asks(ip,ip.length,IptvAddress.parse(current.group)))join();
         }
-        int kind=Igmp.type(ip,ip.length);
-        String version=Igmp.version(kind);
-        if(!version.isEmpty()){
-            meter.igmp.add(version);
-            if(kind==Igmp.QUERY)LinkHub.note("IPTV · получен IGMP Query · "+Igmp.queryVersion(ip,ip.length));
-        }
-        if(Igmp.asks(ip,ip.length,IptvAddress.parse(current.group)))join();
         long before=meter.packets;
-        meter.packet(ip,ip.length,now);
+        int drops=meter.dropped;
+        meter.frame(frame,n,now);
         if(meter.packets>before && before==0)LinkHub.note("IPTV · получен первый multicast-кадр");
-        else if(ip[9]==17 && before==meter.packets && meter.packets==0)LinkHub.note("IPTV · UDP-кадр отброшен: адрес или порт не совпали");
+        else if(meter.dropped>drops && meter.packets==0 && meter.dropNote.isEmpty()){
+            meter.dropNote=meter.lastDrop;
+            LinkHub.note("IPTV · UDP не выбранный поток · "+meter.lastDrop);
+        }
         meter.tick(now,PhyWatch.down(run),false,run.iptvContinue);
         run.iptvReport=meter.report();
     }

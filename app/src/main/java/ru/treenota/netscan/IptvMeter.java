@@ -1,7 +1,11 @@
 package ru.treenota.netscan;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Measured stream facts only. Missing RTP numbers are not shown as packet loss. */
@@ -20,30 +24,81 @@ final class IptvMeter {
     String source="";
     State state=State.WAITING;
     final Set<String> igmp=new LinkedHashSet<>();
+    int ethernet,multicastFrames,udp,selected,dropped,vlan;
+    String lastDrop="",dropNote="";
+    private final Map<String,Flow> flows=new LinkedHashMap<>();
+    private static final class Flow {
+        final String key,reason;
+        int packets,bytes;
+        Flow(String key,String reason){this.key=key;this.reason=reason;}
+    }
     IptvMeter(IptvChannel channel,long startedNs){
         this.channel=channel;this.startedNs=startedNs;this.windowStartNs=startedNs;
     }
+    void frame(byte[] eth,int n,long now){
+        ethernet++;
+        if(IptvParse.multicastMac(eth,n))multicastFrames++;
+        if(IptvParse.vlan(eth,n)){
+            vlan++;
+            drop("кадр с VLAN, VLAN не снимается",null,0);
+            return;
+        }
+        byte[] ip=IptvParse.ipv4(eth,n);
+        if(ip==null){
+            if(n>=14 && Dhcp.word(eth,12)==0x0800)drop("неполный IPv4",null,0);
+            return;
+        }
+        if(ip[9]!=17)return;
+        udp++;
+        IptvParse.Udp parsed=IptvParse.udp(ip,ip.length);
+        if(parsed==null){
+            drop("неполный UDP",null,0);
+            return;
+        }
+        String why=IptvParse.mismatch(parsed,channel);
+        noteFlow(parsed,why.isEmpty()?"принят":why);
+        if(!why.isEmpty()){
+            drop(parsed.key()+" · "+why,parsed,parsed.bytes);
+            return;
+        }
+        selected++;
+        accept(ip,ip.length,parsed,now);
+    }
     void packet(byte[] ip,int n,long now){
-        if(ip==null || n<28 || (ip[0]&0xf0)!=0x40 || ip[9]!=17)return;
-        int ihl=(ip[0]&15)*4;
-        if(ihl<20 || ihl+8>n)return;
-        int destPort=Dhcp.word(ip,ihl+2);
-        if(destPort!=channel.port)return;
-        byte[] dest=Arrays.copyOfRange(ip,16,20);
-        if(!Arrays.equals(dest,IptvAddress.parse(channel.group)))return;
+        IptvParse.Udp parsed=IptvParse.udp(ip,n);
+        if(parsed==null)return;
+        if(!IptvParse.mismatch(parsed,channel).isEmpty())return;
+        selected++;
+        accept(ip,n,parsed,now);
+    }
+    private void accept(byte[] ip,int n,IptvParse.Udp parsed,long now){
         if(firstNs==0)firstNs=now;
         lastNs=now;
         packets++;
         bytes+=n;
         windowBytes+=n;
         windowPackets++;
-        source=IptvAddress.text(Arrays.copyOfRange(ip,12,16));
+        source=IptvAddress.text(parsed.src);
         state=State.FLOWING;
-        int udpLen=Dhcp.word(ip,ihl+4);
-        int payload=Math.max(0,Math.min(n,ihl+udpLen)-ihl-8);
-        byte[] udp=Arrays.copyOfRange(ip,ihl+8,ihl+8+payload);
-        noteRtp(udp,now);
-        noteTs(udp);
+        int ihl=(ip[0]&15)*4;
+        byte[] payload=Arrays.copyOfRange(ip,ihl+8,ihl+8+parsed.payload);
+        noteRtp(payload,now);
+        noteTs(payload);
+    }
+    private void drop(String reason,IptvParse.Udp parsed,int size){
+        dropped++;
+        lastDrop=reason;
+    }
+    private void noteFlow(IptvParse.Udp parsed,String reason){
+        String key=parsed.key();
+        Flow flow=flows.get(key);
+        if(flow==null){
+            if(flows.size()>=12)return;
+            flow=new Flow(key,reason);
+            flows.put(key,flow);
+        }
+        flow.packets++;
+        flow.bytes+=parsed.bytes;
     }
     void tick(long now,boolean linkDown,boolean cancelled,boolean keepWaiting){
         long span=now-windowStartNs;
@@ -80,6 +135,20 @@ final class IptvMeter {
         s.append("Пакетов в секунду ").append(packets==0?"нет":String.valueOf(pps)).append('\n');
         s.append("Пакетов ").append(packets).append('\n');
         s.append("Данные ").append(bytes).append(" Б\n");
+        s.append("Ethernet-кадров ").append(ethernet).append('\n');
+        s.append("Multicast-кадров ").append(multicastFrames).append('\n');
+        s.append("UDP-пакетов ").append(udp).append('\n');
+        s.append("UDP выбранного потока ").append(selected).append('\n');
+        s.append("Отброшено ").append(dropped).append('\n');
+        if(vlan>0)s.append("Кадров VLAN ").append(vlan).append('\n');
+        if(!flows.isEmpty()){
+            s.append("Обнаруженные UDP-потоки\n");
+            List<Flow> rows=new ArrayList<>(flows.values());
+            rows.sort((a,b)->Integer.compare(b.packets,a.packets));
+            for(Flow flow:rows)
+                s.append(flow.key).append(" · пакетов ").append(flow.packets)
+                    .append(" · ").append(flow.bytes).append(" Б · ").append(flow.reason).append('\n');
+        }
         long end=lastNs==0?startedNs:Math.max(lastNs,startedNs);
         s.append("Приём ").append((end-startedNs)/1_000_000_000L).append(" с\n");
         s.append("IGMP ").append(igmp.isEmpty()?"версия не подтверждена":String.join(", ",igmp)).append('\n');
