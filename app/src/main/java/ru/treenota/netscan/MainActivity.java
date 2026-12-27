@@ -1,6 +1,7 @@
 package ru.treenota.netscan;
 
 import android.app.*;
+import ru.treenota.netscan.SeaIcon.Shape;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
@@ -138,7 +139,8 @@ public final class MainActivity extends Activity {
         v.setText(title);
         v.setTextSize(size);
         v.setTextColor(ink);
-        v.setPadding(0,dp(9),0,dp(7));
+        v.setPadding(0,dp(size>=18?9:6),0,dp(6));
+        v.setLineSpacing(dp(2),1f);
         if(size>=18)v.setTypeface(Typeface.DEFAULT_BOLD);
         parent.addView(v);
         return v;
@@ -208,8 +210,9 @@ public final class MainActivity extends Activity {
             b.setCompoundDrawables(null,icon(i,color,22),null,null);
             b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x22478cf0),
-                panel(active?(dark?0xff203e55:0xffe6f1ff):Color.TRANSPARENT,16),null));
+                panel(active?(dark?0xff203c58:0xffe6f1ff):Color.TRANSPARENT,16),null));
         }
+        heading.setCompoundDrawables(icon(engineerOpen?3:section==0?4:section,accent,25),null,null,null);
         heading.setText(engineerOpen?"Инженерное меню":iptvOpen && section==2?"IPTV":section==0?"NetScan":section==1?"Подключение":TABS[section]);
         heading.setVisibility(iptvOpen && section==2?View.GONE:View.VISIBLE);
         net.setVisibility(!engineerOpen && section==1?View.VISIBLE:View.GONE);
@@ -220,6 +223,23 @@ public final class MainActivity extends Activity {
         scan();
         scroll.scrollTo(0,0);
     }
+    private SeaIcon glyph(Shape shape,int tint,int size){
+        SeaIcon icon=new SeaIcon(shape,tint);
+        icon.setBounds(0,0,dp(size),dp(size));
+        return icon;
+    }
+    private ImageButton control(LinearLayout parent,Shape shape,String description,View.OnClickListener listener){
+        ImageButton b=new ImageButton(this);
+        b.setImageDrawable(glyph(shape,accent,22));
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        b.setPadding(dp(13),dp(13),dp(13),dp(13));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x33478cf0),null,panel(Color.WHITE,24)));
+        b.setContentDescription(description);
+        b.setOnClickListener(listener);
+        parent.addView(b,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        return b;
+    }
     private void action(LinearLayout parent,String text,boolean enabled,View.OnClickListener click){
         Button b=button(parent,text,click);
         b.setEnabled(enabled);
@@ -229,10 +249,14 @@ public final class MainActivity extends Activity {
         b.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x22478cf0),
             panel(dark?0xff203248:0xfff3f7fc,12),null));
-        if(enabled)b.setCompoundDrawables(null,null,icon(5,accent,16),null);
+        Shape symbol=text.startsWith("IPTV")?Shape.TV:text.contains("оператора")?Shape.SCAN:
+            text.contains("DHCP")?Shape.SERVER:text.contains("обновления")?Shape.UPDATE:null;
+        b.setCompoundDrawablePadding(dp(12));
+        b.setCompoundDrawables(symbol==null?null:glyph(symbol,enabled?accent:0xff8194aa,20),null,
+            enabled?icon(5,accent,16):null,null);
     }
     private AlertDialog.Builder dialog(){
-        return new AlertDialog.Builder(this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
+        return FormStyle.dialog(this,dark);
     }
     private Button primary(LinearLayout parent,String title,View.OnClickListener click){
         Button b=button(parent,title,click);
@@ -254,9 +278,9 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(18),dp(12),dp(18),dp(24));
         dark=(getResources().getConfiguration().uiMode & 48)==32;
         ink=dark?0xffedf5ff:0xff142942;
-        surface=dark?0xff182434:Color.WHITE;
-        accent=dark?0xff86c2ff:0xff1357aa;
-        int background=dark?0xff0d1420:0xfff1f5fa;
+        surface=dark?0xff162538:Color.WHITE;
+        accent=dark?0xff8bc4ff:0xff1357aa;
+        int background=dark?0xff0b1524:0xfff1f5fa;
         scroll.setBackgroundColor(background);
         getWindow().setStatusBarColor(background);
         getWindow().setNavigationBarColor(background);
@@ -288,7 +312,7 @@ public final class MainActivity extends Activity {
         root.addView(devices);
         net=card(root,surface);
         net.setVisibility(View.GONE);
-        label(net,"Сеть Android",15).setTextColor(accent);
+        label(net,"Системный Ethernet",18);
         ethernet=label(net,"Получаем данные…",14);
         ethernet.setTextIsSelectable(true);
         operator=button(net,"Определить оператора",v -> {
@@ -304,26 +328,33 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Закрыть",null).show();
         });
         profiles=card(root,surface);
-        label(profiles,"Профили",19);
-        action(profiles,"Статический IPv4",true,v->new ProfileDialog(this,null).show());
-        action(profiles,"PPPoE",true,v->new PppoeProfiles(this,null).show());
-        tools=card(root,surface);
-        label(tools,"NetScan",20);
-        versionLine=label(tools,BuildConfig.VERSION_NAME+"  ·  Сборка "+BuildConfig.VERSION_CODE,14);
+        label(profiles,"Управление профилями",18);
+        action(profiles,"Профили IPv4",true,v->new ProfileDialog(this,null).show());
+        action(profiles,"Профили PPPoE",true,v->new PppoeProfiles(this,null).show());
+        tools=new LinearLayout(this);
+        tools.setOrientation(LinearLayout.VERTICAL);
+        root.addView(tools);
+        LinearLayout appBox=card(tools,surface);
+        LinearLayout dataBox=card(tools,surface);
+        LinearLayout supportBox=card(tools,surface);
+        label(dataBox,"База операторов",18);
+        label(supportBox,"Диагностика",18);
+        label(appBox,"NetScan",18);
+        versionLine=label(appBox,BuildConfig.VERSION_NAME+"  ·  Сборка "+BuildConfig.VERSION_CODE,14);
         versionLine.setTextColor(accent);
         versionLine.setOnClickListener(v->tapEngineer());
-        action(tools,"Проверить обновления",true,v -> Updates.check(this,(Button)v));
-        TextView book=label(tools,OperatorBook.current.status(),14);
-        action(tools,"Синхронизировать базу операторов",true,v->OperatorSync.refresh(this,(Button)v,book));
-        engineerButton=button(tools,"Инженерное меню",v->openEngineer());
+        action(appBox,"Проверить обновления",true,v -> Updates.check(this,(Button)v));
+        TextView book=label(dataBox,OperatorBook.current.status(),14);
+        action(dataBox,"Синхронизировать",true,v->OperatorSync.refresh(this,(Button)v,book));
+        engineerButton=button(supportBox,"Инженерное меню",v->openEngineer());
         engineerOn=getSharedPreferences(EngineerGate.PREFS,0).getBoolean(EngineerGate.KEY,false);
         engineerButton.setVisibility(engineerOn?View.VISIBLE:View.GONE);
-        Button toggle=button(tools,"Журнал диагностики  ▾",null);
+        Button toggle=button(supportBox,"Журнал диагностики  ▾",null);
         toggle.setBackgroundColor(Color.TRANSPARENT);
         LinearLayout details=new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
         details.setVisibility(View.GONE);
-        tools.addView(details);
+        supportBox.addView(details);
         toggle.setOnClickListener(v->{
             boolean open=details.getVisibility()!=View.VISIBLE;
             details.setVisibility(open?View.VISIBLE:View.GONE);
@@ -862,7 +893,11 @@ public final class MainActivity extends Activity {
         LinearLayout box=card(devices,surface);
         liveTitle=label(box,state.title().replace("NetScan · ",""),22);
         liveTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        liveTitle.setTextColor(state.phase==LinkState.Phase.CONNECTED?(dark?0xff70f1ce:0xff007460):
+            state.phase==LinkState.Phase.ERROR?(dark?0xffff9292:0xffac2934):ink);
         liveState=label(box,state.detail(System.currentTimeMillis()),15);
+        liveState.setLineSpacing(dp(5),1f);
+        liveState.setTextIsSelectable(true);
         if(state.kind==LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
             label(box,"Интернет Android не включён. Сеанс работает внутри NetScan.",14);
         if(state.kind==LinkState.Kind.STATIC && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
@@ -875,7 +910,8 @@ public final class MainActivity extends Activity {
             label(box,"Кабель отключён. Аренда и VPN сохранены. Отправка кадров приостановлена.",14);
         if(state.phase==LinkState.Phase.RECOVERING)
             label(box,"Линк восстановлен. Проверяем аренду и шлюз.",14);
-        label(box,"На Xiaomi разрешите NetScan работу без ограничений батареи, иначе система может остановить фон.",13);
+        if("Xiaomi".equalsIgnoreCase(Build.MANUFACTURER))
+            label(box,"Для работы в фоне отключите ограничения батареи для NetScan.",13);
         if(state.active())button(box,"Отключиться",v->PppVpnService.requestStop(this));
         else{
             button(box,"Закрыть",v->{liveState=null;liveTitle=null;LinkHub.set(LinkState.idle());scan();});
@@ -1145,7 +1181,7 @@ public final class MainActivity extends Activity {
 
     private void fillDev(){
         LinearLayout usbBox=card(devices,surface);
-        label(usbBox,"USB и адаптеры",18);
+        label(usbBox,"USB-адаптеры",18).setTextColor(accent);
         action(usbBox,"Обновить список USB-адаптеров",true,v->{
             log("Список USB · устройств "+(usb==null?0:usb.getDeviceList().size())
                 +" · "+SystemClock.elapsedRealtime()+" мс");
@@ -1162,7 +1198,7 @@ public final class MainActivity extends Activity {
                 boolean asixClassic=granted && id(d).equals("0B95:1790") && "0100".equals(revs.get(key));
                 boolean diagnostic=compat(d,revs.get(key))==CompatPolicy.Mode.DIAGNOSTIC;
                 boolean direct=rtl||asix;
-                if(linkBox==null){linkBox=card(devices,surface);label(linkBox,"Физический линк и PHY",18);}
+                if(linkBox==null){linkBox=card(devices,surface);label(linkBox,"Физический линк и PHY",18).setTextColor(accent);}
                 label(linkBox,id(d)+" · "+Probe.family(d.getVendorId(),d.getProductId()),14);
                 action(linkBox,"Сведения об адаптере",true,v->request(d));
                 if(granted)action(linkBox,"Обновить линк",true,v->read(d,Task.INFO));
@@ -1174,7 +1210,7 @@ public final class MainActivity extends Activity {
                     action(linkBox,"Кадры после восстановления",true,v->asixDiag(d,Task.ASIX_FRAMES));
                 }
                 action(linkBox,"Проверить каналы данных",true,v->confirmChannels(d));
-                if(netBox==null){netBox=card(devices,surface);label(netBox,"Сетевые испытания",18);}
+                if(netBox==null){netBox=card(devices,surface);label(netBox,"Сетевые испытания",18).setTextColor(accent);}
                 action(netBox,"Проверить линию с арендой",direct && !diagnostic,v->lineDialog(d));
                 action(netBox,"Проверить PPPoE",direct,v->pppoeTest(d,""));
                 if(asix && !diagnostic){
@@ -1190,7 +1226,7 @@ public final class MainActivity extends Activity {
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Проверить",(dialog,n)->read(d,Task.PC)).show());
                 if(asix || asixClassic){
-                    if(expBox==null){expBox=card(devices,surface);label(expBox,"Экспериментальные режимы",18);}
+                    if(expBox==null){expBox=card(devices,surface);label(expBox,"Экспериментальные режимы",18).setTextColor(accent);}
                     if(asix)action(expBox,rxChoice.label(),true,v->{rxChoice.tap();scan();});
                     if(asixClassic){
                         action(expBox,experimental?"Экспериментальный захват включён":"Экспериментальный захват USB",true,v->{experimental=!experimental;scan();});
@@ -1202,7 +1238,7 @@ public final class MainActivity extends Activity {
             }
         }
         LinearLayout journalBox=card(devices,surface);
-        label(journalBox,"Журнал и технические данные",18);
+        label(journalBox,"Журнал и технические данные",18).setTextColor(accent);
         action(journalBox,"Сохранить журнал",true,v->exportJournal(false));
         action(journalBox,"Копировать последнее испытание",true,v->copyLastTrial());
         action(devices,"Назад к настройкам",true,v->closeEngineer());
@@ -1262,7 +1298,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showOffer(LinearLayout box,String info){
-        label(box,"Получено предложение DHCP. Аренда не запрашивалась.",15).setTypeface(Typeface.DEFAULT_BOLD);
+        label(box,"Ответ DHCP",18);
+        label(box,"Аренда не запрашивалась",13).setTextColor(accent);
         java.util.List<String> extra=new java.util.ArrayList<>();
         for(String item:info.split("\n")){
             if(item.equals("Предложение DHCP") || item.equals("Аренда не запрошена."))continue;
@@ -1334,23 +1371,17 @@ public final class MainActivity extends Activity {
                 name.setTypeface(Typeface.DEFAULT_BOLD);
                 if(confidence!=null)label(box,confidence.substring(0,1).toUpperCase()+confidence.substring(1)+" уверенность",14).setTextColor(accent);
             }
-            if(reason!=null)label(box,reason,13);
+            if(reason!=null)details.add(0,reason);
         }
         if(dhcpCount>0 || info.contains("DHCP ·")){
-            label(box,dhcpCount>0?"DHCP — обнаружено "+dhcpCount+" "+(dhcpCount==1?"предложение":dhcpCount<5?"предложения":"предложений"):
-                "DHCP — ответа нет",16).setTypeface(Typeface.DEFAULT_BOLD);
-            if(dhcp.isEmpty())label(box,"Отсутствие ответа DHCP не означает неисправность линии.",13);
-            for(String ip:dhcp)label(box,"•  "+ip,15);
+            resultRow(box,"DHCP",dhcpCount>0?"Предложений · "+dhcpCount:"Нет ответа");
+            if(!dhcp.isEmpty())label(box,android.text.TextUtils.join("\n",dhcp),14).setTextIsSelectable(true);
         }
         if(pppCount>0 || info.contains("PPPoE ·")){
-            label(box,pppCount>0?"PPPoE — обнаружены концентраторы":"PPPoE — ответа нет",16).setTypeface(Typeface.DEFAULT_BOLD);
-            if(ppp.isEmpty())label(box,"На этой линии могут отвечать не все концентраторы оператора.",13);
-            for(String ac:ppp)label(box,"•  "+ac,15);
+            resultRow(box,"PPPoE",pppCount>0?"Концентраторов · "+pppCount:"Нет ответа");
+            if(!ppp.isEmpty())label(box,android.text.TextUtils.join("\n",ppp),14).setTextIsSelectable(true);
         }
-        if(link!=null){
-            label(box,"Физическое подключение",16).setTypeface(Typeface.DEFAULT_BOLD);
-            for(String part:link.split(" · "))label(box,"•  "+part,15);
-        }
+        if(link!=null)resultRow(box,"Линк",link);
         if(!details.isEmpty()){
             Button toggle=button(box,"Подробности  ▾",null);
             toggle.setBackgroundColor(Color.TRANSPARENT);
@@ -1374,7 +1405,7 @@ public final class MainActivity extends Activity {
             return;
         }
         LinearLayout box=card(devices,surface);
-        action(box,"IPTV / Multicast",true,v->{iptvOpen=true;select(2);});
+        action(box,"IPTV и мультикаст",true,v->{iptvOpen=true;select(2);});
     }
     private void fillIptv(){
         if(iptvFull){if(cinema!=null)viewport.removeView(cinema);cinema=new FrameLayout(this);
@@ -1384,11 +1415,11 @@ public final class MainActivity extends Activity {
         LinearLayout top=new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         devices.addView(top);
-        button(top,"←",v->{stopIptvUi();iptvOpen=false;select(2);}).setLayoutParams(new LinearLayout.LayoutParams(dp(48),-2));
+        control(top,Shape.BACK,"Назад",v->{stopIptvUi();iptvOpen=false;select(2);});
         TextView name=label(top,"IPTV",20);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        button(top,"⚙",v->pickIptvNet()).setLayoutParams(new LinearLayout.LayoutParams(dp(48),-2));
+        control(top,Shape.SETTINGS,"Сеть IPTV",v->pickIptvNet());
         FrameLayout stage=new FrameLayout(this);
         devices.addView(stage,new LinearLayout.LayoutParams(-1,dp(190)));
         stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -1409,19 +1440,37 @@ public final class MainActivity extends Activity {
         devices.addView(head);
         TextView title=label(head,"Каналы",18);
         title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        Button more=button(head,"⋯",v->iptvMenu());
-        more.setLayoutParams(new LinearLayout.LayoutParams(dp(48),-2));
-        Button add=button(head,"+",v->editChannel(null));
-        add.setLayoutParams(new LinearLayout.LayoutParams(dp(48),-2));
+        control(head,Shape.MORE,"Импорт и экспорт M3U",v->iptvMenu());
+        control(head,Shape.ADD,"Добавить канал",v->editChannel(null));
         if(iptvBook.channels.isEmpty())label(devices,"Каналов пока нет. Нажмите +, чтобы добавить.",14);
         for(IptvChannel channel:iptvBook.channels){
             boolean selected=iptvChannel!=null && iptvChannel.key().equals(channel.key());
-            Button row=button(devices,(selected?"● ":"")+channel.name+"\n"+(channel.kind==IptvChannel.Kind.RTP?"rtp://@":"udp://@")+channel.group+":"+channel.port,v->pickChannel(channel));
-            row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(16),dp(10),dp(12),dp(10));
-            row.setTextColor(selected?accent:ink);
+            LinearLayout row=new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+            lp.topMargin=dp(6);
+            devices.addView(row,lp);
             row.setBackground(panel(selected?(dark?0xff193b59:0xffddecff):surface,12));
-            row.setOnLongClickListener(v->{channelMenu(channel);return true;});
+            LinearLayout entry=new LinearLayout(this);
+            entry.setOrientation(LinearLayout.VERTICAL);
+            entry.setPadding(dp(14),dp(10),0,dp(10));
+            row.addView(entry,new LinearLayout.LayoutParams(0,-2,1));
+            TextView channelTitle=label(entry,channel.name,16);
+            channelTitle.setPadding(0,0,0,0);
+            channelTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            if(selected){
+                channelTitle.setTextColor(accent);
+                channelTitle.setCompoundDrawablePadding(dp(6));
+                channelTitle.setCompoundDrawables(glyph(Shape.TV,accent,16),null,null,null);
+            }
+            TextView address=label(entry,(channel.kind==IptvChannel.Kind.RTP?"rtp://@":"udp://@")
+                +channel.group+":"+channel.port,13);
+            address.setTextColor(dark?0xffafc3d9:0xff4a6078);
+            address.setPadding(0,dp(2),0,0);
+            entry.setSelected(selected);
+            entry.setOnClickListener(v->pickChannel(channel));
+            entry.setOnLongClickListener(v->{channelMenu(channel);return true;});
+            control(row,Shape.MORE,"Меню канала "+channel.name,v->channelMenu(channel));
         }
         ensurePlayer();
     }
@@ -1442,11 +1491,11 @@ public final class MainActivity extends Activity {
         });
         LinearLayout bar=overlayBar();
         stage.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-        compact(bar,"⏮",v->stepChannel(-1));
-        compact(bar,iptvLiveNow()?"■":"▶",v->{if(iptvLiveNow()){stopIptvUi();scan();}else startIptv();});
-        compact(bar,"⏭",v->stepChannel(1));
-        compact(bar,livePlay()!=null && livePlay().muted?"Вкл":"Звук",v->toggleMute());
-        compact(bar,full?"↙":"⛶",v->{if(full)leaveFull();else enterFull();});
+        compact(bar,Shape.PREVIOUS,v->stepChannel(-1));
+        compact(bar,iptvLiveNow()?Shape.STOP:Shape.PLAY,v->{if(iptvLiveNow()){stopIptvUi();scan();}else startIptv();});
+        compact(bar,Shape.NEXT,v->stepChannel(1));
+        compact(bar,livePlay()!=null && livePlay().muted?Shape.MUTED:Shape.SOUND,v->toggleMute());
+        compact(bar,full?Shape.SHRINK:Shape.EXPAND,v->{if(full)leaveFull();else enterFull();});
         String[] labels={"Предыдущий канал",iptvLiveNow()?"Стоп":"Смотреть","Следующий канал",
             livePlay()!=null && livePlay().muted?"Включить звук":"Выключить звук",full?"Свернуть":"Во весь экран"};
         for(int i=0;i<5;i++)bar.getChildAt(i).setContentDescription(labels[i]);
@@ -1495,22 +1544,21 @@ public final class MainActivity extends Activity {
         viewport.requestLayout();
         shell.requestApplyInsets();
     }
-    private void compact(LinearLayout row,String text,View.OnClickListener click){
-        Button b=button(row,text,click);
-        b.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        b.setTextSize(18);
-        b.setTextColor(Color.WHITE);
-        b.setMinHeight(dp(48));
-        b.setBackgroundColor(Color.TRANSPARENT);
-        b.setPadding(dp(4),dp(4),dp(4),dp(4));
+    private void compact(LinearLayout row,Shape shape,View.OnClickListener click){
+        ImageButton b=control(row,shape,"",click);
+        b.setImageDrawable(glyph(shape,Color.WHITE,24));
+        b.setPadding(dp(10),dp(12),dp(10),dp(12));
+        b.setLayoutParams(new LinearLayout.LayoutParams(0,dp(48),1));
     }
     private void fillIptvDiag(){
         LinearLayout top=new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         devices.addView(top);
-        button(top,"←",v->{iptvDiag=false;scan();}).setLayoutParams(new LinearLayout.LayoutParams(dp(48),-2));
+        control(top,Shape.BACK,"Назад",v->{iptvDiag=false;scan();});
         label(top,"Подробная диагностика",18).setTypeface(Typeface.DEFAULT_BOLD);
-        iptvReportView=label(devices,iptvDiagText(),14);
+        iptvReportView=label(card(devices,surface),"",14);
+        iptvReportView.setLineSpacing(dp(3),1f);
+        iptvReportView.setText(styledReport());
         iptvReportView.setTextIsSelectable(true);
     }
     private String iptvHeadline(){
@@ -1521,13 +1569,25 @@ public final class MainActivity extends Activity {
         String resolution=play==null || play.resolution.equals("нет")?"":play.resolution;
         return (play==null?"Остановлено":play.title())
             +(rate.isEmpty()?"":" · "+rate)
-            +(errors.isEmpty()?"":" · ошибки "+errors)
+            +(errors.isEmpty()?"":" · ошибки TS "+errors)
             +(resolution.isEmpty()?"":" · "+resolution);
     }
     private String lineOf(String report,String prefix){
         if(report==null)return "";
         for(String line:report.split("\n"))if(line.startsWith(prefix))return line.substring(prefix.length()).trim();
         return "";
+    }
+    private CharSequence styledReport(){
+        android.text.SpannableString report=new android.text.SpannableString(iptvDiagText());
+        java.util.regex.Matcher titles=java.util.regex.Pattern.compile(
+            "(?m)^(Сеть|Multicast и IGMP|Качество потока|Видео и аудио|Декодирование|Обнаруженные UDP-потоки)$").matcher(report);
+        while(titles.find()){
+            int a=titles.start(),b=titles.end(),flags=android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
+            report.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),a,b,flags);
+            report.setSpan(new android.text.style.ForegroundColorSpan(accent),a,b,flags);
+            report.setSpan(new android.text.style.RelativeSizeSpan(1.16f),a,b,flags);
+        }
+        return report;
     }
     private String iptvDiagText(){
         String report=iptvReportText();
@@ -1593,7 +1653,7 @@ public final class MainActivity extends Activity {
     private void refreshIptvLive(){
         if(iptvPlayer!=null)iptvPlayer.snapshot();
         if(iptvStateView!=null)iptvStateView.setText(iptvHeadline());
-        if(iptvReportView!=null)iptvReportView.setText(iptvDiag?iptvDiagText():iptvReportText());
+        if(iptvDiag && iptvReportView!=null)iptvReportView.setText(styledReport());
         ensurePlayer();
     }
     private void ensurePlayer(){
@@ -1670,7 +1730,7 @@ public final class MainActivity extends Activity {
     }
     private void channelMenu(IptvChannel channel){
         dialog().setTitle(channel.name).setItems(new String[]{"Смотреть","Изменить","Удалить"},(d,i)->{
-            if(i==0){iptvChannel=channel;startIptv();}
+            if(i==0){if(iptvLiveNow())pickChannel(channel);else{iptvChannel=channel;startIptv();}}
             else if(i==1)editChannel(channel);
             else deleteChannel(channel);
         }).show();
@@ -1930,13 +1990,13 @@ public final class MainActivity extends Activity {
             if("0200".equals(revs.get(key)))name="ASIX AX88179B";
             else if("0100".equals(revs.get(key)))name="ASIX AX88179";
             String mac=macs.get(key);
-            if(section==0 && mac!=null)label(box,"MAC адаптера · "+mac,14);
+
             if(LinkHub.keepsActivity() && key.equals(LinkHub.pendingDevice) && !LinkHub.snapshot().link.isEmpty())
                 links.put(key,LinkHub.snapshot().link);
             if(granted && section==0){
                 LinearLayout hero=card(box,0xff123752);
                 ((LinearLayout.LayoutParams)hero.getLayoutParams()).topMargin=dp(4);
-                hero.setPadding(dp(16),dp(14),dp(16),dp(15));
+                hero.setPadding(dp(16),dp(12),dp(16),dp(12));
                 hero.setBackground(new android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
                     new int[]{0xff173f63,0xff0b3440}));
@@ -1960,7 +2020,8 @@ public final class MainActivity extends Activity {
             String reason=!granted?AdapterSight.text(AdapterSight.State.NEED_PERMISSION):nativeMode?
                 (system?"Сетью управляет Android. Параметры доступны в разделе «Сеть».":"Системный Ethernet Android отсутствует."):
                 "Для прямого доступа нужен совместимый режим адаптера.";
-            if(section==0 && granted)label(box,"Режим · "+CompatPolicy.title(compat),14);
+            if(section==0 && granted)resultRow(box,"Режим",CompatPolicy.title(compat));
+            if(section==0 && mac!=null)resultRow(box,"MAC",mac);
             if(section==0 && granted && diagnostic){
                 label(box,"Диагностический режим",15).setTextColor(accent);
                 label(box,"Ограниченная совместимость с устройством",13);
@@ -1971,6 +2032,7 @@ public final class MainActivity extends Activity {
                 if(!direct)label(box,reason,14);
                 if((direct||classicOwn) && !diagnostic)primary(box,"Подключиться",v->select(1));
                 else if(!diagnostic)primary(box,"Открыть подключение",v->select(1));
+                label(box,"Быстрые проверки",18);
                 action(box,"Определить оператора",direct||classicOwn||system,v->{
                     if(direct||classicOwn)read(d,Task.OPERATOR);else operator.performClick();
                 });
@@ -1979,11 +2041,13 @@ public final class MainActivity extends Activity {
                 continue;
             }
             if(section==1){
+                label(box,"Способ подключения",18);
+                label(box,name+" · "+CompatPolicy.title(compat),13).setTextColor(accent);
                 if(UiPolicy.showLongConnect(compat)){
                     action(box,"DHCP автоматически",direct || classicOwn || (asixClassic && systemMode),v->connection(d));
                     action(box,"Статический IP",direct || classicOwn || (asixClassic && systemMode),v->new ProfileDialog(this,p->offerStatic(d,p)).show());
                     action(box,"PPPoE",direct,v->openPppoe(d));
-                    if(direct && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));
+
                 }else if(direct){
                     action(box,"PPPoE",true,v->openPppoe(d));
                     label(box,"Проверка подключения к линии",13);
@@ -2004,7 +2068,7 @@ public final class MainActivity extends Activity {
             }
             label(empty,usbGone?AdapterSight.text(AdapterSight.State.USB_UNAVAILABLE):AdapterSight.text(AdapterSight.State.USB_ABSENT),21);
             label(empty,usbGone
-                ?"Адаптер пропал из списка USB. Если кабель LAN был отключён, а USB оставался вставлен, это исчезновение устройства, а не только потеря линка."
+                ?"Телефон перестал видеть USB-адаптер. Переподключите его и проверьте разъём."
                 :"Вставьте USB-адаптер Ethernet в устройство и подключите сетевой кабель.",15);
         }
     }

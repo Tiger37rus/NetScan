@@ -39,7 +39,7 @@ final class ProfileDialog {
     }
     private AlertDialog.Builder themed(){
         boolean night=(host.getResources().getConfiguration().uiMode & 48)==32;
-        return new AlertDialog.Builder(host,night?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
+        return FormStyle.dialog(host,night);
     }
     private void edit(String old){
         ScrollView scroll=new ScrollView(host);
@@ -74,12 +74,12 @@ final class ProfileDialog {
         TextView error=new TextView(host);
         error.setTextColor(0xffc62828);
         form.addView(error);
-        AlertDialog.Builder builder=themed().setTitle("Профиль IPv4")
+        AlertDialog.Builder builder=themed().setTitle(old==null?"Новый профиль IPv4":"Изменить IPv4")
             .setView(scroll).setPositiveButton("Сохранить",null).setNegativeButton("Назад",(d,i)->show());
         if(check!=null)builder.setNeutralButton("Подключить",null);
         if(old!=null){
             Button delete=new Button(host);
-            delete.setText("Удалить профиль");
+            delete.setAllCaps(false);delete.setTextColor(0xffda5963);delete.setBackgroundColor(0);delete.setText("Удалить профиль");
             form.addView(delete);
         }
         AlertDialog dialog=builder.show();

@@ -43,7 +43,7 @@ final class PppoeProfiles {
     }
     private AlertDialog.Builder themed(){
         boolean night=(host.getResources().getConfiguration().uiMode & 48)==32;
-        return new AlertDialog.Builder(host,night?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);
+        return FormStyle.dialog(host,night);
     }
     private void load(String name){
         IO.execute(()->{
@@ -115,8 +115,8 @@ final class PppoeProfiles {
         info.setText("Оставьте сервис пустым, если оператор его не указал. «Проверить» не отправляет логин и пароль. Изменения сохраняются только кнопкой «Сохранить».");
         form.addView(info);
         Button delete=new Button(host);
-        if(old!=null){delete.setText("Удалить профиль");form.addView(delete);}
-        AlertDialog.Builder builder=themed().setTitle("Профиль PPPoE").setView(scroll)
+        if(old!=null){delete.setAllCaps(false);delete.setTextColor(0xffda5963);delete.setBackgroundColor(0);delete.setText("Удалить профиль");form.addView(delete);}
+        AlertDialog.Builder builder=themed().setTitle(old==null?"Новый профиль PPPoE":"Изменить PPPoE").setView(scroll)
             .setPositiveButton("Сохранить",null).setNegativeButton("Назад",(d,i)->show());
         if(probe!=null)builder.setNeutralButton("Проверить",null);
         AlertDialog dialog=builder.create();
