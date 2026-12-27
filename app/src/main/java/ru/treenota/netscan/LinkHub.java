@@ -19,6 +19,9 @@ final class LinkHub {
     static volatile boolean stallUsb=true;
     static volatile boolean stopOnTxError;
     static volatile boolean asyncRx;
+    static volatile int rxSlots=AsixRxDepth.DEFAULT;
+    static volatile boolean rxRecover;
+    static volatile UsbPulse pulse;
     static volatile boolean releasing;
     static volatile long releaseStarted;
     static volatile CableRun run;

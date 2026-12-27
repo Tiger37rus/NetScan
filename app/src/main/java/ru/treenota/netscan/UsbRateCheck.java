@@ -33,6 +33,8 @@ final class UsbRateCheck {
         int sent=0,replies=0,seq=1;
         boolean[] heard=new boolean[2048];
         boolean released=false;
+        Tick tick=new Tick(clock.getAsLong());
+        tick.lastReplyAt=clock.getAsLong();
         note("Этап · аренда DHCP получена · "+elapsed(started)+" с");
         try{
             if(!arp(path,ack.router,buffer,started))
@@ -59,19 +61,27 @@ final class UsbRateCheck {
                         }
                         sent++;
                         seq++;
+                        tick.sentSinceReply++;
                         next=now+gap;
                         show(started,rate,sent,replies);
                     }
                     int wait=(int)Math.max(1,Math.min(20,(next-clock.getAsLong())/1_000_000L));
                     int n=input.read(buffer,wait);
                     now=clock.getAsLong();
+                    if(n>0)tick.frames++;
+                    maybeSecond(tick,sent,replies,path,started);
                     if(n<=0)continue;
                     if(path.asksUs(buffer,n))
                         send(path.arp(Arrays.copyOfRange(buffer,28,32),true,Arrays.copyOfRange(buffer,22,28)),path);
                     byte[] ip=path.unwrap(buffer,n,now);
                     if(ip!=null && path.echoReply(ip,ip.length,ID,-1,path.gateway)){
                         int got=Dhcp.word(ip,26);
-                        if(got>0 && got<heard.length && !heard[got]){heard[got]=true;replies++;}
+                        if(got>0 && got<heard.length && !heard[got]){
+                            heard[got]=true;
+                            replies++;
+                            tick.sentSinceReply=0;
+                            tick.lastReplyAt=now;
+                        }
                     }
                 }
             }
@@ -144,4 +154,44 @@ final class UsbRateCheck {
     }
     private long elapsed(long started){return Math.max(0,(clock.getAsLong()-started)/1000000000L);}
     private static void note(String line){LinkHub.note(line);}
+    private void maybeSecond(Tick tick,int sent,int replies,LanPath path,long started){
+        long now=clock.getAsLong();
+        if(now-tick.mark<1_000_000_000L)return;
+        UsbPulse pulse=LinkHub.pulse;
+        int frames=tick.frames;
+        int done=pulse==null?0:pulse.usbDone();
+        int active=pulse==null?0:pulse.active();
+        int queueErrors=pulse==null?0:pulse.queueErrors();
+        int timeouts=pulse==null?0:pulse.timeouts();
+        long lastRx=pulse==null?-1:pulse.lastRxAgoMs();
+        int tx=pulse==null?(path==null?0:path.usbFail):pulse.txErrors();
+        note("Секунда "+elapsed(started)
+            +" · ICMP отправлено "+(sent-tick.sent)
+            +" · новых ответов "+(replies-tick.replies)
+            +" · кадров Ethernet "+(frames-tick.frames0)
+            +" · UsbRequest завершено "+Math.max(0,done-tick.done)
+            +" · активных запросов "+active
+            +" · ошибок постановки "+Math.max(0,queueErrors-tick.queueErrors)
+            +" · тайм-аутов "+Math.max(0,timeouts-tick.timeouts)
+            +" · с последнего RX "+(lastRx<0?"нет":lastRx+" мс")
+            +" · ошибок Bulk OUT "+tx);
+        tick.mark=now;
+        tick.sent=sent;
+        tick.replies=replies;
+        tick.frames0=frames;
+        tick.done=done;
+        tick.queueErrors=queueErrors;
+        tick.timeouts=timeouts;
+        if(pulse==null || !pulse.recoverEnabled())return;
+        long replyAgo=tick.lastReplyAt<=0?AsixRxRecover.SILENCE_MS:(now-tick.lastReplyAt)/1_000_000L;
+        if(!AsixRxRecover.confirmedStop(!stopped(),pulse.usbPresent(),LinkHub.asyncRx,true,
+                pulse.recovering(),tick.sentSinceReply,replyAgo,lastRx))return;
+        String result=pulse.tryRecover("нет новых ответов при продолжающейся отправке");
+        if(result!=null && !result.isEmpty())note(result);
+    }
+    private static final class Tick {
+        long mark,lastReplyAt;
+        int sent,replies,frames,frames0,done,queueErrors,timeouts,sentSinceReply;
+        Tick(long mark){this.mark=mark;}
+    }
 }

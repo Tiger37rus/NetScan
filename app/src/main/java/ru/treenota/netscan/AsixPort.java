@@ -30,8 +30,9 @@ final class AsixPort implements AutoCloseable {
     private int firstTxRc=Integer.MIN_VALUE,firstTxMs=-1,firstTxUsb,firstTxFrame;
     private int savedRx=-1,savedMedium=-1,savedPath=-1;
     private boolean firstTx=true;
-    private AsixAsyncRx async;
+    private AsixRxQueue queue;
     private boolean rxModeNoted;
+    private long lastUsbAt;
     private final long started;
     static String rxModeText(boolean async){return async?"Асинхронный (UsbRequest)":"Синхронный (BulkTransfer)";}
     AsixPort(UsbDeviceConnection connection,UsbDevice device,UsbInterface iface,UsbEndpoint input,UsbEndpoint output,
@@ -105,7 +106,6 @@ final class AsixPort implements AutoCloseable {
             String rev=Probe.revision(raw,device.getVendorId(),device.getProductId());
             mark(log,started,"Модель · "+AsixGuard.model(rev)+" · bcdDevice 0x"+rev);
             if(!revision(rev) || query(c,0x80,8,0)!=1)return null;
-            AsixSnapStore.keep(AsixSnap.capture("до захвата интерфейса",device,c,false));
             notePhy(c,log,"PHY до захвата",started);
             noteRegs(c,log,"Регистры до захвата",started);
             keepUsb(c,log,started);
@@ -141,7 +141,6 @@ final class AsixPort implements AutoCloseable {
                 c.releaseInterface(iface);
                 return null;
             }
-            AsixSnapStore.keep(AsixSnap.capture("после захвата, до инициализации",device,c,true));
             if(step==Step.CLAIM){
                 byte[] mac=readMac(c);
                 return new AsixPort(c,device,iface,in,out,mac==null?new byte[6]:mac,afterClaim,forced,owned,log,step,started);
@@ -184,7 +183,6 @@ final class AsixPort implements AutoCloseable {
                 return null;
             }
             notePhy(c,log,"PHY после настройки приёма",started);
-            AsixSnapStore.keep(AsixSnap.capture("после инициализации",device,c,true));
             AsixPort port=new AsixPort(c,device,iface,in,out,mac,link,forced,owned,log,step,started);
             port.savedRx=savedRx;port.savedMedium=savedMedium;port.savedPath=savedPath;
             return port;
@@ -379,6 +377,7 @@ final class AsixPort implements AutoCloseable {
                 if(n==0){rxZero++;return 0;}
                 silentStreak=0;
                 rxOk++;
+                lastUsbAt=System.nanoTime();
                 rxBytes+=n;
                 AsixFrame.Rx decoded=AsixFrame.decode(pending,n);
                 frames=decoded.frames;
@@ -409,13 +408,50 @@ final class AsixPort implements AutoCloseable {
     }
     private int readAsync(int timeout){
         try{
-            if(async==null)async=new AsixAsyncRx(new AsixUsbPipe(connection,input,pending.length));
-            AsixAsyncRx.Packet packet=async.take(timeout);
+            if(queue==null){
+                int slots=AsixRxDepth.clamp(LinkHub.rxSlots);
+                queue=new AsixRxQueue(depth->new AsixUsbPipe(connection,input,pending.length,depth),slots);
+                LinkHub.pulse=pulse();
+            }
+            AsixAsyncRx rx=queue.rx();
+            if(rx==null)return -1;
+            AsixAsyncRx.Packet packet=rx.take(timeout);
             if(packet.status<0)return -1;
             int n=Math.min(packet.bytes,pending.length);
             if(n>0 && packet.data!=null)System.arraycopy(packet.data,0,pending,0,n);
             return n;
         }catch(RuntimeException e){return -1;}
+    }
+    UsbPulse pulse(){
+        return new UsbPulse(){
+            public int frames(){return rxFrames;}
+            public int usbDone(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.completed;}
+            public int active(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.active();}
+            public int queueErrors(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.queueErrors;}
+            public int timeouts(){AsixAsyncRx rx=queue==null?null:queue.rx();return rx==null?0:rx.waitTimeouts;}
+            public long lastRxAgoMs(){
+                long at=lastUsbAt>0?lastUsbAt:lastRxAt;
+                return at<=0?-1:(System.nanoTime()-at)/1000000L;
+            }
+            public int txErrors(){return txErrors;}
+            public boolean usbPresent(){
+                try{return connection!=null && connection.getFileDescriptor()>=0;}
+                catch(RuntimeException e){return false;}
+            }
+            public boolean recoverEnabled(){return LinkHub.asyncRx && LinkHub.rxRecover;}
+            public boolean recovering(){return queue!=null && queue.recovering();}
+            public String tryRecover(String reason){return recoverRx(reason);}
+        };
+    }
+    String recoverRx(String reason){
+        if(!LinkHub.asyncRx || !LinkHub.rxRecover)return "Восстановление очереди выключено.";
+        if(queue==null)return "Очередь приёма ещё не создана.";
+        boolean present;
+        try{present=connection!=null && connection.getFileDescriptor()>=0;}
+        catch(RuntimeException e){present=false;}
+        AsixRxQueue.Result result=queue.recover(reason,present,System.nanoTime()/1000000L);
+        mark(diag,started,result.text);
+        return result.text;
     }
     LanMarker.Output output(){
         return frame->{
@@ -438,11 +474,8 @@ final class AsixPort implements AutoCloseable {
         };
     }
     void snapshotDuringTrial(String stage){
-        AsixSnap snap=AsixSnap.capture(stage,device,connection,true);
-        AsixSnap.software(snap,txFrames,rxFrames,rxOk,rxSilent,rxErrors,txErrors,
-            lastRxAt<=0?-1:(System.nanoTime()-lastRxAt)/1000000L,
-            lastTxAt<=0?-1:(System.nanoTime()-lastTxAt)/1000000L);
-        AsixSnapStore.keep(snap);
+        mark(diag,started,"Счётчики · "+stage+" · TX "+txFrames+" · RX "+rxFrames
+            +" · Bulk IN "+rxOk+" · без данных "+rxSilent+" · ошибки Bulk OUT "+txErrors);
     }
     String run(EcmTrial.Input test){
         if(test==null)return "Обмен не запускался.";
@@ -472,7 +505,8 @@ final class AsixPort implements AutoCloseable {
                 .append(" Б · USB ").append(firstTxUsb).append(" Б\n");
             diag.append("Подряд Bulk IN без данных · ").append(silentStreak).append("\n");
             diag.append("Режим приёма · ").append(rxModeText(LinkHub.asyncRx)).append("\n");
-            if(async!=null)diag.append(async.report()).append("\n");
+            AsixAsyncRx live=queue==null?null:queue.rx();
+            if(live!=null)diag.append(live.report()).append("\n");
             diag.append("Android USB API не отличает тайм-аут Bulk IN от ошибки: оба дают отрицательный результат.\n");
             LinkHub.note("Кадры TX "+txFrames+" · RX "+rxFrames+" · ошибки Bulk OUT "+txErrors);
             if(summary!=null)return summary;
@@ -528,7 +562,10 @@ final class AsixPort implements AutoCloseable {
         if(lastRxAt>0)s.append("Последний успешный приём · ").append((System.nanoTime()-lastRxAt)/1000000L).append(" мс назад\n");
         else s.append("Последний успешный приём · нет\n");
         s.append("Режим приёма · ").append(rxModeText(LinkHub.asyncRx)).append('\n');
-        if(async!=null)s.append(async.report()).append('\n');
+        if(LinkHub.asyncRx)s.append("Очередь UsbRequest · ").append(AsixRxDepth.clamp(LinkHub.rxSlots))
+            .append(" · восстановление ").append(LinkHub.rxRecover?"вкл":"выкл").append('\n');
+        AsixAsyncRx live=queue==null?null:queue.rx();
+        if(live!=null)s.append(live.report()).append('\n');
         return s.toString();
     }
     private void noteRx(AsixFrame.Rx decoded){
@@ -591,11 +628,13 @@ final class AsixPort implements AutoCloseable {
         boolean stop=LinkHub.stopRequested;
         boolean halt=LinkHub.haltIo;
         LinkHub.haltIo=true;
-        if(async!=null){
-            async.cancelAndClose();
-            mark(diag,started,"Отмена UsbRequest · "+async.cancelMs+" мс");
-            async=null;
+        if(queue!=null){
+            AsixAsyncRx live=queue.rx();
+            queue.close();
+            mark(diag,started,"Отмена UsbRequest · "+(live==null?0:live.cancelMs)+" мс");
+            queue=null;
         }
+        if(LinkHub.pulse!=null)LinkHub.pulse=null;
         boolean gone=false;
         if(UsbClose.probeBeforeRelease(stop,halt)){
             try{
@@ -609,11 +648,6 @@ final class AsixPort implements AutoCloseable {
         }else if(UsbClose.usbGoneMessage(stop,halt,gone)){
             mark(diag,started,"USB уже недоступен. Восстановление регистров пропущено.");
         }else try{
-            AsixSnap snap=AsixSnap.capture("перед освобождением интерфейса",device,connection,true);
-            AsixSnap.software(snap,txFrames,rxFrames,rxOk,rxSilent,rxErrors,txErrors,
-                lastRxAt<=0?-1:(System.nanoTime()-lastRxAt)/1000000L,
-                lastTxAt<=0?-1:(System.nanoTime()-lastTxAt)/1000000L);
-            AsixSnapStore.keep(snap);
             notePhy(connection,diag,"PHY перед освобождением",started);
             keepUsb(connection,diag,started);
             if(step==Step.FULL)restore(connection,diag,started,savedRx,savedMedium,savedPath);

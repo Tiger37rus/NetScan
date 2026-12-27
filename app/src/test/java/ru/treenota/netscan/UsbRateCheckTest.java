@@ -74,6 +74,69 @@ public class UsbRateCheckTest {
             UsbRateCheck.verdict(false,479,10,null));
         assertEquals(979,UsbRateCheck.lossPercentTenths(479,10));
     }
+    @Test public void duplicateRepliesAreNotCountedAsNew(){
+        List<byte[]> sent=new ArrayList<>();
+        long[] time={0};
+        CableRun run=new CableRun(CableRun.Mode.RATE,stage->{});
+        byte[][] last={null};
+        int[] copies={0};
+        UsbRateCheck check=new UsbRateCheck((buf,timeout)->{
+            time[0]+=Math.max(timeout,1)*1_000_000L;
+            if(last[0]==null)return -1;
+            byte[] reply=reply(last[0]);
+            if(reply==null)return -1;
+            System.arraycopy(reply,0,buf,0,reply.length);
+            if(copies[0]<1 && last[0].length>=34 && Dhcp.word(last[0],12)==0x0800){
+                copies[0]++;
+                last[0]=last[0];
+                return reply.length;
+            }
+            last[0]=null;
+            return reply.length;
+        },frame->{sent.add(frame);last[0]=frame;return frame.length;},run,()->time[0],new int[]{1,1,1},new int[]{1,5,20});
+        String text=check.open(new byte[2048],request(),ack(),CLIENT,0);
+        assertTrue(text.contains("ответов 26"));
+        assertTrue(LinkHub.lastJournal.contains("Секунда"));
+        assertTrue(LinkHub.lastJournal.contains("новых ответов"));
+    }
+    @Test public void recoveryRunsOnlyAfterConfirmedSilence(){
+        long[] time={0};
+        CableRun run=new CableRun(CableRun.Mode.RATE,stage->{});
+        byte[][] last={null};
+        int[] recovered={0};
+        LinkHub.asyncRx=true;
+        LinkHub.rxRecover=true;
+        LinkHub.pulse=new UsbPulse(){
+            public int frames(){return 0;}
+            public int usbDone(){return 0;}
+            public int active(){return 4;}
+            public int queueErrors(){return 0;}
+            public int timeouts(){return 12;}
+            public long lastRxAgoMs(){return 5000;}
+            public int txErrors(){return 0;}
+            public boolean usbPresent(){return true;}
+            public boolean recoverEnabled(){return LinkHub.rxRecover;}
+            public boolean recovering(){return false;}
+            public String tryRecover(String reason){recovered[0]++;return "Восстановление очереди · проверка";}
+        };
+        try{
+            UsbRateCheck check=new UsbRateCheck((buf,timeout)->{
+                time[0]+=Math.max(timeout,1)*1_000_000L;
+                if(last[0]==null)return -1;
+                byte[] reply=reply(last[0]);
+                if(reply==null || (last[0].length>=34 && Dhcp.word(last[0],12)==0x0800))return -1;
+                System.arraycopy(reply,0,buf,0,reply.length);
+                return reply.length;
+            },frame->{last[0]=frame;return frame.length;},run,()->time[0],new int[]{4,1,1},new int[]{1,5,20});
+            check.open(new byte[2048],request(),ack(),CLIENT,0);
+            assertTrue(recovered[0]>=1);
+            assertTrue(LinkHub.lastJournal.contains("Восстановление очереди"));
+        }finally{
+            LinkHub.asyncRx=false;
+            LinkHub.rxRecover=false;
+            LinkHub.pulse=null;
+        }
+    }
     private static byte[] request(){
         byte[] b=new byte[300];
         System.arraycopy(CLIENT,0,b,6,6);

@@ -24,7 +24,7 @@ public final class MainActivity extends Activity {
     private final java.util.Map<String,String> revs=new java.util.HashMap<>();
     private final java.util.Map<String,String> macs=new java.util.concurrent.ConcurrentHashMap<>();
     private boolean experimental;
-    private boolean asyncRx;
+    private final AsixRxChoice rxChoice=new AsixRxChoice();
     private void configuration(String key,int config){
         Integer old=configs.put(key,config);
         if(!Integer.valueOf(config).equals(old))scan();
@@ -35,7 +35,7 @@ public final class MainActivity extends Activity {
     private enum Task {
         INFO("сведения"), CHANNELS("каналы USB"), MODE("режим ECM"), PC("обмен с ПК"),
         ONLINE("подключение PPPoE"), SESSION("тест сеанса PPPoE"), PPPOE("проверка PPPoE"), STATIC("проверка статического IP"), CONNECT("подключение DHCP"), OPERATOR("определение оператора"), OFFER("предложение DHCP"), LINE("проверка линии"),
-        ASIX_STATE("состояние AX88179B"), ASIX_SNAP("Состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут"), LAN_CHECK("проверка DHCP без VPN"), USB_RATE("испытание USB без VPN");
+        ASIX_STATE("состояние AX88179B"), ASIX_CLAIM("захват AX88179B"), ASIX_RECOVER("восстановление PHY"), ASIX_FRAMES("кадры AX88179B"), ASIX_WATCH("наблюдение USB 5 минут"), LAN_CHECK("проверка DHCP без VPN"), USB_RATE("испытание USB без VPN");
         final String title;
         Task(String title) { this.title=title; }
     }
@@ -108,7 +108,6 @@ public final class MainActivity extends Activity {
                 log((detached?"USB detach":"USB attach")+" · "+(System.nanoTime()/1000000L)
                     +" мс · устройств "+listed
                     +" · соединение "+(busy?"занято":"свободно"));
-                AsixSnapStore.note((detached?"USB detach":"USB attach")+" · устройств "+listed);
                 if(detached && (LinkHub.keepsActivity() || UsbOwner.busy())){
                     LinkHub.set(new LinkState(LinkState.Phase.LINK_LOST,LinkHub.snapshot().kind,
                         LinkHub.snapshot().profile,"",LinkHub.snapshot().ipv4,LinkHub.snapshot().dns,
@@ -1043,20 +1042,13 @@ public final class MainActivity extends Activity {
             action(extra,"Проверить PPPoE",direct,v->pppoeTest(d,""));
             action(extra,"Обновить линк",granted,v -> read(d,Task.INFO));
             if(asix){
-                action(extra,"Состояние AX88179B",granted,v->read(d,Task.ASIX_SNAP));
-                action(extra,"Сохранить образец А",AsixSnapStore.last!=null,v->saveSnap(true));
-                action(extra,"Сохранить образец Б",AsixSnapStore.last!=null,v->saveSnap(false));
-                action(extra,"Сравнить А и Б",AsixSnapStore.sampleA!=null && AsixSnapStore.sampleB!=null,v->showSnapCompare());
-                action(extra,"Записать сравнение в журнал",AsixSnapStore.sampleA!=null && AsixSnapStore.sampleB!=null,v->exportSnapCompare());
-                if(AsixSnapStore.last!=null)label(extra,AsixSnapStore.last.text(),12);
-                if(AsixSnapStore.sampleA!=null && AsixSnapStore.sampleB!=null)label(extra,AsixSnapStore.compare(),12);
                 action(extra,"Состояние без захвата",granted,v->read(d,Task.ASIX_STATE));
                 action(extra,"Захват без записи",granted,v->asixDiag(d,Task.ASIX_CLAIM));
                 action(extra,"Восстановление PHY",granted,v->asixDiag(d,Task.ASIX_RECOVER));
                 action(extra,"Кадры после восстановления",granted,v->asixDiag(d,Task.ASIX_FRAMES));
                 action(extra,"Проверка DHCP без VPN",granted,v->read(d,Task.LAN_CHECK));
                 action(extra,"Испытание USB без VPN",granted,v->read(d,Task.USB_RATE));
-                action(extra,asyncRx?"Приём · Асинхронный (UsbRequest)":"Приём · Синхронный (BulkTransfer)",true,v->{asyncRx=!asyncRx;scan();});
+                action(extra,rxChoice.label(),true,v->{rxChoice.tap();scan();});
                 action(extra,"Наблюдение USB 5 минут",granted,v->watchUsb(d));
             }
             if(asixClassic){
@@ -1194,7 +1186,7 @@ public final class MainActivity extends Activity {
             catch (RuntimeException e) { out.append("Ошибка · ").append(e.getClass().getSimpleName()); }
             finally {
                 if(login!=null)login.clear();
-                LinkHub.haltIo=false;LinkHub.stopRequested=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.asyncRx=false;LinkHub.run=null;LinkHub.endRelease();
+                LinkHub.haltIo=false;LinkHub.stopRequested=false;LinkHub.stallUsb=true;LinkHub.stopOnTxError=false;LinkHub.asyncRx=false;LinkHub.rxSlots=AsixRxDepth.DEFAULT;LinkHub.rxRecover=false;LinkHub.pulse=null;LinkHub.run=null;LinkHub.endRelease();
                 UsbOwner.release("diag");
             }
             java.util.List<PppoeDiscovery.Seen> found=run==null?java.util.List.of():run.discovered;
@@ -1300,14 +1292,6 @@ public final class MainActivity extends Activity {
                 return;
             }
             verdict.append("Конфигурация USB ").append(active).append(". ");
-            if (task==Task.ASIX_SNAP) {
-                AsixSnap snap=AsixSnap.capture("состояние без захвата",d,c,false);
-                AsixSnapStore.keep(snap);
-                out.append(snap.text());
-                verdict.append("Состояние AX88179B прочитано без захвата интерфейса.");
-                out.append("\n").append(verdict);
-                return;
-            }
             if (task==Task.ASIX_STATE) {
                 verdict.append(AsixPort.readState(c,d,out));
                 String after=AdapterLink.read(id(d),rev,active,false,
@@ -1319,11 +1303,6 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (task==Task.INFO) {
-                if("0200".equals(rev)){
-                    AsixSnap snap=AsixSnap.capture("подключение и разрешение USB",d,c,false);
-                    AsixSnapStore.keep(snap);
-                    out.append(snap.text());
-                }
                 if("0200".equals(rev) && active==1){
                     byte[] mac=AsixPort.readMac(c);
                     if(mac!=null){
@@ -1509,38 +1488,6 @@ public final class MainActivity extends Activity {
         }
         read(d,task);
     }
-    private void saveSnap(boolean sampleA){
-        if(AsixSnapStore.last==null){
-            log("Сначала прочитайте состояние AX88179B.");
-            return;
-        }
-        if(sampleA)AsixSnapStore.saveA(); else AsixSnapStore.saveB();
-        log(sampleA?"Сохранён образец А. Оценка удачности не ставится.":"Сохранён образец Б. Оценка удачности не ставится.");
-        scan();
-    }
-    private void showSnapCompare(){
-        String text=AsixSnapStore.compare();
-        TextView view=new TextView(this);
-        view.setText(text);
-        view.setTextColor(ink);
-        view.setPadding(dp(16),dp(12),dp(16),dp(12));
-        ScrollView scroll=new ScrollView(this);
-        scroll.addView(view);
-        new AlertDialog.Builder(this).setTitle("Сравнение AX88179B")
-            .setView(scroll)
-            .setPositiveButton("Закрыть",null)
-            .setNeutralButton("В журнал",(dialog,n)->exportSnapCompare())
-            .show();
-    }
-    private void exportSnapCompare(){
-        if(AsixSnapStore.sampleA==null || AsixSnapStore.sampleB==null){
-            log("Для сравнения нужны оба образца А и Б.");
-            return;
-        }
-        log(AsixSnapStore.sampleA.text().trim());
-        log(AsixSnapStore.sampleB.text().trim());
-        log(AsixSnapStore.compare().trim());
-    }
     private String completeJournal(){
         flushJournal();
         String stored=trial==null?"":trial.full();
@@ -1591,8 +1538,8 @@ public final class MainActivity extends Activity {
     private String watchTrial(UsbDevice d,UsbDeviceConnection c,String rev,StringBuilder out,CableRun run){
         if(!AsixPort.revision(rev))return "Это AX88179, не AX88179B. Драйвер для этой ревизии в сборке не включён.";
         if(run==null)return "Наблюдение не запущено.";
-        LinkHub.asyncRx=asyncRx;
-        out.append("Режим приёма · ").append(AsixPort.rxModeText(asyncRx)).append("\n");
+        applyRxChoice();
+        out.append("Режим приёма · ").append(rxChoice.label()).append("\n");
         AsixPort port=AsixPort.attach(c,d,experimental,false,out,AsixPort.Step.WATCH);
         if(port==null)return "Не удалось открыть AX88179B для наблюдения.";
         try{
@@ -1629,6 +1576,11 @@ public final class MainActivity extends Activity {
             out.append(port.diag);
         }
     }
+    private void applyRxChoice(){
+        LinkHub.asyncRx=rxChoice.async;
+        LinkHub.rxSlots=AsixRxDepth.clamp(rxChoice.depth);
+        LinkHub.rxRecover=rxChoice.async && rxChoice.recover;
+    }
     private String asixTrial(UsbDevice d,UsbDeviceConnection c,int active,String rev,StringBuilder out,CableRun run){
         return asixTrial(d,c,active,rev,out,run,null);
     }
@@ -1636,8 +1588,8 @@ public final class MainActivity extends Activity {
         if(!AsixPort.revision(rev))return "Это AX88179, не AX88179B. Драйвер для этой ревизии в сборке не включён.";
         if(active!=1)return "Нужна конфигурация USB 1.";
         if(run!=null && run.cancelled())return "Проверка остановлена.";
-        LinkHub.asyncRx=asyncRx;
-        out.append("Режим приёма · ").append(AsixPort.rxModeText(asyncRx)).append("\n");
+        applyRxChoice();
+        out.append("Режим приёма · ").append(rxChoice.label()).append("\n");
         if(task==Task.ASIX_CLAIM)return AsixPort.diagnose(c,d,experimental,AsixPort.Step.CLAIM,out);
         if(task==Task.ASIX_RECOVER)return AsixPort.diagnose(c,d,experimental,AsixPort.Step.RECOVER,out);
         AsixPort port=AsixPort.attach(c,d,experimental,false,out);
@@ -1674,6 +1626,7 @@ public final class MainActivity extends Activity {
             if(task==Task.USB_RATE)port.snapshotDuringTrial("во время нагрузочного испытания · начало");
             String result=port.run(test);
             if(task==Task.USB_RATE)port.snapshotDuringTrial("во время нагрузочного испытания · конец");
+
             if(run.marks!=null)out.append(run.marks.report());
             if(task==Task.USB_RATE)out.append(port.rateReport());
             return result;
