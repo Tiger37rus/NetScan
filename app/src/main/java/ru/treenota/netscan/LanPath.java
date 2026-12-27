@@ -55,7 +55,11 @@ final class LanPath {
         }
         return true;
     }
-    byte[] nextHop(byte[] dest){return onLink(dest)?dest:gateway;}
+    byte[] nextHop(byte[] dest){
+        if(onLink(dest))return dest;
+        if(gateway==null || (gateway[0]|gateway[1]|gateway[2]|gateway[3])==0)return null;
+        return gateway;
+    }
     void learn(byte[] ip,byte[] who,long now){
         if(ip==null || who==null || who.length!=6)return;
         for(int i=0;i<cached;i++)if(Arrays.equals(ips[i],ip)){System.arraycopy(who,0,macs[i],0,6);seen[i]=now;return;}
@@ -128,6 +132,7 @@ final class LanPath {
         if(total<20 || total>n || total>mtu){drop("длина IPv4");return null;}
         byte[] dest=Arrays.copyOfRange(ip,16,20);
         byte[] hop=nextHop(dest);
+        if(hop==null){drop("нет шлюза");return null;}
         byte[] who=cached(hop,now);
         if(who==null){drop("нет MAC");return null;}
         byte[] frame=new byte[Math.max(60,14+total)];

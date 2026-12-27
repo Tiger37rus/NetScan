@@ -368,6 +368,15 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode,resultCode,data);
         if(requestCode==Updates.SAVE) Updates.save(this,resultCode==RESULT_OK && data!=null ? data.getData() : null);
         if(requestCode==37){
+            if(staticVpn){
+                staticVpn=false;
+                if(resultCode==RESULT_OK)startStatic(true);
+                else{
+                    Toast.makeText(this,"Разрешение VPN не выдано. Приложения Android не получат этот адрес.",Toast.LENGTH_LONG).show();
+                    startStatic(false);
+                }
+                return;
+            }
             if(dhcpAsix || dhcpVpn){
                 if(resultCode==RESULT_OK)startDhcp(true);
                 else{
@@ -682,6 +691,7 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},38);
         Intent prepare=android.net.VpnService.prepare(this);
         if(prepare!=null)startActivityForResult(prepare,37);
+        else if(staticVpn)startStatic(true);
         else if(dhcpAsix || dhcpVpn)startDhcp(true);
         else startLink(true);
     }
@@ -737,7 +747,9 @@ public final class MainActivity extends Activity {
         if(state.kind==LinkState.Kind.PPPOE && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
             label(box,"Интернет Android не включён. Сеанс работает внутри NetScan.",14);
         if(state.kind==LinkState.Kind.STATIC && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
-            label(box,"Передача интернета Android для этого типа подключения будет отдельным этапом.",14);
+            label(box,"Статический адрес назначен. Передача приложениям Android не включена.",14);
+        if(state.kind==LinkState.Kind.STATIC && state.phase==LinkState.Phase.CONNECTED && state.androidPath && !state.internet)
+            label(box,"Локальный доступ может работать и без подтверждённого интернета.",14);
         if(state.kind==LinkState.Kind.DHCP && state.phase==LinkState.Phase.CONNECTED && !state.androidPath)
             label(box,"Аренда получена. Интернет Android не включён.",14);
         if(state.phase==LinkState.Phase.WAIT_LINK)
@@ -756,7 +768,44 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private boolean dhcpAsix,dhcpVpn,dhcpWantInternet;
+    private boolean dhcpAsix,dhcpVpn,dhcpWantInternet,staticVpn;
+    private StaticProfile staticProfile;
+    private void offerStatic(UsbDevice device,StaticProfile profile){
+        String rev=revs.get(device.getDeviceName());
+        boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
+        boolean system=monitor!=null && monitor.connected();
+        if(classic && system && !LinkHub.forceAutonomous){
+            new AlertDialog.Builder(this).setTitle("Штатное подключение")
+                .setMessage("Android уже обслуживает Ethernet. Автономный статический IP для этого адаптера доступен только через инженерный режим.")
+                .setPositiveButton("Понятно",null).show();
+            return;
+        }
+        if(classic && system){
+            new AlertDialog.Builder(this).setTitle("Принудительный автономный режим")
+                .setMessage("Штатный Ethernet будет временно отключён, пока NetScan держит адаптер. После отключения управление должно вернуться Android. Если сеть не появится, переподключите адаптер.")
+                .setNegativeButton("Отмена",null)
+                .setPositiveButton("Продолжить",(v,i)->askStaticVpn(device,profile)).show();
+            return;
+        }
+        askStaticVpn(device,profile);
+    }
+    private void askStaticVpn(UsbDevice device,StaticProfile profile){
+        linkDevice=device;
+        staticProfile=profile;
+        staticVpn=true;
+        new AlertDialog.Builder(this).setTitle("Статический IP")
+            .setMessage("NetScan назначит указанный адрес и может направить трафик приложений через USB. Android попросит разрешение VPN. Если шлюз не задан, будет доступна только локальная подсеть.")
+            .setPositiveButton("Подключить",(v,i)->prepareVpn())
+            .setNegativeButton("Отмена",(v,i)->staticVpn=false)
+            .setOnCancelListener(v->staticVpn=false).show();
+    }
+    private void startStatic(boolean internet){
+        UsbDevice device=linkDevice;
+        StaticProfile profile=staticProfile;
+        staticProfile=null;
+        dhcpWantInternet=internet;
+        if(profile!=null)startHold(device,CableRun.Mode.STATIC,profile,profile.name);
+    }
     private void connection(UsbDevice device){
         if(!CompatPolicy.longAllowed(compat(device,revs.get(device.getDeviceName())))){
             limited();
@@ -823,7 +872,7 @@ public final class MainActivity extends Activity {
             String[] fields=p.encoded.split(";",-1);
             resultRow(box,"IPv4",fields[0]);
             resultRow(box,"Маска",fields[1]);
-            resultRow(box,"Шлюз",fields[2]);
+            resultRow(box,"Шлюз",fields[2].isEmpty()?"не задан":fields[2]);
         }else if(activeRun!=null && activeRun.mode==CableRun.Mode.ONLINE){
             label(box,"PPPoE",22).setTypeface(Typeface.DEFAULT_BOLD);
         }else{
@@ -1296,7 +1345,7 @@ public final class MainActivity extends Activity {
             if(section==1){
                 if(UiPolicy.showLongConnect(compat)){
                     action(box,"DHCP автоматически",direct || classicOwn || (asixClassic && systemMode),v->connection(d));
-                    action(box,"Статический IP",direct,v->new ProfileDialog(this,p->startHold(d,CableRun.Mode.STATIC,p,p.name)).show());
+                    action(box,"Статический IP",direct || classicOwn || (asixClassic && systemMode),v->new ProfileDialog(this,p->offerStatic(d,p)).show());
                     action(box,"PPPoE",direct,v->openPppoe(d));
                     if(direct && key.equals(lastPppDevice))button(box,"Повторить подключение PPPoE",v->openPppoe(d));
                 }else if(direct){

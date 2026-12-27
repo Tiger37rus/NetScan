@@ -7,6 +7,9 @@ public class StaticProfileTest {
     @Test public void valid(){
         assertEquals("Дом",new StaticProfile(" Дом ",valid).name);
         assertEquals(valid+"1.1.1.1",new StaticProfile("a",valid+"1.1.1.1").encoded);
+        StaticProfile only=new StaticProfile("Камера","192.168.1.20;255.255.255.0;;;");
+        assertFalse(only.hasGateway());
+        assertEquals("",only.dnsText());
     }
     @Test public void malformed(){
         for(String bad:new String[]{valid.replace(".5;",".255;"),valid.replace(".5;",".1;"),

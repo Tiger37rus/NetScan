@@ -60,7 +60,11 @@ final class LinkState {
         if(rx>0 || tx>0)s.append("\nПринято · ").append(rx).append(" Б · передано · ").append(tx).append(" Б");
         if(phase==Phase.WAIT_LINK)s.append("\nОжидание линка. Интернет недоступен.");
         if(phase==Phase.RECOVERING)s.append("\nВосстановление подключения.");
-        s.append("\nИнтернет Android · ").append(internetReady()?"подтверждён":
+        if(kind==Kind.STATIC){
+            s.append("\nVPN/TUN · ").append(androidPath?"запущен":"не запущен");
+            s.append("\nИнтернет · ").append(internetReady()?"доступен":
+                androidPath && phase==Phase.CONNECTED?"недоступен или ещё не подтверждён":"не проверялся");
+        }else s.append("\nИнтернет Android · ").append(internetReady()?"подтверждён":
             androidPath && phase==Phase.CONNECTED?"сеанс есть, доступ ещё не подтверждён":"не включён");
         if(!error.isEmpty())s.append('\n').append(error);
         return s.toString();

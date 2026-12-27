@@ -147,12 +147,12 @@ public final class PppVpnService extends VpnService {
         boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),LinkHub.pendingRevision);
         CableRun.Mode mode=LinkHub.pendingMode==null?CableRun.Mode.ONLINE:LinkHub.pendingMode;
         boolean classicPath=classic && (!LinkHub.systemEthernet || LinkHub.forceAutonomous);
-        if(mode==CableRun.Mode.CONNECT && LinkHub.systemEthernet && !classicPath){
+        if((mode==CableRun.Mode.CONNECT || mode==CableRun.Mode.STATIC) && LinkHub.systemEthernet && !classicPath){
             fail("Штатный Ethernet не перехватывается.");
             return;
         }
-        if(classic && mode!=CableRun.Mode.CONNECT){
-            fail("Для AX88179 в этой сборке доступен DHCP. PPPoE этим путём не запускается.");
+        if(classic && mode!=CableRun.Mode.CONNECT && mode!=CableRun.Mode.STATIC){
+            fail("Для AX88179 в этой сборке доступны DHCP и статический IP. PPPoE этим путём не запускается.");
             return;
         }
         RtlEcm ecm=!asix && !classic?RtlEcm.open(usb,device):null;
@@ -170,7 +170,8 @@ public final class PppVpnService extends VpnService {
         boolean rtlInternet=ecm!=null && DhcpInternet.forward(device.getVendorId(),device.getProductId(),LinkHub.pendingInternet)
             && !LinkHub.systemEthernet;
         run.lan=(port!=null && mode==CableRun.Mode.CONNECT)
-            || (mode==CableRun.Mode.CONNECT && (rtlInternet || chip!=null));
+            || (mode==CableRun.Mode.CONNECT && (rtlInternet || chip!=null))
+            || (mode==CableRun.Mode.STATIC && (ecm!=null || chip!=null));
         run.session=LinkHub.nextSession();
         run.marks=new LinkMarks(System.nanoTime());
         run.marks.mark("Начало подключения");
@@ -197,9 +198,9 @@ public final class PppVpnService extends VpnService {
             EcmTrial.Input test=mode==CableRun.Mode.ONLINE
                 ?new PppoeDiscovery(source,sink,run,mac,System::nanoTime)
                 :mode==CableRun.Mode.STATIC && LinkHub.pendingStatic!=null
-                    ?LinkHub.pendingStatic.check(source,sink,run,mac)
+                    ?(run.lan?LinkHub.pendingStatic.connect(source,sink,run,mac):LinkHub.pendingStatic.check(source,sink,run,mac))
                     :new Dhcp(source,sink,run,mac,System::nanoTime);
-            if(mode==CableRun.Mode.ONLINE || (mode==CableRun.Mode.CONNECT && run.lan && LinkHub.pendingInternet))
+            if(mode==CableRun.Mode.ONLINE || ((mode==CableRun.Mode.CONNECT || mode==CableRun.Mode.STATIC) && run.lan && LinkHub.pendingInternet))
                 run.onOnline=()->bringUp(run);
             String result=chip!=null?chip.run(test):port!=null?port.run(test):EcmTrial.run(ecm.port(),new StringBuilder(),test);
             if(run.marks!=null)LinkHub.note(run.marks.report());
@@ -265,11 +266,13 @@ public final class PppVpnService extends VpnService {
             ip.local=parse(run.ipv4);
             ip.dns1=parse(run.dns.split(",")[0].trim());
             if(run.dns.contains(","))ip.dns2=parse(run.dns.split(",")[1].trim());
-            RoutePlan plan=run.lan?RoutePlan.dhcp(run.ipv4,cidr(run.mask),run.mru,ip.dns1.length==0?run.dns:Ipcp.ip(ip.dns1),Ipcp.ip(ip.dns2))
+            boolean localOnly=run.mode==CableRun.Mode.STATIC && (run.gateway==null || run.gateway.isEmpty());
+            RoutePlan plan=run.lan?RoutePlan.ipv4(run.ipv4,cidr(run.mask),run.mru,ip.dns1.length==0?run.dns:Ipcp.ip(ip.dns1),Ipcp.ip(ip.dns2),localOnly)
                 :RoutePlan.from(ip,run.mru);
             Builder builder=new Builder().setSession("NetScan").setMtu(plan.mtu)
-                .addAddress(plan.address,plan.prefix).addRoute("0.0.0.0",0).addRoute("::",0)
-                .setBlocking(false);
+                .addAddress(plan.address,plan.prefix).setBlocking(false);
+            if(localOnly)builder.addRoute(RoutePlan.network(plan.address,plan.prefix),plan.prefix);
+            else builder.addRoute("0.0.0.0",0).addRoute("::",0);
             if(Ipcp.valid(parse(plan.dns1)))builder.addDnsServer(plan.dns1);
             if(Ipcp.valid(parse(plan.dns2)))builder.addDnsServer(plan.dns2);
             tun=builder.establish();
@@ -307,6 +310,13 @@ public final class PppVpnService extends VpnService {
         }
     }
     private void confirm(CableRun run){
+        boolean localOnly=run.mode==CableRun.Mode.STATIC && (run.gateway==null || run.gateway.isEmpty());
+        if(localOnly){
+            internet=false;
+            if(!stopping)LinkHub.set(connected(run,forwarding,false,"Интернет не проверялся. Шлюз не задан."));
+            LinkHub.note("Статический IP · локальная подсеть · интернет не проверялся");
+            return;
+        }
         boolean ok=false;
         ConnectivityManager cm=getSystemService(ConnectivityManager.class);
         if(cm!=null){

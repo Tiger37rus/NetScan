@@ -18,7 +18,7 @@ final class PhyWatch {
         run.link=next;
         LinkHub.note("Линк · "+next);
         if(LinkSight.physicalDown(next) && !LinkSight.physicalDown(previous))
-            LinkHub.note("Ожидание линка. DHCP-сессия сохраняется.");
+            LinkHub.note("Ожидание линка. Сессия сохраняется.");
         if(LinkSight.physicalUp(next) && LinkSight.physicalDown(previous))
             LinkHub.note("Восстановление подключения.");
         return next;
