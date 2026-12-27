@@ -1,0 +1,19 @@
+NetScan includes a software audio decoder built from the official
+AndroidX Media3 FFmpeg module and FFmpeg 6.0.
+
+Enabled FFmpeg audio decoders: mp3, aac, ac3, eac3.
+The mp3 decoder covers MPEG Audio layers I, II and III.
+No FFmpeg video decoder, encoder, muxer, demuxer, filter or network
+component is included.
+
+AndroidX Media3 module sources:
+https://github.com/androidx/media/tree/1.4.1/libraries/decoder_ffmpeg
+Media3 is licensed under Apache License 2.0.
+
+FFmpeg sources:
+https://github.com/FFmpeg/FFmpeg/tree/release/6.0
+FFmpeg is licensed under GNU LGPL 2.1 or later.
+License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+The native library is replaceable. Rebuild notes are in
+tools/BUILD_FFMPEG.md.
