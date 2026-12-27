@@ -42,6 +42,8 @@ final class CableRun {
     volatile boolean iptvLive,iptvWantFilter;
     volatile String iptvReport="";
     IptvAttach iptvAttach;
+    volatile IptvScanJob iptvScan;
+    IptvScanAttach iptvScanAttach;
     final IptvPipe iptvPipe=new IptvPipe();
     final IptvPlay iptvPlay=new IptvPlay();
     private volatile Probe probe=Probe.NONE;

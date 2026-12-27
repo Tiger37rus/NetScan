@@ -91,6 +91,7 @@ final class LanSession {
                 if(run.cancelled() || LinkHub.haltIo)break;
                 pump(path,now);
                 IptvAttach.pump(run,output,client,ack.address,clock);
+                IptvScanAttach.pump(run,output,client,ack.address,clock);
                 if(run.cancelled() || LinkHub.haltIo)break;
                 int wait=run.tunnel!=null && run.tunnel.ready()?40:200;
                 int n=input.read(buffer,wait);
@@ -138,6 +139,7 @@ final class LanSession {
             probes="Сеанс DHCP прерван при обмене по USB.";
         }finally{
             IptvAttach.halt(run);
+            IptvScanAttach.halt(run);
             run.waitLink=false;run.recovering=false;
             if(release && !LinkHub.haltIo)release(Dhcp.message(request,ack,true),path);
             else if(release)LinkHub.note("DHCPRELEASE пропущен при остановке.");
@@ -159,6 +161,7 @@ final class LanSession {
             if(run.tunnel!=null && run.tunnel.ready() && !run.waitLink){run.tunnel.write(ip,ip.length);path.delivered();}
         }
         IptvAttach.frame(run,buffer,n,now);
+        IptvScanAttach.frame(run,buffer,n,now);
         if(pendingRenew!=null){
             Dhcp.Reply reply=Dhcp.parse(buffer,n,pendingRenew);
             if(reply!=null && reply.direct && reply.type==6)renewStop=run.recovering?REBIND:"Продление отклонено (DHCPNAK).";
