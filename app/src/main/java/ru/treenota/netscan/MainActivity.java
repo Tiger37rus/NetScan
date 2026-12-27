@@ -296,12 +296,19 @@ public final class MainActivity extends Activity {
         }
         viewport=new FrameLayout(this);
         viewport.addView(shell,new FrameLayout.LayoutParams(-1,-1));
-        setContentView(viewport);
-        shell.setOnApplyWindowInsetsListener((v,i) -> {
-            v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),
-                    i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
-            return i;
+        viewport.setBackgroundColor(background);
+        if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+        viewport.setOnApplyWindowInsetsListener((v,insets)->{
+            windowInsets=insets;
+            applyWindowSpacing();
+            return insets;
         });
+        viewport.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l==or-ol && b-t==ob-ot)return;
+            applyWindowSpacing();
+            refreshWindowSpacing();
+        });
+        setContentView(viewport);
         heading=label(root,"NetScan",23);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         heading.setCompoundDrawablePadding(dp(10));
@@ -492,6 +499,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        refreshWindowSpacing();
         log("Экран снова открыт · "+SystemClock.elapsedRealtime()+" мс");
         ApkCleanup.afterStart(this,BuildConfig.VERSION_CODE);
         LinkHub.listen(linkListener);
@@ -1526,16 +1534,58 @@ public final class MainActivity extends Activity {
         });
         stage.setOnTouchListener((v,e)->gestures.onTouchEvent(e));
     }
+    private WindowInsets windowInsets;
+    private int savedBarsBehavior;
+    private boolean controllerUsed;
+    private void applyWindowSpacing(){
+        WindowInsets i=windowInsets;
+        if(iptvFull || i==null)return;
+        int left,top,right,bottom,sl=0,st=0,sr=0,sb=0;
+        if(Build.VERSION.SDK_INT>=30){
+            android.graphics.Insets bars=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());
+            left=bars.left;top=bars.top;right=bars.right;bottom=bars.bottom;
+            android.graphics.Insets safe=i.getInsets(WindowInsets.Type.displayCutout());
+            sl=safe.left;st=safe.top;sr=safe.right;sb=safe.bottom;
+        }else{
+            left=i.getSystemWindowInsetLeft();top=i.getSystemWindowInsetTop();
+            right=i.getSystemWindowInsetRight();bottom=i.getSystemWindowInsetBottom();
+            if(Build.VERSION.SDK_INT>=28 && i.getDisplayCutout()!=null){
+                DisplayCutout cut=i.getDisplayCutout();
+                sl=cut.getSafeInsetLeft();st=cut.getSafeInsetTop();
+                sr=cut.getSafeInsetRight();sb=cut.getSafeInsetBottom();
+            }
+        }
+        boolean phone=getResources().getConfiguration().smallestScreenWidthDp<600 && !isInMultiWindowMode();
+        int[] pad=WindowSpacing.resolve(viewport.getWidth(),viewport.getHeight(),phone,
+                left,top,right,bottom,sl,st,sr,sb);
+        shell.setPadding(pad[0],pad[1],pad[2],pad[3]);
+    }
+    private void refreshWindowSpacing(){
+        if(viewport==null)return;
+        viewport.postOnAnimation(()->{
+            if(iptvFull || !viewport.isAttachedToWindow())return;
+            viewport.requestApplyInsets();
+            applyWindowSpacing();
+        });
+    }
     private void enterFull(){
         if(iptvFull)return;
         savedOrientation=getRequestedOrientation();
         savedUi=getWindow().getDecorView().getSystemUiVisibility();
         iptvFull=true;
         shell.setVisibility(View.GONE);
-        getWindow().getDecorView().setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN
-            |View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        controllerUsed=Build.VERSION.SDK_INT>=30 && getWindow().getInsetsController()!=null;
+        if(Build.VERSION.SDK_INT>=30 && controllerUsed){
+            WindowInsetsController controller=getWindow().getInsetsController();
+            savedBarsBehavior=controller.getSystemBarsBehavior();
+            controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsets.Type.systemBars());
+        }else{
+            getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN
+                |View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         scan();
     }
@@ -1543,16 +1593,24 @@ public final class MainActivity extends Activity {
         if(!iptvFull)return;
         iptvFull=false;
         if(cinema!=null){viewport.removeView(cinema);cinema=null;}
+        if(Build.VERSION.SDK_INT>=30 && controllerUsed && getWindow().getInsetsController()!=null){
+            WindowInsetsController controller=getWindow().getInsetsController();
+            controller.setSystemBarsBehavior(savedBarsBehavior);
+            controller.show(WindowInsets.Type.systemBars());
+        }else getWindow().getDecorView().setSystemUiVisibility(savedUi);
+        windowInsets=null;
+        shell.setPadding(0,0,0,0);
         shell.setVisibility(View.VISIBLE);
-        getWindow().getDecorView().setSystemUiVisibility(savedUi);
         setRequestedOrientation(savedOrientation);
-        shell.requestApplyInsets();
+        viewport.requestApplyInsets();
+        refreshWindowSpacing();
         scan();
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration config){
         super.onConfigurationChanged(config);
+        if(viewport==null)return;
         viewport.requestLayout();
-        shell.requestApplyInsets();
+        refreshWindowSpacing();
     }
     private void compact(LinearLayout row,Shape shape,View.OnClickListener click){
         ImageButton b=control(row,shape,"",click);
