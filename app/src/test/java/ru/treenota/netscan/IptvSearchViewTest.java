@@ -65,4 +65,24 @@ public class IptvSearchViewTest {
         empty.finish(3_000,IptvDiscover.empty());
         assertTrue(empty.report(9_000).contains(IptvDiscover.empty()));
     }
+
+    @Test public void selectedSearchModeStaysInSyncWithHighlight(){
+        assertTrue(IptvSearchView.autoSelected(false));
+        assertFalse(IptvSearchView.manualSelected(false));
+        assertEquals("✓  Автоматический поиск",IptvSearchView.modeCaption("Автоматический поиск",true));
+        assertEquals("Ручной поиск",IptvSearchView.modeCaption("Ручной поиск",false));
+        assertFalse(IptvSearchView.autoSelected(true));
+        assertTrue(IptvSearchView.manualSelected(true));
+        assertEquals("Автоматический поиск",IptvSearchView.modeCaption("Автоматический поиск",false));
+        assertEquals("✓  Ручной поиск",IptvSearchView.modeCaption("Ручной поиск",true));
+        assertTrue(IptvSearchView.autoSelected(false));
+        assertFalse(IptvSearchView.manualSelected(false));
+    }
+
+    @Test public void iptvSettingsOpenSearchOrExistingNetworkChoice(){
+        String[] items=IptvSearchView.settingsItems();
+        assertEquals(2,items.length);
+        assertEquals("Поиск каналов",items[0]);
+        assertEquals("IP-конфигурация IPTV",items[1]);
+    }
 }

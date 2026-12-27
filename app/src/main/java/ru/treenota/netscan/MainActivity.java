@@ -1470,7 +1470,7 @@ public final class MainActivity extends Activity {
         TextView name=label(top,"IPTV",20);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        control(top,Shape.SETTINGS,"Сеть IPTV",v->pickIptvNet());
+        control(top,Shape.SETTINGS,"Настройки IPTV",v->iptvSettings());
         FrameLayout stage=new FrameLayout(this);
         devices.addView(stage,new LinearLayout.LayoutParams(-1,dp(190)));
         stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -1484,7 +1484,6 @@ public final class MainActivity extends Activity {
         else label(devices,"Канал не выбран",16);
         iptvStateView=label(devices,iptvHeadline(),14);
         button(devices,"Подробная диагностика",v->{iptvDiag=true;scan();});
-        button(devices,"Поиск каналов",v->{iptvScanOpen=true;scan();});
         if(iptvLiveNow() && liveWait())
             button(devices,"Продолжить ожидание",v->{if(LinkHub.run!=null)LinkHub.run.iptvContinue=true;if(activeRun!=null)activeRun.iptvContinue=true;});
         LinearLayout head=new LinearLayout(this);
@@ -1688,8 +1687,12 @@ public final class MainActivity extends Activity {
         TextView name=label(top,"Поиск каналов",20);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        button(devices,"Автоматический поиск",v->{if(!iptvScanRunning()){iptvScanManual=false;scan();}});
-        button(devices,"Ручной поиск",v->{if(!iptvScanRunning()){iptvScanManual=true;scan();}});
+        modeButton(devices,"Автоматический поиск",IptvSearchView.autoSelected(iptvScanManual),v->{
+            if(!iptvScanRunning()){iptvScanManual=false;scan();}
+        });
+        modeButton(devices,"Ручной поиск",IptvSearchView.manualSelected(iptvScanManual),v->{
+            if(!iptvScanRunning()){iptvScanManual=true;scan();}
+        });
         if(iptvScanManual)fillManualScan();
         else fillAutoScan();
     }
@@ -2430,6 +2433,22 @@ public final class MainActivity extends Activity {
     private String iptvNetLabel(){
         String saved=getSharedPreferences(IptvLibrary.PREFS,0).getString("net","dhcp");
         return "dhcp".equals(saved)?"Сеть · автоматический DHCP":"Сеть · "+saved;
+    }
+    private void iptvSettings(){
+        dialog().setTitle("Настройки IPTV").setItems(IptvSearchView.settingsItems(),(d,i)->{
+            if(i==0){iptvScanOpen=true;scan();}
+            else pickIptvNet();
+        }).show();
+    }
+    private Button modeButton(LinearLayout parent,String title,boolean selected,View.OnClickListener click){
+        Button b=button(parent,IptvSearchView.modeCaption(title,selected),click);
+        if(selected){
+            b.setTextColor(Color.WHITE);
+            b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x44ffffff),
+                panel(0xff1666c5,13),null));
+        }
+        return b;
     }
     private void pickIptvNet(){
         android.content.SharedPreferences store=getSharedPreferences("ipv4_profiles",0);

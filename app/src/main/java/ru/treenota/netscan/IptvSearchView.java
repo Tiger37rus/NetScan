@@ -57,4 +57,14 @@ final class IptvSearchView {
     static String groupsCaption(boolean open,int count){
         return (open?"Скрыть":"Показать")+" неподтверждённые multicast-группы ("+count+")";
     }
+    static final String SETTINGS_SEARCH="Поиск каналов";
+    static final String SETTINGS_NET="IP-конфигурация IPTV";
+    static String[] settingsItems(){
+        return new String[]{SETTINGS_SEARCH,SETTINGS_NET};
+    }
+    static boolean autoSelected(boolean manual){return !manual;}
+    static boolean manualSelected(boolean manual){return manual;}
+    static String modeCaption(String title,boolean selected){
+        return selected?"✓  "+title:title;
+    }
 }
