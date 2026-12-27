@@ -16,6 +16,13 @@ final class OperatorBook {
         if(!line.startsWith("Возможно, ")||end<="Возможно, ".length())return null;
         return brands.get(line.substring("Возможно, ".length(),end));
     }
+    String brandOfTitle(String title){
+        if(title==null || title.isEmpty())return null;
+        String brand=brands.get(title);
+        if(brand!=null)return brand;
+        int split=title.indexOf(" · ");
+        return split>0?title.substring(0,split):title;
+    }
     static String initials(String brand){
         String[] parts=brand.trim().split("\\s+");
         String first=parts[0];

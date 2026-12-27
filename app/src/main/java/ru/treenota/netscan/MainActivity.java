@@ -1098,9 +1098,11 @@ public final class MainActivity extends Activity {
                 details.add(item);
         }
         if(title!=null){
-            TextView name=label(box,title,20);
-            name.setTypeface(Typeface.DEFAULT_BOLD);
-            if(confidence!=null)label(box,confidence.substring(0,1).toUpperCase()+confidence.substring(1)+" уверенность",14).setTextColor(accent);
+            if(!OperatorBadge.renderIdentified(box,title,confidence,dark)){
+                TextView name=label(box,title,20);
+                name.setTypeface(Typeface.DEFAULT_BOLD);
+                if(confidence!=null)label(box,confidence.substring(0,1).toUpperCase()+confidence.substring(1)+" уверенность",14).setTextColor(accent);
+            }
             if(reason!=null)label(box,reason,13);
         }
         if(dhcpCount>0 || info.contains("DHCP ·")){
@@ -1143,13 +1145,19 @@ public final class MainActivity extends Activity {
             return;
         }
         if (usb == null) { label(devices,"USB Host недоступен",16); return; }
-        if (LinkHub.keepsActivity()) {
+        if (section==1 && LinkHub.keepsActivity()) {
             showLink();
             return;
         }
-        if (LinkHub.snapshot().phase==LinkState.Phase.ERROR
-                || LinkHub.snapshot().phase==LinkState.Phase.LINK_LOST) {
+        if (section==1 && (LinkHub.snapshot().phase==LinkState.Phase.ERROR
+                || LinkHub.snapshot().phase==LinkState.Phase.LINK_LOST)) {
             showLink();
+        }
+        if(section==2){
+            LinearLayout empty=card(devices,surface);
+            label(empty,"Пользовательские проверки появятся здесь позже.",14);
+            for(UsbDevice d:usb.getDeviceList().values())showResult(empty,d.getDeviceName());
+            return;
         }
         if (busy || pending != null) {
             if(pending!=null || engineerOpen || section==originSection){
@@ -1166,8 +1174,10 @@ public final class MainActivity extends Activity {
 
             String key=d.getDeviceName();
             if (name == null) {
-                label(box,"Неизвестное USB-устройство",17);
-                label(box,id(d)+"  ·  Пока не поддерживается",14);
+                if(section==0){
+                    label(box,"Неизвестное USB-устройство",17);
+                    label(box,id(d)+"  ·  Пока не поддерживается",14);
+                }
                 continue;
             }
             boolean granted=usb.hasPermission(d);
@@ -1182,7 +1192,7 @@ public final class MainActivity extends Activity {
             if("0200".equals(revs.get(key)))name="ASIX AX88179B";
             else if("0100".equals(revs.get(key)))name="ASIX AX88179";
             String mac=macs.get(key);
-            if(mac!=null)label(box,"MAC адаптера · "+mac,14);
+            if(section==0 && mac!=null)label(box,"MAC адаптера · "+mac,14);
             if(granted && section==0){
                 LinearLayout hero=card(box,0xff123752);
                 ((LinearLayout.LayoutParams)hero.getLayoutParams()).topMargin=dp(4);
@@ -1204,18 +1214,18 @@ public final class MainActivity extends Activity {
                 mode.setTextColor(0xffc8ebf5);
                 indicators.put(key,new TextView[]{speed,mode,lamp});
                 showLink(key);
-            }else label(box,name.replace(" (образец B)",""),20);
+            }else if(section==0)label(box,name.replace(" (образец B)",""),20);
             if(!granted)primary(box,"Разрешить доступ по USB",v->request(d));
             boolean system=monitor!=null && monitor.connected();
             String reason=!granted?AdapterSight.text(AdapterSight.State.NEED_PERMISSION):nativeMode?
                 (system?"Сетью управляет Android. Параметры доступны в разделе «Сеть».":"Системный Ethernet Android отсутствует."):
                 "Для прямого доступа нужен совместимый режим адаптера.";
-            if(granted)label(box,"Режим · "+CompatPolicy.title(compat),14);
-            if(granted && diagnostic){
+            if(section==0 && granted)label(box,"Режим · "+CompatPolicy.title(compat),14);
+            if(section==0 && granted && diagnostic){
                 label(box,"Диагностический режим",15).setTextColor(accent);
                 label(box,"Ограниченная совместимость с устройством",13);
             }
-            if(granted && !LinkSight.physicalUp(links.get(key)) && LinkSight.physicalDown(links.get(key)))
+            if(section==0 && granted && !LinkSight.physicalUp(links.get(key)) && LinkSight.physicalDown(links.get(key)))
                 label(box,AdapterSight.text(AdapterSight.State.NO_LINK),13);
             if(section==0){
                 if(!direct)label(box,reason,14);
@@ -1229,7 +1239,6 @@ public final class MainActivity extends Activity {
                 continue;
             }
             if(section==1){
-                if(!direct)label(box,system?"Ethernet подключён через Android. Прямые проверки требуют совместимого режима USB.":reason,14);
                 if(UiPolicy.showLongConnect(compat)){
                     action(box,"DHCP автоматически",direct,v->connection(d));
                     action(box,"Статический IP",direct,v->new ProfileDialog(this,p->startHold(d,CableRun.Mode.STATIC,p,p.name)).show());
@@ -1240,16 +1249,17 @@ public final class MainActivity extends Activity {
                     label(box,"Проверка подключения к линии",13);
                 }
                 showResult(box,key);
-                continue;
             }
-            label(box,"Пользовательские проверки появятся здесь позже.",14);
-            showResult(box,key);
         }
         if (devices.getChildCount()==0) {
             LinearLayout empty=card(devices,surface);
+            if(section==1){
+                label(empty,"Подключите адаптер, чтобы выбрать способ подключения.",15);
+                return;
+            }
             if(monitor!=null && monitor.connected()){
                 label(empty,"Ethernet подключён",21);
-                if(section!=1)primary(empty,"Параметры сети",v->select(1));
+                primary(empty,"Параметры сети",v->select(1));
                 return;
             }
             label(empty,usbGone?AdapterSight.text(AdapterSight.State.USB_UNAVAILABLE):AdapterSight.text(AdapterSight.State.USB_ABSENT),21);

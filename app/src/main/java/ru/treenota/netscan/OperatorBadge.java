@@ -6,6 +6,13 @@ import android.view.Gravity;
 import android.widget.*;
 
 final class OperatorBadge {
+    static boolean identified(String title){
+        return title!=null && title.contains(" · ")
+            && !"Оператор не определён".equals(title)
+            && !"Несколько возможных операторов".equals(title)
+            && !"Локальная сеть".equals(title);
+    }
+
     static boolean render(LinearLayout parent,String line,boolean dark,boolean system){
         OperatorBook book=OperatorBook.current;
         String brand=book.brand(line);
@@ -15,6 +22,23 @@ final class OperatorBadge {
         boolean ac=line.endsWith("AC-Name");
         String detail=ac?"PPPoE · AC-Name · Средняя уверенность":
                 (system?"IP Android":"DHCP")+" · "+line.substring(split+6).replace("подсети ","подсеть ")+" · Низкая уверенность";
+        paint(parent,brand,name,detail,dark);
+        return true;
+    }
+
+    static boolean renderIdentified(LinearLayout parent,String title,String confidence,boolean dark){
+        if(!identified(title))return false;
+        OperatorBook book=OperatorBook.current;
+        String brand=book.brandOfTitle(title);
+        if(brand==null || brand.isEmpty())brand=title;
+        String detail=confidence==null || confidence.isEmpty()?"":
+            confidence.substring(0,1).toUpperCase()+confidence.substring(1)+" уверенность";
+        paint(parent,brand,title,detail,dark);
+        return true;
+    }
+
+    private static void paint(LinearLayout parent,String brand,String name,String detail,boolean dark){
+        OperatorBook book=OperatorBook.current;
         Context ctx=parent.getContext();
         float density=ctx.getResources().getDisplayMetrics().density;
         int gap=Math.round(12*density),size=Math.round(48*density);
@@ -56,6 +80,5 @@ final class OperatorBadge {
         text.addView(source);
         row.addView(text,new LinearLayout.LayoutParams(0,-2,1));
         parent.addView(row,new LinearLayout.LayoutParams(-1,-2));
-        return true;
     }
 }

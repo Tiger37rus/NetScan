@@ -29,5 +29,11 @@ public class UiPolicyTest {
         assertFalse(CompatPolicy.longAllowed(CompatPolicy.Mode.DIAGNOSTIC));
         assertTrue(CompatPolicy.allowed(CompatPolicy.Mode.DIAGNOSTIC,"AUTH"));
         assertFalse(CompatPolicy.allowed(CompatPolicy.Mode.DIAGNOSTIC,"USB_RATE"));
+        assertTrue(UiPolicy.adapterCardOn(0));
+        assertFalse(UiPolicy.adapterCardOn(1));
+        assertFalse(UiPolicy.adapterCardOn(2));
+        assertFalse(UiPolicy.adapterCardOn(3));
+        assertTrue(UiPolicy.connectionStateOn(1));
+        assertFalse(UiPolicy.connectionStateOn(0));
     }
 }

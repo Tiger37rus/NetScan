@@ -23,4 +23,6 @@ final class UiPolicy {
     static boolean engineerHiddenByDefault(){return true;}
     static boolean engineerAutoStartsTests(){return false;}
     static boolean engineerLiftsCompatLimits(){return false;}
+    static boolean adapterCardOn(int section){return section==0;}
+    static boolean connectionStateOn(int section){return section==1;}
 }
