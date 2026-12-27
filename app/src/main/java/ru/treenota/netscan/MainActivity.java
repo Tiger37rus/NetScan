@@ -980,6 +980,9 @@ public final class MainActivity extends Activity {
     private String iptvScanStart="239.1.1.1",iptvScanEnd="239.1.1.254",iptvScanPort="1234",iptvScanWait="200";
     private int iptvScanShown,iptvAutoShown,iptvSearchSeq;
     private boolean iptvSearchSettled,iptvGroupsOpen;
+    private final IptvDialogNav iptvDialogs=new IptvDialogNav();
+    private AlertDialog iptvSettingsDialog,iptvNetDialog;
+    private boolean iptvNetBack;
     private void offerStatic(UsbDevice device,StaticProfile profile){
         String rev=revs.get(device.getDeviceName());
         boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
@@ -2435,10 +2438,25 @@ public final class MainActivity extends Activity {
         return "dhcp".equals(saved)?"Сеть · автоматический DHCP":"Сеть · "+saved;
     }
     private void iptvSettings(){
-        dialog().setTitle("Настройки IPTV").setItems(IptvSearchView.settingsItems(),(d,i)->{
-            if(i==0){iptvScanOpen=true;scan();}
-            else pickIptvNet();
-        }).show();
+        if(iptvSettingsDialog!=null && iptvSettingsDialog.isShowing())return;
+        if(iptvDialogs.current()==IptvDialogNav.Screen.NET)return;
+        if(iptvDialogs.current()==IptvDialogNav.Screen.NONE && !iptvDialogs.openSettings())return;
+        LinearLayout body=iptvSheet("Настройки IPTV",false,null);
+        body.addView(iptvMenuRow(Shape.SCAN,IptvSearchView.SETTINGS_SEARCH,v->{
+            closeIptvDialogs();
+            iptvScanOpen=true;
+            scan();
+        }));
+        body.addView(iptvMenuRow(Shape.SERVER,IptvSearchView.SETTINGS_NET,v->{
+            closeIptvDialogs();
+            pickIptvNet();
+        }));
+        iptvSettingsDialog=dialog().setView(body).create();
+        iptvSettingsDialog.setOnDismissListener(d->{
+            if(iptvDialogs.current()==IptvDialogNav.Screen.SETTINGS)iptvDialogs.close();
+            iptvSettingsDialog=null;
+        });
+        iptvSettingsDialog.show();
     }
     private Button modeButton(LinearLayout parent,String title,boolean selected,View.OnClickListener click){
         Button b=button(parent,IptvSearchView.modeCaption(title,selected),click);
@@ -2451,14 +2469,104 @@ public final class MainActivity extends Activity {
         return b;
     }
     private void pickIptvNet(){
+        if(iptvNetDialog!=null && iptvNetDialog.isShowing())return;
+        if(iptvDialogs.current()!=IptvDialogNav.Screen.NET && !iptvDialogs.openNet())return;
         android.content.SharedPreferences store=getSharedPreferences("ipv4_profiles",0);
         java.util.ArrayList<String> names=new java.util.ArrayList<>(store.getAll().keySet());
         java.util.Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
         names.add(0,"Автоматический DHCP");
-        dialog().setTitle("IP-конфигурация IPTV").setItems(names.toArray(new String[0]),(d,i)->{
-            getSharedPreferences(IptvLibrary.PREFS,0).edit().putString("net",i==0?"dhcp":names.get(i)).apply();
-            scan();
-        }).show();
+        LinearLayout body=iptvSheet("IP-конфигурация IPTV",true,v->backFromIptvNet());
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout list=new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        for(int i=0;i<names.size();i++){
+            final int index=i;
+            final String name=names.get(i);
+            list.addView(iptvMenuRow(i==0?Shape.SERVER:Shape.SETTINGS,name,v->{
+                getSharedPreferences(IptvLibrary.PREFS,0).edit().putString("net",index==0?"dhcp":name).apply();
+                closeIptvDialogs();
+                scan();
+            }));
+        }
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+        iptvNetBack=false;
+        iptvNetDialog=dialog().setView(body).create();
+        iptvNetDialog.setOnCancelListener(d->iptvNetBack=true);
+        iptvNetDialog.setOnDismissListener(d->{
+            iptvNetDialog=null;
+            if(iptvNetBack && iptvDialogs.backFromNet()){
+                iptvNetBack=false;
+                iptvSettings();
+            }else if(iptvDialogs.current()==IptvDialogNav.Screen.NET)iptvDialogs.close();
+        });
+        iptvNetDialog.show();
+    }
+    private void backFromIptvNet(){
+        iptvNetBack=true;
+        if(iptvNetDialog!=null)iptvNetDialog.cancel();
+        else if(iptvDialogs.backFromNet())iptvSettings();
+    }
+    private void closeIptvDialogs(){
+        iptvNetBack=false;
+        iptvDialogs.close();
+        if(iptvNetDialog!=null){iptvNetDialog.dismiss();iptvNetDialog=null;}
+        if(iptvSettingsDialog!=null){iptvSettingsDialog.dismiss();iptvSettingsDialog=null;}
+    }
+    private LinearLayout iptvSheet(String title,boolean back,View.OnClickListener onBack){
+        LinearLayout body=new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(8),dp(8),dp(8),dp(12));
+        LinearLayout head=new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(8),dp(4),dp(8),dp(8));
+        if(back){
+            ImageButton arrow=new ImageButton(this);
+            arrow.setImageDrawable(glyph(Shape.BACK,accent,22));
+            arrow.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33478cf0),null,panel(Color.TRANSPARENT,24)));
+            arrow.setContentDescription("Назад");
+            arrow.setOnClickListener(onBack);
+            head.addView(arrow,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        }
+        TextView name=label(head,title,20);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setTextColor(ink);
+        name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        body.addView(head);
+        View line=new View(this);
+        line.setBackgroundColor(dark?0xff48607c:0xffafc0d4);
+        LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,Math.max(1,dp(1)));
+        rule.leftMargin=dp(8);rule.rightMargin=dp(8);rule.bottomMargin=dp(12);
+        body.addView(line,rule);
+        return body;
+    }
+    private LinearLayout iptvMenuRow(Shape shape,String title,View.OnClickListener click){
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12),dp(10),dp(12),dp(10));
+        row.setMinimumHeight(dp(48));
+        row.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x22478cf0),
+            panel(dark?0xff203248:0xfff3f7fc,12),null));
+        ImageView mark=new ImageView(this);
+        mark.setImageDrawable(glyph(shape,accent,20));
+        row.addView(mark,new LinearLayout.LayoutParams(dp(24),dp(24)));
+        TextView text=label(row,title,16);
+        text.setTextColor(ink);
+        LinearLayout.LayoutParams grow=new LinearLayout.LayoutParams(0,-2,1);
+        grow.leftMargin=dp(12);
+        text.setLayoutParams(grow);
+        ImageView next=new ImageView(this);
+        next.setImageDrawable(icon(5,accent,16));
+        row.addView(next,new LinearLayout.LayoutParams(dp(16),dp(16)));
+        row.setOnClickListener(click);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.topMargin=dp(6);
+        lp.leftMargin=dp(8);
+        lp.rightMargin=dp(8);
+        row.setLayoutParams(lp);
+        return row;
     }
     private StaticProfile iptvProfile(){
         String saved=getSharedPreferences(IptvLibrary.PREFS,0).getString("net","dhcp");
