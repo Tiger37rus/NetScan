@@ -25,6 +25,7 @@ final class IptvAutoJob {
     synchronized void addStream(IptvAutoHit hit){
         if(hit==null)return;
         for(IptvAutoHit old:streams)if(old.key().equals(hit.key()))return;
+        for(IptvAutoService service:services)suggest(hit,service);
         streams.add(hit);
     }
     synchronized void addGroup(IptvAutoHint hint){
@@ -37,7 +38,13 @@ final class IptvAutoJob {
         for(IptvAutoService old:services)
             if(old.origin.equals(service.origin) && old.url.equals(service.url) && old.name.equals(service.name)
                 && old.group.equals(service.group) && old.port==service.port)return;
+        for(IptvAutoHit hit:streams)suggest(hit,service);
         services.add(service);
+    }
+    private static void suggest(IptvAutoHit hit,IptvAutoService service){
+        if(hit.name.isEmpty() && !service.playlist && hit.group.equals(service.group)
+            && hit.port==service.port && !service.name.equals(hit.key()) && !service.name.equals("-"))
+            hit.name=IptvServiceNames.clean(service.name);
     }
     synchronized List<IptvAutoHit> streams(){return new ArrayList<>(streams);}
     synchronized List<IptvAutoHint> groups(){return new ArrayList<>(groups);}

@@ -48,8 +48,7 @@ final class IptvScan {
         for(IptvScanHit hit:hits){
             if(hit==null || !hit.mpeg)continue;
             if(list.find(hit.key())!=null)continue;
-            list.channels.add(new IptvChannel(hit.group+":"+hit.port,hit.group,hit.port,
-                hit.rtp?IptvChannel.Kind.RTP:IptvChannel.Kind.UDP,"","Найден поиском"));
+            list.channels.add(hit.channel());
             added++;
         }
         return added;
@@ -92,7 +91,7 @@ final class IptvScan {
             if(firstNs>0 && lastNs>firstNs)bps=(int)(bytes*8_000_000_000L/(lastNs-firstNs));
             boolean mpeg=mpegPackets>0;
             String format=mpeg?(rtp?"RTP MPEG-TS":"MPEG-TS"):"UDP, формат не распознан";
-            return new IptvScanHit(group,port,mpeg,rtp,format,bps,packets,service.access());
+            return new IptvScanHit(group,port,mpeg,rtp,format,bps,packets,service.access(),service.name());
         }
         String miss(){return NONE;}
     }

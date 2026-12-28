@@ -1786,22 +1786,26 @@ public final class MainActivity extends Activity {
         else if(access==IptvServiceInfo.Access.CLEAR)status.setTextColor(dark?0xff70f1ce:0xff007460);
         else status.setTextColor(dark?0xffafc3d9:0xff4a6078);
     }
+    private void resultTitle(LinearLayout box,IptvScanHit hit){
+        String title=hit.title(book());
+        label(box,title,16).setTypeface(Typeface.DEFAULT_BOLD);
+        if(!title.equals(hit.key()))label(box,hit.key(),13).setTextColor(dark?0xffafc3d9:0xff4a6078);
+    }
     private void autoHitRow(IptvAutoHit hit){
         LinearLayout box=card(devices,surface);
-        label(box,IptvSearchView.streamTitle(hit),16).setTypeface(Typeface.DEFAULT_BOLD);
-        if(hit.name!=null && !hit.name.trim().isEmpty())
-            label(box,IptvSearchView.streamAddress(hit),13);
+        IptvScanHit result=hit.scanHit();
+        resultTitle(box,result);
         String rate=hit.bps>0?(hit.bps>=1_000_000?String.format(java.util.Locale.US,"%.1f Мбит/с",hit.bps/1_000_000f):(hit.bps/1000)+" кбит/с"):"битрейт ещё не измерен";
         label(box,hit.format+" · "+rate+(hit.sourceIp.isEmpty()?"":" · "+hit.sourceIp)+" · "+hit.origin,13);
         if(hit.mpeg){
-            accessLine(box,hit.scanHit().access);
+            accessLine(box,result.access);
             button(box,"Смотреть",v->playScanHit(hit.scanHit()));
             button(box,"Добавить в плейлист",v->addScanHit(hit.scanHit()));
         }
     }
     private void scanHitRow(IptvScanHit hit){
         LinearLayout box=card(devices,surface);
-        label(box,hit.group+":"+hit.port,16).setTypeface(Typeface.DEFAULT_BOLD);
+        resultTitle(box,hit);
         String rate=hit.bps>0?(hit.bps>=1_000_000?String.format(java.util.Locale.US,"%.1f Мбит/с",hit.bps/1_000_000f):(hit.bps/1000)+" кбит/с"):"битрейт ещё не измерен";
         label(box,hit.format+" · "+rate,13);
         if(hit.mpeg)accessLine(box,hit.access);
@@ -1933,7 +1937,8 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,"Сначала остановите поиск",Toast.LENGTH_LONG).show();
             return;
         }
-        iptvChannel=hit.channel();
+        IptvChannel saved=book().find(hit.key());
+        iptvChannel=saved!=null?saved:hit.channel();
         iptvScanOpen=false;
         startIptv();
     }
@@ -1987,7 +1992,7 @@ public final class MainActivity extends Activity {
         return "Сеть\n"+sectionOf(report,"Адрес ","Источник ","Ethernet","UDP","Отброшено","Данные ")
             +"\nMulticast и IGMP\n"+sectionOf(report,"IGMP","конфигурация")
             +"\nКачество потока\n"+sectionOf(report,"Битрейт","Средний","Минимум","Максимум","Пакетов","Приём","MPEG-TS","Ошибки")
-            +"\nВидео и аудио\n"+(play==null?"Плеер ещё не запускался\n":play.report())
+            +"\nВидео и аудио\n"+(report.contains("Название в потоке · ")?sectionOf(report,"Название в потоке · "):"")+(play==null?"Плеер ещё не запускался\n":play.report())
             +"\nДекодирование\n"+(play==null?"":play.decoder+"\n"+play.audioDecoder+"\n"+play.surface+"\n"+play.position+"\n")
             +"\nОбнаруженные UDP-потоки\n"+sectionOf(report,"→","Обнаруженные");
     }
@@ -2372,6 +2377,12 @@ public final class MainActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(20),dp(8),dp(20),dp(8));
         EditText name=field(form,"Название канала",existing==null?"":existing.name);
+        if(existing!=null && iptvLiveNow()){
+            String report=iptvReportText();
+            String suggestion=lineOf(report,"Название в потоке · ");
+            if(existing.key().equals(lineOf(report,"Адрес ")) && !suggestion.isEmpty() && !suggestion.equals(existing.name))
+                button(form,"Взять название «"+suggestion+"»",v->name.setText(suggestion));
+        }
         String current=existing==null?"":(existing.kind==IptvChannel.Kind.RTP?"rtp://@":"udp://@")+existing.group+":"+existing.port;
         EditText address=field(form,"Адрес, например udp://@ или rtp://@",current);
         LinearLayout extra=new LinearLayout(this);

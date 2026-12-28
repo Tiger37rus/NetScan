@@ -114,7 +114,7 @@ final class IptvDiscover {
         int auth=(payload[1]&255)*4;
         int at=4+(((payload[0]&0x10)!=0)?16:4)+auth;
         if(at>=payload.length)return;
-        String text=new String(payload,at,payload.length-at,StandardCharsets.ISO_8859_1);
+        String text=new String(payload,at,payload.length-at,StandardCharsets.UTF_8);
         int sdp=text.indexOf("v=0");
         if(sdp<0)sdp=text.indexOf("application/sdp");
         if(sdp>=0 && text.startsWith("application/sdp",sdp))sdp=text.indexOf("v=0",sdp);

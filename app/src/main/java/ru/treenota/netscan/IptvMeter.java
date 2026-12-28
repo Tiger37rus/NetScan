@@ -165,6 +165,7 @@ final class IptvMeter {
         s.append("MPEG-TS ").append(ts?"есть":"не обнаружен").append('\n');
         if(ts)s.append("Ошибки последовательности MPEG-TS ").append(tsErrors).append('\n');
         if(ts)s.append(mpeg.service.description()).append('\n');
+        if(!mpeg.service.name().isEmpty())s.append("Название в потоке · ").append(mpeg.service.name()).append('\n');
         if(!mpeg.allVideo().isEmpty())s.append("Видео во всём потоке ").append(mpeg.allVideo()).append('\n');
         if(!mpeg.allAudio().isEmpty())s.append("Аудио во всём потоке ").append(mpeg.allAudio()).append('\n');
         if(!mpeg.video().isEmpty())s.append("Видео выбранной программы ").append(mpeg.video()).append('\n');

@@ -13,7 +13,9 @@ final class IptvServiceInfo {
     }
 
     private int transport=-1,program=-1,pmtPid=-1,version=-1;
-    private final Section pat=new Section(0),pmt=new Section(2);
+    private final Section pat=new Section(0),pmt=new Section(2),sdt=new Section(0x42);
+    private final IptvServiceNames names=new IptvServiceNames();
+    String name(){return names.get(transport,program);}
     private final BitSet media=new BitSet(),sampled=new BitSet();
     private int clearPackets;
     private boolean flagged;
@@ -36,7 +38,7 @@ final class IptvServiceInfo {
     void packet(byte[] b,int at){
         int pid=u16(b,at+1)&8191;
         if(pid==8191)return;
-        Section section=pid==0?pat:pid==pmtPid?pmt:null;
+        Section section=pid==0?pat:pid==17?sdt:pid==pmtPid?pmt:null;
         if(section==null && !media.get(pid))return;
         int flags=b[at+3]&255,mode=(flags>>4)&3,sc=flags>>6;
         if((b[at+1]&128)!=0 || mode==0){
@@ -71,6 +73,7 @@ final class IptvServiceInfo {
 
     private void table(byte[] b,int end){
         int id=u16(b,3);
+        if(b[0]==0x42){names.accept(b,end,transport,program);return;}
         if(b[6]!=0)return;
         if(b[0]==0){
             if((end-8)%4!=0)return;
