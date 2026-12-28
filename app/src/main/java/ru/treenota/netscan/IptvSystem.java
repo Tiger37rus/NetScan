@@ -3,17 +3,15 @@ package ru.treenota.netscan;
 import android.net.Network;
 import java.net.DatagramPacket;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
-import java.net.NetworkInterface;
 
 /** Stock Android Ethernet multicast. USB is not claimed. Kernel IGMP is not reported as confirmed. */
 final class IptvSystem {
     static String open(Network network,String iface,String ipv4,CableRun run){
         if(run==null || run.iptv==null)return "Канал не выбран.";
+        if(network==null)return fail("Сеть Ethernet Android не выбрана");
         if(ipv4==null || ipv4.isEmpty() || IptvAddress.parse(ipv4)==null)
-            return "Нет адреса IPv4. Произвольный адрес не подставлен.";
-        if(network==null)return IptvMeter.unavailable()+"Системный Ethernet сейчас недоступен.";
+            return fail("Нет адреса IPv4. Произвольный адрес не подставлен.");
         IptvChannel channel=run.iptv;
         IptvMeter meter=new IptvMeter(channel,System.nanoTime());
         run.iptvPipe.open();
@@ -22,7 +20,7 @@ final class IptvSystem {
         MulticastSocket socket=null;
         InetAddress group=null;
         try{
-            socket=bind(network,iface,channel);
+            socket=IptvSocket.open(network,iface,ipv4,channel.group,channel.port);
             group=InetAddress.getByName(channel.group);
             byte[] buf=new byte[2048];
             run.stage(meter.report());
@@ -35,7 +33,7 @@ final class IptvSystem {
                     meter=new IptvMeter(channel,System.nanoTime());
                     meter.tap=run.iptvPipe;meter.systemEthernet=true;
                     run.iptvPlay.start(System.nanoTime());
-                    socket=bind(network,iface,channel);
+                    socket=IptvSocket.open(network,iface,ipv4,channel.group,channel.port);
                     group=InetAddress.getByName(channel.group);
                 }
                 long now=System.nanoTime();
@@ -68,7 +66,7 @@ final class IptvSystem {
             }
             leave(socket,group);
         }catch(Exception e){
-            return IptvMeter.unavailable()+"Системный приём multicast не удалось открыть.";
+            return fail(IptvSocket.reason(e));
         }finally{
             if(socket!=null)try{socket.close();}catch(RuntimeException ignored){}
             meter.tick(System.nanoTime(),false,true,run.iptvContinue);
@@ -78,21 +76,12 @@ final class IptvSystem {
         }
         return meter.report();
     }
-    private static MulticastSocket bind(Network network,String iface,IptvChannel channel) throws Exception{
-        MulticastSocket socket=new MulticastSocket(null);
-        socket.setReuseAddress(true);
-        socket.bind(new InetSocketAddress(channel.port));
-        socket.setSoTimeout(200);
-        network.bindSocket(socket);
-        InetAddress group=InetAddress.getByName(channel.group);
-        NetworkInterface nif=iface==null || iface.isEmpty()?null:NetworkInterface.getByName(iface);
-        if(nif!=null)socket.joinGroup(new InetSocketAddress(group,channel.port),nif);
-        else socket.joinGroup(group);
-        return socket;
+    private static String fail(String reason){
+        LinkHub.note("IPTV · системный Ethernet · "+reason);
+        return IptvMeter.unavailable()+"Системный приём multicast не удалось открыть.\n"+reason+"\nIGMP · управляет Android\n";
     }
     private static void leave(MulticastSocket socket,InetAddress group){
-        if(socket==null || group==null)return;
-        try{socket.leaveGroup(group);}catch(Exception ignored){}
+        IptvSocket.leave(socket,group==null?null:group.getHostAddress());
     }
     static byte[] frame(IptvChannel channel,DatagramPacket packet){
         byte[] src=packet.getAddress()==null?new byte[4]:packet.getAddress().getAddress();

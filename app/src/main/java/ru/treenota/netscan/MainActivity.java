@@ -1944,7 +1944,7 @@ public final class MainActivity extends Activity {
                 text=IptvScanSystem.open(monitor==null?null:monitor.network(),
                     monitor==null?"":monitor.iface(),
                     monitor==null?"":monitor.ipv4(),run);
-            }catch(RuntimeException e){text=IptvMeter.unavailable();}
+            }catch(RuntimeException e){text=IptvMeter.unavailable()+IptvSocket.reason(e)+"\n";}
             String result=text;
             runOnUiThread(()->{
                 if(token!=iptvSearchSeq)return;
@@ -2304,7 +2304,7 @@ public final class MainActivity extends Activity {
                 text=IptvAutoSystem.open(monitor==null?null:monitor.network(),
                     monitor==null?"":monitor.iface(),
                     monitor==null?"":monitor.ipv4(),run);
-            }catch(RuntimeException e){text=IptvMeter.unavailable();}
+            }catch(RuntimeException e){text=IptvMeter.unavailable()+IptvSocket.reason(e)+"\n";}
             String result=text;
             runOnUiThread(()->{
                 if(token!=iptvSearchSeq)return;
@@ -2752,7 +2752,7 @@ public final class MainActivity extends Activity {
                 text=IptvSystem.open(monitor==null?null:monitor.network(),
                     monitor==null?"":monitor.iface(),
                     monitor==null?"":monitor.ipv4(),run);
-            }catch(RuntimeException e){text=IptvMeter.unavailable();}
+            }catch(RuntimeException e){text=IptvMeter.unavailable()+IptvSocket.reason(e)+"\n";}
             String result=text;
             runOnUiThread(()->{
                 busy=false;activeRun=null;holdScreen(false);

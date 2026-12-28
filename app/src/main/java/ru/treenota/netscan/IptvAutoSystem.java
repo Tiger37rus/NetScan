@@ -3,28 +3,31 @@ package ru.treenota.netscan;
 import android.net.Network;
 import java.net.DatagramPacket;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
-import java.net.NetworkInterface;
 
 /** Automatic discovery on stock Android Ethernet. USB is not claimed. */
 final class IptvAutoSystem {
     static String open(Network network,String iface,String ipv4,CableRun run){
         IptvAutoJob job=run==null?null:run.iptvAuto;
         if(job==null)return "Поиск не задан.";
-        if(ipv4==null || ipv4.isEmpty() || IptvAddress.parse(ipv4)==null)
+        if(network==null){
+            LinkHub.note("IPTV · системный автоматический поиск · Сеть Ethernet Android не выбрана");
+            return IptvMeter.unavailable()+"Системный Ethernet сейчас недоступен.\nСеть Ethernet Android не выбрана\n";
+        }
+        if(ipv4==null || ipv4.isEmpty() || IptvAddress.parse(ipv4)==null){
+            LinkHub.note("IPTV · системный автоматический поиск · Нет адреса IPv4");
             return "Нет адреса IPv4. Произвольный адрес не подставлен.";
-        if(network==null)return IptvMeter.unavailable()+"Системный Ethernet сейчас недоступен.";
+        }
         IptvDiscover discover=new IptvDiscover();
         try{
             job.stage="Пассивное прослушивание объявлений SAP/SDP";
-            listen(network,iface,job,discover,run,IptvDiscover.SAP_GROUP,IptvDiscover.SAP_PORT,null,IptvAutoSession.PASSIVE_MS);
+            listen(network,iface,ipv4,job,discover,run,IptvDiscover.SAP_GROUP,IptvDiscover.SAP_PORT,null,IptvAutoSession.PASSIVE_MS);
             job.stage="Объявления SAP/SDP";
-            listen(network,iface,job,discover,run,IptvDiscover.SAP_GROUP,IptvDiscover.SAP_PORT,null,IptvAutoSession.DISCOVERY_MS);
+            listen(network,iface,ipv4,job,discover,run,IptvDiscover.SAP_GROUP,IptvDiscover.SAP_PORT,null,IptvAutoSession.DISCOVERY_MS);
             job.stage="Объявления SSDP";
-            listen(network,iface,job,discover,run,IptvDiscover.SSDP_GROUP,IptvDiscover.SSDP_PORT,IptvAutoSession.ssdpQuery(),IptvAutoSession.DISCOVERY_MS);
+            listen(network,iface,ipv4,job,discover,run,IptvDiscover.SSDP_GROUP,IptvDiscover.SSDP_PORT,IptvAutoSession.ssdpQuery(),IptvAutoSession.DISCOVERY_MS);
             job.stage="Объявления mDNS";
-            listen(network,iface,job,discover,run,IptvDiscover.MDNS_GROUP,IptvDiscover.MDNS_PORT,IptvAutoSession.mdnsQuery(),IptvAutoSession.DISCOVERY_MS);
+            listen(network,iface,ipv4,job,discover,run,IptvDiscover.MDNS_GROUP,IptvDiscover.MDNS_PORT,IptvAutoSession.mdnsQuery(),IptvAutoSession.DISCOVERY_MS);
             job.take(discover);
             IptvAutoSession.refreshPlan(job);
             if(!run.cancelled() && !LinkHub.haltIo){
@@ -32,14 +35,16 @@ final class IptvAutoSystem {
                 job.stage=job.planned.isEmpty()?"Известных адресов для проверки нет":"Быстрый поиск · "+job.plannedCount;
                 for(int i=0;i<job.planned.size() && !run.cancelled() && !LinkHub.haltIo;i++){
                     job.checked=i;
-                    probe(network,iface,job,job.planned.get(i),run);
+                    probe(network,iface,ipv4,job,job.planned.get(i),run);
                     job.checked=i+1;
                 }
             }
             job.ensureCandidates();
-            resolveNames(network,iface,job,run);
+            resolveNames(network,iface,ipv4,job,run);
         }catch(Exception e){
-            job.stage="Системный автоматический поиск не удалось открыть.";
+            String why=IptvSocket.reason(e);
+            LinkHub.note("IPTV · системный автоматический поиск · "+why);
+            job.stage="Системный автоматический поиск не удалось открыть. "+why;
         }finally{
             if((run.cancelled() || LinkHub.haltIo) && !job.stage.contains("остановлен")){
                 job.cancelled=true;
@@ -51,12 +56,12 @@ final class IptvAutoSystem {
         }
         return job.report(System.currentTimeMillis());
     }
-    private static void listen(Network network,String iface,IptvAutoJob job,IptvDiscover discover,CableRun run,
+    private static void listen(Network network,String iface,String ipv4,IptvAutoJob job,IptvDiscover discover,CableRun run,
                                String group,int port,byte[] query,int ms) throws Exception{
         MulticastSocket socket=null;
         InetAddress address=null;
         try{
-            socket=bind(network,iface,group,port);
+            socket=IptvSocket.open(network,iface,ipv4,group,port);
             address=InetAddress.getByName(group);
             if(query!=null)socket.send(new DatagramPacket(query,query.length,address,port));
             byte[] buf=new byte[2048];
@@ -78,12 +83,12 @@ final class IptvAutoSystem {
             if(socket!=null)try{socket.close();}catch(RuntimeException ignored){}
         }
     }
-    private static void probe(Network network,String iface,IptvAutoJob job,IptvAutoHint hint,CableRun run) throws Exception{
+    private static void probe(Network network,String iface,String ipv4,IptvAutoJob job,IptvAutoHint hint,CableRun run) throws Exception{
         IptvScan.Probe probe=new IptvScan.Probe(hint.group,hint.port);
         MulticastSocket socket=null;
         InetAddress address=null;
         try{
-            socket=bind(network,iface,hint.group,hint.port);
+            socket=IptvSocket.open(network,iface,ipv4,hint.group,hint.port);
             address=InetAddress.getByName(hint.group);
             byte[] buf=new byte[2048];
             long until=System.nanoTime()+IptvAutoSession.PROBE_MS*1_000_000L;
@@ -106,14 +111,14 @@ final class IptvAutoSystem {
         if(hit!=null && hit.mpeg)
             job.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
     }
-    private static void resolveNames(Network network,String iface,IptvAutoJob job,CableRun run){
+    private static void resolveNames(Network network,String iface,String ipv4,IptvAutoJob job,CableRun run){
         IptvAutoNames names=new IptvAutoNames(job);
         byte[] buf=new byte[2048];
         while(!run.cancelled() && !LinkHub.haltIo){
             IptvAutoHit target=names.next(System.nanoTime());
             if(target==null)return;
             run.stage(job.report(System.currentTimeMillis()));
-            try(MulticastSocket socket=bind(network,iface,target.group,target.port)){
+            try(MulticastSocket socket=IptvSocket.open(network,iface,ipv4,target.group,target.port)){
                 DatagramPacket packet=new DatagramPacket(buf,buf.length);
                 while(!run.cancelled() && !LinkHub.haltIo){
                     int left=names.remainingMs(System.nanoTime());
@@ -126,25 +131,8 @@ final class IptvAutoSystem {
                     names.payload(java.util.Arrays.copyOf(buf,packet.getLength()),System.nanoTime());
                 }
             }catch(Exception e){
-                LinkHub.note("IPTV · не удалось уточнить название "+target.key());
+                LinkHub.note("IPTV · не удалось уточнить название "+target.key()+" · "+IptvSocket.reason(e));
             }
-        }
-    }
-    private static MulticastSocket bind(Network network,String iface,String group,int port) throws Exception{
-        MulticastSocket socket=new MulticastSocket(null);
-        try{
-            socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress(port));
-            socket.setSoTimeout(200);
-            network.bindSocket(socket);
-            InetAddress address=InetAddress.getByName(group);
-            NetworkInterface nif=iface==null || iface.isEmpty()?null:NetworkInterface.getByName(iface);
-            if(nif!=null)socket.joinGroup(new InetSocketAddress(address,port),nif);
-            else socket.joinGroup(address);
-            return socket;
-        }catch(Exception e){
-            socket.close();
-            throw e;
         }
     }
     private static void leave(MulticastSocket socket,InetAddress group){

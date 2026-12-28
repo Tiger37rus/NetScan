@@ -48,6 +48,12 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
 
     @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities c) {
         if (!active) return;
+        if(EthernetState.accepts(
+                c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
+                c.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)))current=network;
         state.capabilities(network, EthernetState.accepts(
                 c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
                 c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
@@ -106,9 +112,14 @@ final class EthernetMonitor extends ConnectivityManager.NetworkCallback {
 
     String operatorInfo(){return state.operatorInfo();}
     boolean connected(){return active && state.hasEthernet();}
-    Network network(){return current;}
-    String ipv4(){return ipv4;}
-    String iface(){return iface;}
+    Network network(){refresh();return current;}
+    String ipv4(){refresh();return ipv4;}
+    String iface(){refresh();return iface;}
+    private void refresh(){
+        if(!active || manager==null || current==null)return;
+        LinkProperties properties=manager.getLinkProperties(current);
+        if(properties!=null)onLinkPropertiesChanged(current,properties);
+    }
     boolean hasConnectionOrError() { return !active || state.hasEthernet(); }
 
     String currentStatus() {
