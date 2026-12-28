@@ -984,8 +984,8 @@ public final class MainActivity extends Activity {
     private int iptvScanShown,iptvSearchSeq;
     private boolean iptvSearchSettled,iptvGroupsOpen;
     private final IptvDialogNav iptvDialogs=new IptvDialogNav();
-    private AlertDialog iptvSettingsDialog,iptvNetDialog;
-    private boolean iptvNetBack;
+    private AlertDialog iptvSettingsDialog,iptvNetDialog,iptvIgmpDialog;
+    private boolean iptvNetBack,iptvIgmpBack;
     private void offerStatic(UsbDevice device,StaticProfile profile){
         String rev=revs.get(device.getDeviceName());
         boolean classic=DhcpInternet.classic(device.getVendorId(),device.getProductId(),rev);
@@ -1756,7 +1756,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void fillAutoScan(){
-        label(devices,"Сначала ищем потоки по объявлениям сети и известным адресам. Затем уточняем недостающие названия — до 1,5 с на канал.",14);
+        label(devices,"Сначала быстрый поиск по объявлениям сети и известным адресам. Затем подробная проверка всех кандидатов — до 1,5 с на канал.",14);
         boolean running=iptvScanRunning();
         button(devices,IptvSearchView.actionLabel(running),v->{
             if(iptvScanRunning()){stopIptvScan();scan();return;}
@@ -1765,14 +1765,14 @@ public final class MainActivity extends Activity {
         iptvScanView=label(card(devices,surface),iptvAutoJob==null?"Поиск ещё не запускался":iptvAutoJob.report(System.currentTimeMillis()),14);
         iptvScanView.setLineSpacing(dp(3),1f);
         if(iptvAutoJob==null || !iptvAutoJob.done)return;
-        java.util.List<IptvAutoHit> streams=IptvSearchView.confirmedStreams(iptvAutoJob.streams());
+        java.util.List<IptvAutoHit> streams=IptvSearchView.cards(iptvAutoJob.streams());
         java.util.List<IptvAutoHint> groups=IptvSearchView.unconfirmedGroups(iptvAutoJob.streams(),iptvAutoJob.groups());
         java.util.List<IptvAutoService> services=iptvAutoJob.services();
         if(!streams.isEmpty()){
             label(devices,"Найденные IPTV-потоки",16).setTypeface(Typeface.DEFAULT_BOLD);
             for(IptvAutoHit hit:streams)autoHitRow(hit);
         }
-        if(!streams.isEmpty())
+        if(!iptvAutoJob.confirmedHits().isEmpty())
             button(devices,"Добавить все найденные каналы",v->addScanHits(iptvAutoJob.confirmedHits()));
         if(IptvSearchView.showGroups(groups)){
             button(devices,IptvSearchView.groupsCaption(iptvGroupsOpen,groups.size()),v->{
@@ -1820,11 +1820,10 @@ public final class MainActivity extends Activity {
         resultTitle(box,result);
         String rate=hit.bps>0?(hit.bps>=1_000_000?String.format(java.util.Locale.US,"%.1f Мбит/с",hit.bps/1_000_000f):(hit.bps/1000)+" кбит/с"):"битрейт ещё не измерен";
         label(box,hit.format+" · "+rate+(hit.sourceIp.isEmpty()?"":" · "+hit.sourceIp)+" · "+hit.origin,13);
-        if(hit.mpeg){
-            accessLine(box,result.access);
-            button(box,"Смотреть",v->playScanHit(hit.scanHit()));
-            button(box,"Добавить в плейлист",v->addScanHit(hit.scanHit()));
-        }
+        if(hit.mpeg)accessLine(box,result.access);
+        else label(box,"Поток не подтверждён",13).setTextColor(dark?0xffafc3d9:0xff4a6078);
+        button(box,"Смотреть",v->playScanHit(hit.scanHit()));
+        button(box,"Добавить в плейлист",v->addScanHit(hit.scanHit()));
     }
     private void scanHitRow(IptvScanHit hit){
         LinearLayout box=card(devices,surface);
@@ -2482,7 +2481,7 @@ public final class MainActivity extends Activity {
     }
     private void iptvSettings(){
         if(iptvSettingsDialog!=null && iptvSettingsDialog.isShowing())return;
-        if(iptvDialogs.current()==IptvDialogNav.Screen.NET)return;
+        if(iptvDialogs.current()==IptvDialogNav.Screen.NET || iptvDialogs.current()==IptvDialogNav.Screen.IGMP)return;
         if(iptvDialogs.current()==IptvDialogNav.Screen.NONE && !iptvDialogs.openSettings())return;
         LinearLayout body=iptvSheet("Настройки IPTV",false,null);
         body.addView(iptvMenuRow(Shape.SCAN,IptvSearchView.SETTINGS_SEARCH,v->{
@@ -2494,12 +2493,10 @@ public final class MainActivity extends Activity {
             closeIptvDialogs();
             pickIptvNet();
         }));
-        label(body,"Версия IGMP",16).setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout versions=new LinearLayout(this);
-        body.addView(versions,new LinearLayout.LayoutParams(-1,-2));
-        showIgmpModes(versions);
-        TextView hint=label(body,"Для следующего запуска IPTV или поиска через USB. На системном Ethernet версию выбирает Android.",13);
-        hint.setTextColor(dark?0xffafc3d9:0xff4a6078);
+        body.addView(iptvMenuRow(Shape.SETTINGS,IptvSearchView.SETTINGS_IGMP,v->{
+            closeIptvDialogs();
+            pickIptvIgmp();
+        }));
         ScrollView settingsScroll=new ScrollView(this);
         settingsScroll.addView(body);
         iptvSettingsDialog=dialog().setView(settingsScroll).create();
@@ -2511,6 +2508,34 @@ public final class MainActivity extends Activity {
     }
     private IptvMembership.Mode igmpMode(){
         return IptvMembership.Mode.read(getSharedPreferences(IptvLibrary.PREFS,0).getString("igmp_mode","AUTO"));
+    }
+    private void pickIptvIgmp(){
+        if(iptvIgmpDialog!=null && iptvIgmpDialog.isShowing())return;
+        if(iptvDialogs.current()!=IptvDialogNav.Screen.IGMP && !iptvDialogs.openIgmp())return;
+        LinearLayout body=iptvSheet("Версия IGMP",true,v->backFromIptvIgmp());
+        LinearLayout versions=new LinearLayout(this);
+        versions.setOrientation(LinearLayout.VERTICAL);
+        body.addView(versions,new LinearLayout.LayoutParams(-1,-2));
+        showIgmpModes(versions);
+        TextView hint=label(body,"Для следующего запуска IPTV или поиска через USB. На системном Ethernet версию выбирает Android.",13);
+        hint.setTextColor(dark?0xffafc3d9:0xff4a6078);
+        hint.setPadding(dp(12),dp(8),dp(12),0);
+        iptvIgmpBack=false;
+        iptvIgmpDialog=dialog().setView(body).create();
+        iptvIgmpDialog.setOnCancelListener(d->iptvIgmpBack=true);
+        iptvIgmpDialog.setOnDismissListener(d->{
+            iptvIgmpDialog=null;
+            if(iptvIgmpBack && iptvDialogs.backFromIgmp()){
+                iptvIgmpBack=false;
+                iptvSettings();
+            }else if(iptvDialogs.current()==IptvDialogNav.Screen.IGMP)iptvDialogs.close();
+        });
+        iptvIgmpDialog.show();
+    }
+    private void backFromIptvIgmp(){
+        iptvIgmpBack=true;
+        if(iptvIgmpDialog!=null)iptvIgmpDialog.cancel();
+        else if(iptvDialogs.backFromIgmp())iptvSettings();
     }
     private void showIgmpModes(LinearLayout row){
         row.removeAllViews();
@@ -2524,11 +2549,6 @@ public final class MainActivity extends Activity {
             });
             b.setSelected(active);
             b.setContentDescription(mode.title+(active?", выбрано":""));
-            b.setPadding(dp(2),0,dp(2),0);
-            b.setMinWidth(0);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
-            if(mode!=IptvMembership.Mode.AUTO)lp.leftMargin=dp(6);
-            b.setLayoutParams(lp);
         }
     }
     private Button modeButton(LinearLayout parent,String title,boolean selected,View.OnClickListener click){
@@ -2582,8 +2602,10 @@ public final class MainActivity extends Activity {
     }
     private void closeIptvDialogs(){
         iptvNetBack=false;
+        iptvIgmpBack=false;
         iptvDialogs.close();
         if(iptvNetDialog!=null){iptvNetDialog.dismiss();iptvNetDialog=null;}
+        if(iptvIgmpDialog!=null){iptvIgmpDialog.dismiss();iptvIgmpDialog=null;}
         if(iptvSettingsDialog!=null){iptvSettingsDialog.dismiss();iptvSettingsDialog=null;}
     }
     private LinearLayout iptvSheet(String title,boolean back,View.OnClickListener onBack){

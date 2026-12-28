@@ -23,8 +23,8 @@ public class IptvSearchViewTest {
         groups.add(new IptvAutoHint("239.10.37.9",5500,"UDP multicast",false));
         List<IptvAutoHint> visible=IptvSearchView.unconfirmedGroups(streams,groups);
         assertEquals(1,IptvSearchView.confirmedStreams(streams).size());
-        assertEquals(1,visible.size());
-        assertEquals("239.10.37.9",visible.get(0).group);
+        assertEquals(0,visible.size());
+        assertEquals(1,IptvSearchView.cards(streams).size());
         assertEquals(3,groups.size());
         assertTrue(IptvSearchView.sameStream(hit,groups.get(0)));
         assertTrue(IptvSearchView.sameStream(hit,groups.get(1)));
@@ -35,7 +35,7 @@ public class IptvSearchViewTest {
         assertFalse(IptvSearchView.showGroups(new ArrayList<>()));
         assertFalse(IptvSearchView.showServices(new ArrayList<>()));
         List<IptvAutoHint> groups=new ArrayList<>();
-        groups.add(new IptvAutoHint("239.255.255.250",1900,"SSDP",false));
+        groups.add(new IptvAutoHint("239.10.37.8",0,"IGMP",false));
         assertTrue(IptvSearchView.showGroups(groups));
         List<IptvAutoService> services=new ArrayList<>();
         services.add(new IptvAutoService("Плейлист","",0,"http://tv.local/list.m3u","SAP/SDP",true));
@@ -81,8 +81,9 @@ public class IptvSearchViewTest {
 
     @Test public void iptvSettingsOpenSearchOrExistingNetworkChoice(){
         String[] items=IptvSearchView.settingsItems();
-        assertEquals(2,items.length);
+        assertEquals(3,items.length);
         assertEquals("Поиск каналов",items[0]);
         assertEquals("IP-конфигурация IPTV",items[1]);
+        assertEquals("Версия IGMP",items[2]);
     }
 }

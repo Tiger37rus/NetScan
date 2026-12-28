@@ -26,4 +26,14 @@ public class IptvDialogNavTest {
         assertEquals(IptvDialogNav.Screen.NONE,nav.current());
         assertFalse(nav.backFromNet());
     }
+
+    @Test public void backFromIgmpReturnsToSettingsWithoutClosingChain(){
+        IptvDialogNav nav=new IptvDialogNav();
+        nav.openSettings();
+        assertTrue(nav.openIgmp());
+        assertFalse(nav.openIgmp());
+        assertTrue(nav.backFromIgmp());
+        assertEquals(IptvDialogNav.Screen.SETTINGS,nav.current());
+        assertTrue(nav.showing());
+    }
 }

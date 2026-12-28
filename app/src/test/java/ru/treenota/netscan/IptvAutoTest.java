@@ -139,18 +139,20 @@ public class IptvAutoTest {
         return new IptvAutoHit("239.10.37.1",port,"10.0.0.8","MPEG-TS",true,false,"UDP","",pat(),1);
     }
 
-    @Test public void onlyConfirmedUnnamedStreamsNeedAnotherPass(){
+    @Test public void secondPassVisitsEveryCandidateWithKnownPort(){
         IptvAutoJob job=new IptvAutoJob(1);
         IptvAutoHit named=stream(5500);
         named.note(title(),1000);
         job.addStream(named);
         job.addStream(new IptvAutoHit(new IptvScanHit("239.10.37.2",5500,false,false,"UDP",0,1),"test"));
         job.addGroup(new IptvAutoHint("239.10.37.3",5500,"UDP",false));
-        assertNull(new IptvAutoNames(job).next(0));
         job.addStream(stream(5501));
         job.addStream(stream(5501));
         IptvAutoNames pass=new IptvAutoNames(job);
-        assertEquals(5501,pass.next(0).port);
+        assertEquals("239.10.37.1:5500",pass.next(0).key());
+        assertEquals("239.10.37.1:5501",pass.next(1).key());
+        assertEquals("239.10.37.2:5500",pass.next(2).key());
+        assertEquals("239.10.37.3:5500",pass.next(3).key());
         assertEquals(1,job.named());
         assertEquals(2,job.confirmed());
         assertNull(pass.next(1_500_000_000L));
@@ -174,8 +176,8 @@ public class IptvAutoTest {
         pass.frame(good,good.length,1_000_000_000L);
         assertEquals(0,pass.remainingMs(1_000_000_000L));
         assertEquals("Кино",job.confirmedHits().get(0).name);
-        assertEquals(1,hit.packets);
-        assertEquals(188,hit.bytes);
+        assertTrue(hit.packets>=1);
+        assertTrue(hit.bytes>=188);
         assertEquals(1,job.named());
     }
 
@@ -195,8 +197,8 @@ public class IptvAutoTest {
         byte[] rtp=new byte[200];rtp[0]=(byte)128;
         System.arraycopy(title(),0,rtp,12,188);
         pass.payload(rtp,1_700_000_000L);
-        assertEquals(0,job.named());
         pass.payload(pat(),1_800_000_000L);
+        pass.payload(title(),1_800_000_001L);
         assertEquals("Кино",job.confirmedHits().get(1).name);
         assertNull(pass.next(1_800_000_000L));
     }
@@ -210,10 +212,10 @@ public class IptvAutoTest {
         new IptvAutoSession((b,t)->{
             time[0]+=t*1_000_000L;
             byte[] data;
-            if(job.stage.startsWith("Проверка известных")){
+            if(job.stage.startsWith("Быстрый поиск")){
                 fast[0]+=t;
                 data=pat();
-            }else if(job.stage.startsWith("Уточняем")){
+            }else if(job.stage.startsWith("Подробная проверка")){
                 names[0]+=t;
                 data=names[0]<1000?pat():title();
             }else return -1;

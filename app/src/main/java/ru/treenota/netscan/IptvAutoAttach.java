@@ -97,21 +97,22 @@ final class IptvAutoAttach {
         leave();
         request.take(discover);
         IptvAutoSession.refreshPlan(request);
-        if(request.confirmed()>0 || request.planned.isEmpty()){
+        if(request.planned.isEmpty()){
+            request.ensureCandidates();
             nextName(now);
             return;
         }
         phase=4;
         probeAt=0;
         request.plannedCount=request.planned.size();
-        request.stage="Проверка известных адресов · "+request.plannedCount;
+        request.stage="Быстрый поиск · "+request.plannedCount;
         startProbe(now);
     }
     private void nextProbe(long now){
         finishProbe();
         probeAt++;
         request.checked=probeAt;
-        if(probeAt>=request.planned.size()){nextName(now);return;}
+        if(probeAt>=request.planned.size()){request.ensureCandidates();nextName(now);return;}
         startProbe(now);
     }
     private void startProbe(long now){
@@ -158,7 +159,8 @@ final class IptvAutoAttach {
     private void complete(){
         leave();
         request.take(discover);
-        request.finish(System.currentTimeMillis(),request.confirmed()==0?IptvDiscover.empty():"Поиск завершён");
+        request.ensureCandidates();
+        request.finish(System.currentTimeMillis(),request.streams().isEmpty()?IptvDiscover.empty():"Поиск завершён");
         run.iptvAutoAttach=null;
         if(run.iptv==null && run.iptvScan==null)run.iptvWantFilter=false;
     }

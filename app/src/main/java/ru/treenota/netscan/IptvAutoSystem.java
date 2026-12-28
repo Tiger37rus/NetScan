@@ -27,15 +27,16 @@ final class IptvAutoSystem {
             listen(network,iface,job,discover,run,IptvDiscover.MDNS_GROUP,IptvDiscover.MDNS_PORT,IptvAutoSession.mdnsQuery(),IptvAutoSession.DISCOVERY_MS);
             job.take(discover);
             IptvAutoSession.refreshPlan(job);
-            if(job.confirmed()==0 && !run.cancelled() && !LinkHub.haltIo){
+            if(!run.cancelled() && !LinkHub.haltIo){
                 job.plannedCount=job.planned.size();
-                job.stage=job.planned.isEmpty()?"Известных адресов для проверки нет":"Проверка известных адресов · "+job.plannedCount;
+                job.stage=job.planned.isEmpty()?"Известных адресов для проверки нет":"Быстрый поиск · "+job.plannedCount;
                 for(int i=0;i<job.planned.size() && !run.cancelled() && !LinkHub.haltIo;i++){
                     job.checked=i;
                     probe(network,iface,job,job.planned.get(i),run);
                     job.checked=i+1;
                 }
             }
+            job.ensureCandidates();
             resolveNames(network,iface,job,run);
         }catch(Exception e){
             job.stage="Системный автоматический поиск не удалось открыть.";
@@ -44,7 +45,7 @@ final class IptvAutoSystem {
                 job.cancelled=true;
                 job.finish(System.currentTimeMillis(),LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен");
             }else if(job.stage.contains("не удалось"))job.finish(System.currentTimeMillis(),job.stage);
-            else if(job.confirmed()==0)job.finish(System.currentTimeMillis(),IptvDiscover.empty());
+            else if(job.streams().isEmpty())job.finish(System.currentTimeMillis(),IptvDiscover.empty());
             else job.finish(System.currentTimeMillis(),"Поиск завершён");
             run.stage(job.report(System.currentTimeMillis()));
         }

@@ -42,12 +42,12 @@ final class IptvAutoSession {
             discoverGroup(job,discover,buffer,IptvDiscover.MDNS_GROUP,IptvDiscover.MDNS_PORT,mdnsQuery());
             job.take(discover);
             refreshPlan(job);
-            if(job.confirmed()==0 && !stop()){
+            if(!stop()){
                 java.util.List<IptvAutoHint> plan=job.planned;
                 job.plannedCount=plan.size();
                 job.stage=plan.isEmpty()
                     ?"Известных адресов для проверки нет"
-                    :"Проверка известных адресов · "+plan.size();
+                    :"Быстрый поиск · "+plan.size();
                 run.stage(job.report(System.currentTimeMillis()));
                 for(int i=0;i<plan.size() && !stop();i++){
                     job.checked=i;
@@ -56,6 +56,7 @@ final class IptvAutoSession {
                     job.take(discover);
                 }
             }
+            job.ensureCandidates();
             if(!stop())resolveNames(job,buffer);
         }finally{
             leave();
@@ -64,7 +65,7 @@ final class IptvAutoSession {
             if(stop()){
                 job.cancelled=true;
                 job.finish(System.currentTimeMillis(),LinkHub.haltIo?"Поиск остановлен: адаптер недоступен":"Поиск остановлен");
-            }else job.finish(System.currentTimeMillis(),job.confirmed()==0?IptvDiscover.empty():"Поиск завершён");
+            }else job.finish(System.currentTimeMillis(),job.streams().isEmpty()?IptvDiscover.empty():"Поиск завершён");
             run.stage(job.report(System.currentTimeMillis()));
         }
         return job.report(System.currentTimeMillis());

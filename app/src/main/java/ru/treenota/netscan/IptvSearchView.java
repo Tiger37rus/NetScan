@@ -34,13 +34,28 @@ final class IptvSearchView {
         for(IptvAutoHit hit:streams)if(hit!=null && hit.mpeg)out.add(hit);
         return out;
     }
+    static List<IptvAutoHit> cards(List<IptvAutoHit> streams){
+        List<IptvAutoHit> out=new ArrayList<>();
+        if(streams==null)return out;
+        for(IptvAutoHit hit:streams)if(hit!=null && hit.port>0)out.add(hit);
+        out.sort((left,right)->{
+            int ip=Integer.compare(ipValue(left.group),ipValue(right.group));
+            return ip!=0?ip:Integer.compare(left.port,right.port);
+        });
+        return out;
+    }
+    static int ipValue(String group){
+        byte[] ip=IptvAddress.parse(group);
+        if(ip==null)return 0;
+        return ((ip[0]&255)<<24)|((ip[1]&255)<<16)|((ip[2]&255)<<8)|(ip[3]&255);
+    }
     static List<IptvAutoHint> unconfirmedGroups(List<IptvAutoHit> streams,List<IptvAutoHint> groups){
         List<IptvAutoHint> out=new ArrayList<>();
         if(groups==null)return out;
         for(IptvAutoHint hint:groups){
-            if(hint==null || confirmedGroup(streams,hint))continue;
+            if(hint==null || hint.port>0 || confirmedGroup(streams,hint))continue;
             boolean seen=false;
-            for(IptvAutoHint old:out)if(old.key().equals(hint.key()) && old.origin.equals(hint.origin)){seen=true;break;}
+            for(IptvAutoHint old:out)if(old.group.equals(hint.group) && old.origin.equals(hint.origin)){seen=true;break;}
             if(!seen)out.add(hint);
         }
         return out;
@@ -59,8 +74,9 @@ final class IptvSearchView {
     }
     static final String SETTINGS_SEARCH="Поиск каналов";
     static final String SETTINGS_NET="IP-конфигурация IPTV";
+    static final String SETTINGS_IGMP="Версия IGMP";
     static String[] settingsItems(){
-        return new String[]{SETTINGS_SEARCH,SETTINGS_NET};
+        return new String[]{SETTINGS_SEARCH,SETTINGS_NET,SETTINGS_IGMP};
     }
     static boolean autoSelected(boolean manual){return !manual;}
     static boolean manualSelected(boolean manual){return manual;}

@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/** Second pass over a fixed set of confirmed streams. Never updates reception metrics. */
+/** Second pass over every candidate with a known address and port. */
 final class IptvAutoNames {
     static final int WAIT_MS=1500;
     private final IptvAutoJob job;
@@ -16,8 +16,8 @@ final class IptvAutoNames {
 
     IptvAutoNames(IptvAutoJob job){
         this.job=job;
-        for(IptvAutoHit hit:job.streams())
-            if(hit.mpeg && !hit.hasName())pending.add(hit);
+        job.ensureCandidates();
+        pending.addAll(IptvSearchView.cards(job.streams()));
     }
 
     IptvAutoHit next(long now){
@@ -26,12 +26,14 @@ final class IptvAutoNames {
         current=pending.get(index++);
         info=new IptvServiceInfo();
         deadline=now+WAIT_MS*1_000_000L;
-        job.stage="Уточняем названия · "+index+" из "+pending.size();
+        job.checked=index;
+        job.plannedCount=pending.size();
+        job.stage="Подробная проверка · "+index+" из "+pending.size();
         return current;
     }
 
     int remainingMs(long now){
-        if(job.cancelled || job.done || current==null || current.hasName())return 0;
+        if(job.cancelled || job.done || current==null || current.enough())return 0;
         long ns=deadline-now;
         return ns<=0?0:(int)((ns+999_999L)/1_000_000L);
     }
@@ -49,6 +51,7 @@ final class IptvAutoNames {
 
     void payload(byte[] data,long now){
         if(remainingMs(now)==0)return;
+        current.note(data,now);
         info.feed(data);
         String title=info.name();
         if(!title.isEmpty() && !title.equals("-") && !title.equals(current.key())

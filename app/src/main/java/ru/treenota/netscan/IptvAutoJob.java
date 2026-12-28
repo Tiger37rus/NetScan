@@ -24,9 +24,22 @@ final class IptvAutoJob {
     }
     synchronized void addStream(IptvAutoHit hit){
         if(hit==null)return;
-        for(IptvAutoHit old:streams)if(old.key().equals(hit.key()))return;
+        for(IptvAutoHit old:streams)if(old.key().equals(hit.key())){
+            old.merge(hit);
+            return;
+        }
         for(IptvAutoService service:services)suggest(hit,service);
         streams.add(hit);
+    }
+    synchronized void ensureCandidates(){
+        for(IptvAutoHint hint:planned){
+            if(hint==null || hint.port<=0)continue;
+            addStream(IptvAutoHit.candidate(hint));
+        }
+        for(IptvAutoHint hint:groups){
+            if(hint==null || hint.port<=0)continue;
+            addStream(IptvAutoHit.candidate(hint));
+        }
     }
     synchronized void addGroup(IptvAutoHint hint){
         if(hint==null)return;
@@ -82,8 +95,8 @@ final class IptvAutoJob {
             +"Подтверждённые IPTV-потоки "+confirmed()+"\nНазвания из сети "+named()+"\n"
             +"Неподтверждённые multicast-группы "+IptvSearchView.unconfirmedGroups(streams(),groups()).size()+"\n"
             +"Плейлисты и сервисы "+services().size()+"\n";
-        if(plannedCount>0)text+="Проверка известных адресов: "+checked+" из "+plannedCount+"\n";
-        if(IptvSearchView.showEmptyResult(done,confirmed()))text+=IptvDiscover.empty()+"\n";
+        if(plannedCount>0)text+="Проверка кандидатов: "+checked+" из "+plannedCount+"\n";
+        if(IptvSearchView.showEmptyResult(done,IptvSearchView.cards(streams()).size()))text+=IptvDiscover.empty()+"\n";
         return text;
     }
 }
