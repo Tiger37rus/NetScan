@@ -56,6 +56,7 @@ final class IptvAutoSession {
                     job.take(discover);
                 }
             }
+            if(!stop())resolveNames(job,buffer);
         }finally{
             leave();
             run.iptvWantFilter=false;
@@ -96,7 +97,8 @@ final class IptvAutoSession {
         try{
             while(!stop() && clock.getAsLong()<until){
                 membership.tick(clock.getAsLong());
-                int n=input.read(buffer,80);
+                int wait=(int)Math.max(1,(until-clock.getAsLong()+999_999L)/1_000_000L);
+                int n=input.read(buffer,Math.min(wait,80));
                 if(n<=0)continue;
                 observeQuery(buffer,n,clock.getAsLong());
                 discover.frame(buffer,n,clock.getAsLong());
@@ -114,6 +116,28 @@ final class IptvAutoSession {
         if(hit!=null && hit.mpeg)
             job.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
         else if(hit==null)LinkHub.note("IPTV · "+hint.group+":"+hint.port+" · "+probe.miss());
+    }
+    private void resolveNames(IptvAutoJob job,byte[] buffer){
+        IptvAutoNames names=new IptvAutoNames(job);
+        while(!stop()){
+            IptvAutoHit target=names.next(clock.getAsLong());
+            if(target==null)return;
+            run.stage(job.report(System.currentTimeMillis()));
+            if(!membership.join(target.group,"",clock.getAsLong()))continue;
+            try{
+                while(!stop()){
+                    long now=clock.getAsLong();
+                    int left=names.remainingMs(now);
+                    if(left==0)break;
+                    membership.tick(now);
+                    int n=input.read(buffer,Math.min(left,80));
+                    if(n<=0 || stop())continue;
+                    now=clock.getAsLong();
+                    observeQuery(buffer,n,now);
+                    names.frame(buffer,n,now);
+                }
+            }finally{leave();}
+        }
     }
     private void observeQuery(byte[] b,int n,long now){
         if(n>=34 && b[23]==2)membership.query(IptvParse.ipv4(b,n),now);

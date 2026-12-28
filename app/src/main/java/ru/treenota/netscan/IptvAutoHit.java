@@ -37,6 +37,10 @@ final class IptvAutoHit {
         lastNs=now;
         if(firstNs>0 && lastNs>firstNs)bps=(int)(bytes*8_000_000_000L/(lastNs-firstNs));
     }
+    boolean hasName(){
+        String title=name;
+        return !title.isEmpty() && !title.equals("-") && !title.equals(key());
+    }
     String key(){return group+":"+port;}
     IptvScanHit scanHit(){
         return new IptvScanHit(group,port,mpeg,rtp,format,bps,packets,access,name);

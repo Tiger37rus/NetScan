@@ -133,6 +133,151 @@ public class IptvAutoTest {
         assertTrue(run.iptvAuto.done);
     }
 
+    private static byte[] pat(){return IptvServiceInfoTest.pat();}
+    private static byte[] title(){return IptvServiceNamesTest.sdt(11,1,"Кино");}
+    private IptvAutoHit stream(int port){
+        return new IptvAutoHit("239.10.37.1",port,"10.0.0.8","MPEG-TS",true,false,"UDP","",pat(),1);
+    }
+
+    @Test public void onlyConfirmedUnnamedStreamsNeedAnotherPass(){
+        IptvAutoJob job=new IptvAutoJob(1);
+        IptvAutoHit named=stream(5500);
+        named.note(title(),1000);
+        job.addStream(named);
+        job.addStream(new IptvAutoHit(new IptvScanHit("239.10.37.2",5500,false,false,"UDP",0,1),"test"));
+        job.addGroup(new IptvAutoHint("239.10.37.3",5500,"UDP",false));
+        assertNull(new IptvAutoNames(job).next(0));
+        job.addStream(stream(5501));
+        job.addStream(stream(5501));
+        IptvAutoNames pass=new IptvAutoNames(job);
+        assertEquals(5501,pass.next(0).port);
+        assertEquals(1,job.named());
+        assertEquals(2,job.confirmed());
+        assertNull(pass.next(1_500_000_000L));
+    }
+
+    @Test public void secondPassChecksDestinationAndSourceAndPreservesMeasurements(){
+        IptvAutoJob job=new IptvAutoJob(1);
+        IptvAutoHit hit=stream(5500);
+        job.addStream(hit);
+        IptvAutoNames pass=new IptvAutoNames(job);
+        pass.next(0);
+        pass.payload(pat(),1);
+        byte[] other=IptvAddress.parse("239.10.37.2");
+        for(byte[] b:new byte[][]{udpIp(other,5500,source,title()),udpIp(group,5501,source,title()),
+                udpIp(group,5500,local,title())}){
+            byte[] frame=eth(group,b);
+            pass.frame(frame,frame.length,2);
+        }
+        assertEquals(0,job.named());
+        byte[] good=eth(group,udpIp(group,5500,source,title()));
+        pass.frame(good,good.length,1_000_000_000L);
+        assertEquals(0,pass.remainingMs(1_000_000_000L));
+        assertEquals("Кино",job.confirmedHits().get(0).name);
+        assertEquals(1,hit.packets);
+        assertEquals(188,hit.bytes);
+        assertEquals(1,job.named());
+    }
+
+    @Test public void timeoutKeepsAddressAndNextChannelNeedsItsOwnTables(){
+        IptvAutoJob job=new IptvAutoJob(1);
+        job.addStream(stream(5500));
+        job.addStream(stream(5501));
+        IptvAutoNames pass=new IptvAutoNames(job);
+        pass.next(0);
+        assertEquals(1500,pass.remainingMs(0));
+        pass.payload(pat(),10);
+        assertEquals(1,pass.remainingMs(1_499_999_999L));
+        pass.payload(title(),1_500_000_001L);
+        assertEquals(0,pass.remainingMs(1_500_000_001L));
+        assertEquals("239.10.37.1:5500",job.confirmedHits().get(0).title(null));
+        assertEquals(5501,pass.next(1_600_000_000L).port);
+        byte[] rtp=new byte[200];rtp[0]=(byte)128;
+        System.arraycopy(title(),0,rtp,12,188);
+        pass.payload(rtp,1_700_000_000L);
+        assertEquals(0,job.named());
+        pass.payload(pat(),1_800_000_000L);
+        assertEquals("Кино",job.confirmedHits().get(1).name);
+        assertNull(pass.next(1_800_000_000L));
+    }
+
+    @Test public void usbFastPassThenLateTitleStopsEarlyAndLeavesGroup(){
+        CableRun run=new CableRun(CableRun.Mode.IPTV,s->{});
+        IptvAutoJob job=run.iptvAuto=new IptvAutoJob(1);
+        job.planned.add(new IptvAutoHint("239.10.37.1",5500,"test",false));
+        long[] time={0},fast={0},names={0};
+        List<byte[]> sent=new ArrayList<>();
+        new IptvAutoSession((b,t)->{
+            time[0]+=t*1_000_000L;
+            byte[] data;
+            if(job.stage.startsWith("Проверка известных")){
+                fast[0]+=t;
+                data=pat();
+            }else if(job.stage.startsWith("Уточняем")){
+                names[0]+=t;
+                data=names[0]<1000?pat():title();
+            }else return -1;
+            byte[] frame=eth(group,udpIp(group,5500,source,data));
+            System.arraycopy(frame,0,b,0,frame.length);
+            return frame.length;
+        },q->{sent.add(q);return q.length;},run,mac,local,()->time[0]).open(new byte[2048]);
+        assertEquals(200,fast[0]);
+        assertTrue(names[0]>=1000 && names[0]<1500);
+        assertEquals("Кино",job.confirmedHits().get(0).name);
+        assertEquals("Поиск завершён",job.stage);
+        assertFalse(run.iptvWantFilter);
+        byte[] last=ipOf(sent.get(sent.size()-1));
+        assertEquals(Igmp.LEAVE,Igmp.type(last,last.length));
+    }
+
+    @Test public void attachedSearchUsesPumpAndKeepsResultsAfterStop(){
+        CableRun run=new CableRun(CableRun.Mode.STATIC,s->{});
+        IptvAutoJob job=run.iptvAuto=new IptvAutoJob(1);
+        job.addStream(stream(5500));
+        job.addStream(stream(5501));
+        job.addStream(stream(5502));
+        List<byte[]> sent=new ArrayList<>();
+        LanMarker.Output out=q->{sent.add(q);return q.length;};
+        long[] time={0};
+        java.util.function.LongSupplier clock=()->time[0];
+        for(long ms:new long[]{0,6000,7500,9000,10500}){
+            time[0]=ms*1_000_000L;
+            IptvAutoAttach.pump(run,out,mac,local,clock);
+        }
+        assertTrue(job.stage.contains("1 из 3"));
+        for(byte[] data:new byte[][]{pat(),title()}){
+            byte[] frame=eth(group,udpIp(group,5500,source,data));
+            IptvAutoAttach.frame(run,frame,frame.length,10_600_000_000L);
+        }
+        time[0]=10_610_000_000L;
+        IptvAutoAttach.pump(run,out,mac,local,clock);
+        assertTrue(job.stage.contains("2 из 3"));
+        IptvAutoAttach.halt(run);
+        assertTrue(job.done && job.cancelled);
+        assertEquals(3,job.confirmed());
+        assertEquals(1,job.named());
+        assertFalse(run.cancelled());
+        assertNull(run.iptvAutoAttach);
+        assertFalse(run.iptvWantFilter);
+        byte[] last=ipOf(sent.get(sent.size()-1));
+        assertEquals(Igmp.LEAVE,Igmp.type(last,last.length));
+    }
+
+    @Test public void lateDataAfterCancellationCannotChangeResults(){
+        IptvAutoJob job=new IptvAutoJob(1);
+        job.addStream(stream(5500));
+        job.addStream(stream(5501));
+        IptvAutoNames pass=new IptvAutoNames(job);
+        pass.next(0);
+        pass.payload(pat(),10);
+        job.cancelled=true;
+        job.finish(100,"Поиск остановлен");
+        pass.payload(title(),20);
+        assertEquals(0,job.named());
+        assertNull(pass.next(30));
+        assertEquals("Поиск остановлен",job.stage);
+    }
+
     private byte[] sapPacket(String sdp){
         byte[] body=sdp.getBytes(StandardCharsets.ISO_8859_1);
         byte[] sap=new byte[8+body.length];

@@ -27,8 +27,8 @@ android {
         applicationId 'ru.treenota.netscan'
         minSdk 26
         targetSdk 35
-        versionCode 98
-        versionName '0.0.98 Alpha'
+        versionCode 99
+        versionName '0.0.99 Alpha'
         ndk {
             abiFilters 'arm64-v8a'
         }

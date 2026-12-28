@@ -10,6 +10,7 @@ final class IptvAutoAttach {
     private final java.util.function.LongSupplier clock;
     private final IptvDiscover discover=new IptvDiscover();
     private int phase;
+    private IptvAutoNames names;
     private long untilNs;
     private int probeAt;
     private IptvScan.Probe probe;
@@ -57,6 +58,10 @@ final class IptvAutoAttach {
         if(request.cancelled || request.done || run.cancelled() || LinkHub.haltIo){stop();return;}
         long now=clock.getAsLong();
         membership.tick(now);
+        if(names!=null){
+            if(names.remainingMs(now)==0)nextName(now);
+            return;
+        }
         if(untilNs==0)startPhase(0,now);
         if(now<untilNs)return;
         if(phase==0)startPhase(1,now);
@@ -93,7 +98,7 @@ final class IptvAutoAttach {
         request.take(discover);
         IptvAutoSession.refreshPlan(request);
         if(request.confirmed()>0 || request.planned.isEmpty()){
-            complete();
+            nextName(now);
             return;
         }
         phase=4;
@@ -106,7 +111,7 @@ final class IptvAutoAttach {
         finishProbe();
         probeAt++;
         request.checked=probeAt;
-        if(probeAt>=request.planned.size()){complete();return;}
+        if(probeAt>=request.planned.size()){nextName(now);return;}
         startProbe(now);
     }
     private void startProbe(long now){
@@ -125,8 +130,19 @@ final class IptvAutoAttach {
         probe=null;
         request.take(discover);
     }
+    private void nextName(long now){
+        leave();
+        if(names==null)names=new IptvAutoNames(request);
+        IptvAutoHit target=names.next(now);
+        if(target==null){complete();return;}
+        join(target.group);
+    }
     private void feed(byte[] buffer,int n,long now){
         observeQuery(buffer,n,now);
+        if(names!=null){
+            names.frame(buffer,n,now);
+            return;
+        }
         discover.frame(buffer,n,now);
         request.take(discover);
         if(probe==null)return;

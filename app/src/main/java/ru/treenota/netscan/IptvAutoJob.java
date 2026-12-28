@@ -54,6 +54,11 @@ final class IptvAutoJob {
         for(IptvAutoHit hit:streams)if(hit.mpeg)n++;
         return n;
     }
+    synchronized int named(){
+        int n=0;
+        for(IptvAutoHit hit:streams)if(hit.mpeg && hit.hasName())n++;
+        return n;
+    }
     synchronized List<IptvScanHit> confirmedHits(){
         List<IptvScanHit> out=new ArrayList<>();
         for(IptvAutoHit hit:streams)if(hit.mpeg)out.add(hit.scanHit());
@@ -74,7 +79,7 @@ final class IptvAutoJob {
     String report(long nowMs){
         String text=stage+"\n"
             +"Прошло "+(elapsedMs(nowMs)/1000)+" с\n"
-            +"Подтверждённые IPTV-потоки "+confirmed()+"\n"
+            +"Подтверждённые IPTV-потоки "+confirmed()+"\nНазвания из сети "+named()+"\n"
             +"Неподтверждённые multicast-группы "+IptvSearchView.unconfirmedGroups(streams(),groups()).size()+"\n"
             +"Плейлисты и сервисы "+services().size()+"\n";
         if(plannedCount>0)text+="Проверка известных адресов: "+checked+" из "+plannedCount+"\n";

@@ -981,7 +981,7 @@ public final class MainActivity extends Activity {
     private IptvAutoJob iptvAutoJob;
     private boolean iptvScanManual;
     private String iptvScanStart="239.1.1.1",iptvScanEnd="239.1.1.254",iptvScanPort="1234",iptvScanWait="200";
-    private int iptvScanShown,iptvAutoShown,iptvSearchSeq;
+    private int iptvScanShown,iptvSearchSeq;
     private boolean iptvSearchSettled,iptvGroupsOpen;
     private final IptvDialogNav iptvDialogs=new IptvDialogNav();
     private AlertDialog iptvSettingsDialog,iptvNetDialog;
@@ -1756,7 +1756,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void fillAutoScan(){
-        label(devices,"Экспериментальный поиск без ввода адресов. Сначала слушаются объявления сети, затем проверяются только известные адреса.",14);
+        label(devices,"Сначала ищем потоки по объявлениям сети и известным адресам. Затем уточняем недостающие названия — до 1,5 с на канал.",14);
         boolean running=iptvScanRunning();
         button(devices,IptvSearchView.actionLabel(running),v->{
             if(iptvScanRunning()){stopIptvScan();scan();return;}
@@ -1764,16 +1764,15 @@ public final class MainActivity extends Activity {
         });
         iptvScanView=label(card(devices,surface),iptvAutoJob==null?"Поиск ещё не запускался":iptvAutoJob.report(System.currentTimeMillis()),14);
         iptvScanView.setLineSpacing(dp(3),1f);
-        if(iptvAutoJob==null)return;
+        if(iptvAutoJob==null || !iptvAutoJob.done)return;
         java.util.List<IptvAutoHit> streams=IptvSearchView.confirmedStreams(iptvAutoJob.streams());
         java.util.List<IptvAutoHint> groups=IptvSearchView.unconfirmedGroups(iptvAutoJob.streams(),iptvAutoJob.groups());
         java.util.List<IptvAutoService> services=iptvAutoJob.services();
-        iptvAutoShown=iptvAutoJob.streams().size()+iptvAutoJob.groups().size()+services.size();
         if(!streams.isEmpty()){
             label(devices,"Найденные IPTV-потоки",16).setTypeface(Typeface.DEFAULT_BOLD);
             for(IptvAutoHit hit:streams)autoHitRow(hit);
         }
-        if(!iptvAutoJob.confirmedHits().isEmpty() && iptvAutoJob.done)
+        if(!streams.isEmpty())
             button(devices,"Добавить все найденные каналы",v->addScanHits(iptvAutoJob.confirmedHits()));
         if(IptvSearchView.showGroups(groups)){
             button(devices,IptvSearchView.groupsCaption(iptvGroupsOpen,groups.size()),v->{
@@ -2083,8 +2082,6 @@ public final class MainActivity extends Activity {
         if(iptvScanOpen && iptvScanView!=null && !iptvScanManual && iptvAutoJob!=null && iptvAutoJob.current(iptvSearchSeq))
             iptvScanView.setText(iptvAutoJob.report(System.currentTimeMillis()));
         if(iptvScanOpen && iptvScanManual && iptvScanJob!=null && iptvScanJob.hits().size()!=iptvScanShown)scan();
-        if(iptvScanOpen && !iptvScanManual && iptvAutoJob!=null
-            && iptvAutoJob.streams().size()+iptvAutoJob.groups().size()+iptvAutoJob.services().size()!=iptvAutoShown)scan();
         if(iptvScanJob!=null && iptvScanJob.done){
             CableRun live=LinkHub.run;
             if(live!=null && live.iptvScan==iptvScanJob){live.iptvScan=null;if(live.iptv==null && live.iptvAuto==null)live.iptvWantFilter=false;}
@@ -2230,7 +2227,6 @@ public final class MainActivity extends Activity {
         iptvAutoJob.generation=iptvSearchSeq;
         iptvAutoJob.planned.addAll(IptvAutoPlan.candidates(book(),
             getSharedPreferences(IptvLibrary.PREFS,0).getString("found",""),iptvAutoJob));
-        iptvAutoShown=0;
         iptvOpen=true;
         iptvScanOpen=true;
         iptvScanManual=false;

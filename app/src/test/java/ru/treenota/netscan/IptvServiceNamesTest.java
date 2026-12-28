@@ -7,7 +7,7 @@ import static org.junit.Assert.*;
 import static ru.treenota.netscan.IptvServiceInfoTest.*;
 
 public class IptvServiceNamesTest {
-    private static byte[] sdt(int ts,int id,String title){
+    static byte[] sdt(int ts,int id,String title){
         byte[] text=title.getBytes(StandardCharsets.UTF_8);
         int[] body=new int[14+text.length];
         int[] head={0,1,255,0,id,255,128,6+text.length,72,4+text.length,1,0,1+text.length,21};

@@ -36,6 +36,7 @@ final class IptvAutoSystem {
                     job.checked=i+1;
                 }
             }
+            resolveNames(network,iface,job,run);
         }catch(Exception e){
             job.stage="Системный автоматический поиск не удалось открыть.";
         }finally{
@@ -87,6 +88,8 @@ final class IptvAutoSystem {
             long until=System.nanoTime()+IptvAutoSession.PROBE_MS*1_000_000L;
             while(!run.cancelled() && !LinkHub.haltIo && System.nanoTime()<until){
                 try{
+                    int wait=(int)Math.max(1,(until-System.nanoTime()+999_999L)/1_000_000L);
+                    socket.setSoTimeout(Math.min(wait,IptvAutoSession.PROBE_MS));
                     DatagramPacket packet=new DatagramPacket(buf,buf.length);
                     socket.receive(packet);
                     byte[] payload=new byte[packet.getLength()];
@@ -102,17 +105,46 @@ final class IptvAutoSystem {
         if(hit!=null && hit.mpeg)
             job.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
     }
+    private static void resolveNames(Network network,String iface,IptvAutoJob job,CableRun run){
+        IptvAutoNames names=new IptvAutoNames(job);
+        byte[] buf=new byte[2048];
+        while(!run.cancelled() && !LinkHub.haltIo){
+            IptvAutoHit target=names.next(System.nanoTime());
+            if(target==null)return;
+            run.stage(job.report(System.currentTimeMillis()));
+            try(MulticastSocket socket=bind(network,iface,target.group,target.port)){
+                DatagramPacket packet=new DatagramPacket(buf,buf.length);
+                while(!run.cancelled() && !LinkHub.haltIo){
+                    int left=names.remainingMs(System.nanoTime());
+                    if(left==0)break;
+                    socket.setSoTimeout(Math.min(left,100));
+                    packet.setLength(buf.length);
+                    try{socket.receive(packet);}
+                    catch(java.net.SocketTimeoutException timeout){continue;}
+                    if(!target.sourceIp.isEmpty() && !target.sourceIp.equals(packet.getAddress().getHostAddress()))continue;
+                    names.payload(java.util.Arrays.copyOf(buf,packet.getLength()),System.nanoTime());
+                }
+            }catch(Exception e){
+                LinkHub.note("IPTV · не удалось уточнить название "+target.key());
+            }
+        }
+    }
     private static MulticastSocket bind(Network network,String iface,String group,int port) throws Exception{
         MulticastSocket socket=new MulticastSocket(null);
-        socket.setReuseAddress(true);
-        socket.bind(new InetSocketAddress(port));
-        socket.setSoTimeout(200);
-        network.bindSocket(socket);
-        InetAddress address=InetAddress.getByName(group);
-        NetworkInterface nif=iface==null || iface.isEmpty()?null:NetworkInterface.getByName(iface);
-        if(nif!=null)socket.joinGroup(new InetSocketAddress(address,port),nif);
-        else socket.joinGroup(address);
-        return socket;
+        try{
+            socket.setReuseAddress(true);
+            socket.bind(new InetSocketAddress(port));
+            socket.setSoTimeout(200);
+            network.bindSocket(socket);
+            InetAddress address=InetAddress.getByName(group);
+            NetworkInterface nif=iface==null || iface.isEmpty()?null:NetworkInterface.getByName(iface);
+            if(nif!=null)socket.joinGroup(new InetSocketAddress(address,port),nif);
+            else socket.joinGroup(address);
+            return socket;
+        }catch(Exception e){
+            socket.close();
+            throw e;
+        }
     }
     private static void leave(MulticastSocket socket,InetAddress group){
         if(socket==null || group==null)return;
