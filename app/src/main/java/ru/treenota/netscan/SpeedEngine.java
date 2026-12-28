@@ -8,7 +8,7 @@ import java.util.Random;
 
 /** All I/O is driven by the existing USB session's reader thread. */
 final class SpeedEngine {
-    private enum Phase { DNS, CONNECT, PARAMS, CREATE, STREAMS, RUNNING, EXCHANGE, HEADER, BODY, DISPLAY, DONE }
+    private enum Phase { RETRY, DNS, CONNECT, PARAMS, CREATE, STREAMS, RUNNING, EXCHANGE, HEADER, BODY, DISPLAY, DONE }
     private static final long SECOND=1_000_000_000L;
     private static final int EMPTY=-256;
     final SpeedJob job;
@@ -25,7 +25,7 @@ final class SpeedEngine {
     private int dnsId,dnsPort,dnsAttempts,serverIndex,portIndex,attempts,resultSize;
     private int nextLocal=36000+random.nextInt(10000);
     private long phaseAt,lastDns,sampleAt,sampled,now,searchAt;
-    private boolean reverse=true,started,dnsSent;
+    private boolean reverse=true,started,dnsSent,busyRetried;
     private long[] measured;
     private int[] retries;
     SpeedEngine(SpeedJob job,SpeedPort port,List<IperfCatalog.Server> catalog){
@@ -38,6 +38,12 @@ final class SpeedEngine {
         if(job.done)return;
         if(job.stop){close("Остановлено");return;}
         if(!started){started=true;searchAt=now;beginHost();}
+        if(phase==Phase.RETRY){
+            // Keep the USB reader free to service the session and cancellation.
+            if(now-phaseAt<2*SECOND)return;
+            searchAt=now;
+            enter(Phase.CONNECT,"Повторное подключение");
+        }
         if(phase==Phase.DNS || phase==Phase.CONNECT || phase==Phase.PARAMS || phase==Phase.CREATE){
             if(now-searchAt>=24*SECOND){close("Истекло время выбора сервера · "+job.stage);return;}
         }
@@ -177,7 +183,7 @@ final class SpeedEngine {
                 if(state==Iperf3.TEST_START)state=readState();
                 if(state==EMPTY)return;
                 if(state!=Iperf3.TEST_RUNNING){unexpected(state);return;}
-                sampled=0;sampleAt=now;job.liveMbps=0;
+                sampled=0;sampleAt=now;job.clearTrace();
                 enter(Phase.RUNNING,reverse?"Загрузка":"Отдача");
                 measure();
                 break;
@@ -232,7 +238,8 @@ final class SpeedEngine {
         }
         job.retx=retransmits;
         if(now-sampleAt>=200_000_000L){
-            job.sample((float)mbps(total-sampled,(now-sampleAt)/1_000_000L));sampleAt=now;sampled=total;
+            job.sample(now-phaseAt,(float)mbps(total-sampled,(now-sampleAt)/1_000_000L),!reverse);
+            sampleAt=now;sampled=total;
         }
         if(!end)return;
         if(total==0){close(job.stage+" · нет подтверждённых данных");return;}
@@ -254,13 +261,23 @@ final class SpeedEngine {
         return false;
     }
     private void unexpected(int state){
+        if(state==Iperf3.ACCESS_DENIED && (phase==Phase.PARAMS || phase==Phase.CREATE)){
+            if(!job.auto && !busyRetried){
+                busyRetried=true;
+                reset(true);
+                enter(Phase.RETRY,"Сервер занят · повтор через 2 с");
+                return;
+            }
+            next("Сервер занят · выберите другой",true);
+            return;
+        }
         next("iPerf3 · "+Iperf3.stateName(state),false);
     }
     private void complete(){
         control.close();drive(control);
         reset(false);
         if(reverse){
-            reverse=false;job.liveMbps=0;searchAt=now;
+            reverse=false;job.clearTrace();searchAt=now;
             enter(Phase.CONNECT,"Готовим отдачу");
         }else close("");
     }
@@ -268,7 +285,8 @@ final class SpeedEngine {
         LinkHub.note("Speedtest · "+job.host+":"+job.port+" · "+why);
         job.timeouts++;
         // Keep both directions on the same endpoint. Never silently mix measurements.
-        if(!job.auto || !reverse || job.downBytes>0 || ++attempts>=8 || serverIndex>=catalog.size()){
+        if(!job.auto || !reverse || job.downBytes>0 || phase==Phase.RUNNING
+                || ++attempts>=8 || serverIndex>=catalog.size()){
             close(why);return;
         }
         reset(true);

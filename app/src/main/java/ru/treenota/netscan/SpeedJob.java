@@ -9,28 +9,33 @@ final class SpeedJob {
     volatile String stage="Ожидание",reason="",server="",host="",ip="";
     volatile int port,streams=Iperf3.STREAMS,retx,timeouts,usbFail;
     volatile long downBytes,upBytes,downMs,upMs,rttMs,usbRx,usbTx;
-    volatile double liveMbps,downMbps,upMbps;
+    volatile double downMbps,upMbps;
     volatile boolean auto=true,manual;
-    final List<Float> samples=new ArrayList<>();
-    void sample(float mbps){
-        liveMbps=mbps;
-        synchronized(samples){
-            samples.add(mbps);
-            if(samples.size()>120)samples.remove(0);
+    // A trace belongs to one direction only. Never feed an average back to the live dial.
+    static final class Point {
+        final float progress,mbps;
+        final boolean upload;
+        Point(long elapsedNs,float mbps,boolean upload){
+            progress=Math.min(1f,elapsedNs/(Iperf3.SECONDS*1_000_000_000f));
+            this.mbps=mbps;this.upload=upload;
         }
     }
-    float[] chart(){
-        synchronized(samples){
-            float[] out=new float[samples.size()];
-            for(int i=0;i<out.length;i++)out[i]=samples.get(i);
-            return out;
-        }
+    private final List<Point> samples=new ArrayList<>();
+    private static final Point[] EMPTY=new Point[0];
+    synchronized void sample(long elapsedNs,float mbps,boolean upload){
+        if(stop || done)return;
+        if(!samples.isEmpty() && samples.get(0).upload!=upload)samples.clear();
+        samples.add(new Point(elapsedNs,mbps,upload));
     }
+    synchronized Point[] chart(){
+        return done || stop || samples.isEmpty()?EMPTY:samples.toArray(EMPTY);
+    }
+    synchronized void clearTrace(){samples.clear();}
     void finish(String why){
         if(done)return;
         reason=why==null?"":why;
         stage=reason.isEmpty()?"Готово":reason;
-        done=true;stop=true;
+        done=true;stop=true;clearTrace();
     }
     static String number(double mbps){
         if(mbps<=0)return "—";

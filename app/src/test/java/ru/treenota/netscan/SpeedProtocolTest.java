@@ -131,14 +131,96 @@ public class SpeedProtocolTest {
         assertEquals(37,c.consume(payload()).length);
         return c;
     }
-    @Test public void busyServerReusesAddressForNextPort(){
+    @Test public void nonBusyErrorReusesAddressForNextPort(){
         start(HOST,true);
         byte[] reply=answer(sent.remove());
         engine.input(reply,reply.length,now);tick();
-        Peer c=control();c.state(-1);tick();tick();
+        Peer c=control();c.state(Iperf3.SERVER_ERROR);tick();tick();
         byte[] syn=payload();
         assertEquals(6,syn[9]);assertEquals(5202,word(syn,22));
         assertEquals(1,path.dnsTx);
+    }
+    @Test public void autoBusyMovesToAnotherHostBeforeMeasurement(){
+        start("192.0.2.1",true);
+        control().state(Iperf3.ACCESS_DENIED);tick();tick();
+        assertFalse(job.done);assertEquals("other.example",job.host);
+        assertEquals(3333,job.port);assertEquals(1,path.dnsTx);
+    }
+    @Test public void manualBusyRetriesOnceAfterTwoSecondsOnSameEndpoint(){
+        start("192.0.2.1",false);
+        control().state(Iperf3.ACCESS_DENIED);tick();
+        assertFalse(job.done);sent.clear();
+        now+=SECOND;tick();assertTrue(sent.isEmpty());
+        now+=SECOND;tick();
+        Peer retry=control();
+        assertEquals(5201,word(retry.syn,22));
+        assertArrayEquals(SERVER,Arrays.copyOfRange(retry.syn,16,20));
+        retry.state(Iperf3.ACCESS_DENIED);tick();
+        assertTrue(job.done);assertTrue(job.reason.contains("занят"));
+        assertTrue(job.keepSession);assertEquals(0,job.downBytes);
+    }
+    @Test public void stopDuringBusyWaitNeverReconnects(){
+        start("192.0.2.1",false);
+        control().state(Iperf3.ACCESS_DENIED);tick();sent.clear();
+        job.stop=true;tick();now+=3*SECOND;tick();
+        assertTrue(job.done);assertEquals("Остановлено",job.reason);
+        assertTrue(sent.isEmpty());assertTrue(job.keepSession);
+    }
+    @Test public void manualRetryCanFinishBothDirections(){
+        start("192.0.2.1",false);job.manual=true;
+        control().state(Iperf3.ACCESS_DENIED);tick();
+        now+=2*SECOND;tick();
+        direction(true);tick();direction(false);
+        assertTrue(job.done);assertEquals("",job.reason);
+        assertEquals(4000,job.downBytes);assertEquals(23360,job.upBytes);
+        assertEquals(0,job.chart().length);
+    }
+    @Test public void busyUploadDoesNotSwitchAutoServerOrEraseDownload(){
+        start("192.0.2.1",true);direction(true);tick();
+        control().state(Iperf3.ACCESS_DENIED);tick();
+        assertTrue(job.done);assertEquals("192.0.2.1",job.host);
+        assertEquals(5201,job.port);assertEquals(4000,job.downBytes);
+        assertEquals(0,job.upBytes);assertEquals(0,job.chart().length);
+    }
+    @Test public void busyUploadRetriesOnlyUploadOnSelectedServer(){
+        start("192.0.2.1",false);direction(true);tick();
+        control().state(Iperf3.ACCESS_DENIED);tick();
+        assertFalse(job.done);assertEquals(4000,job.downBytes);
+        now+=2*SECOND;tick();direction(false);
+        assertEquals("",job.reason);assertTrue(job.done);
+        assertEquals(4000,job.downBytes);assertEquals(23360,job.upBytes);
+    }
+    @Test public void traceKeepsTimeAxisAndSeparatesDirections(){
+        job.sample(SECOND,50,false);
+        SpeedJob.Point first=job.chart()[0];
+        job.sample(4*SECOND,75,false);
+        assertEquals(first,job.chart()[0]);
+        assertEquals(0.125,first.progress,0.0001);
+        assertEquals(0.5,job.chart()[1].progress,0.0001);
+        job.sample(SECOND,12,true);
+        assertEquals(1,job.chart().length);assertTrue(job.chart()[0].upload);
+        job.sample(9*SECOND,14,true);
+        assertEquals(1,job.chart()[1].progress,0.0001);
+        job.stop=true;assertEquals(0,job.chart().length);
+    }
+    @Test public void terminalStatesHideTraceWithoutChangingMeasuredRate(){
+        for(String reason:new String[]{"","Остановлено","Отказ сервера"}){
+            SpeedJob run=new SpeedJob();
+            run.downMbps=51.1;run.sample(SECOND,20,true);
+            run.finish(reason);run.sample(2*SECOND,5,true);
+            assertEquals(0,run.chart().length);
+            assertEquals(51.1,run.downMbps,0.0001);
+        }
+    }
+    @Test public void catalogSupportsLocalAndOriginalSearch(){
+        IperfCatalog.Server s=new IperfCatalog.Server("MTS Moscow","Moscow",HOST,new int[]{3333});
+        assertEquals("МТС · Москва",s.title());
+        assertTrue(s.matches("  мОсК  мтс "));assertTrue(s.matches("Mts Mos"));
+        assertTrue(s.matches("example:3333"));assertTrue(s.matches(""));
+        assertFalse(s.matches("Барнаул"));
+        IperfCatalog.Server b=new IperfCatalog.Server("Ertelecom Saint Petersburg","Saint Petersburg",HOST,new int[]{5201});
+        assertEquals("Санкт-Петербург",b.cityName());assertTrue(b.matches("эртелеком петер"));
+        assertEquals("Unknown",new IperfCatalog.Server("ISP","Unknown",HOST,new int[]{5201}).cityName());
     }
     @Test public void silentControlTimesOutWithoutInventingSpeed(){
         start("192.0.2.1",false);control();

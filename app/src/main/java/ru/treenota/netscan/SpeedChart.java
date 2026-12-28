@@ -1,5 +1,6 @@
 package ru.treenota.netscan;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
 import android.view.View;
@@ -9,24 +10,71 @@ final class SpeedChart extends View {
     private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path history=new Path();
     private final RectF dial=new RectF();
-    private final int ink,accent,muted,track;
+    private final int ink,accent,up,muted,track;
     private final float dp;
-    private float[] samples=new float[0];
-    private float speed,peak;
+    private final ValueAnimator motion=ValueAnimator.ofFloat(0,1);
+    private SpeedJob.Point latest;
+    private float speed,from,target;
+    private int scale=100,tint;
     private String value="—";
-    SpeedChart(Context context,int ink,int accent,int muted,int track){
+    private LinearGradient fill;
+    private final Matrix matrix=new Matrix();
+    private final Path line=new Path();
+    private float firstProgress;
+
+    SpeedChart(Context context,int ink,int accent,int up,int muted,int track){
         super(context);
-        this.ink=ink;this.accent=accent;this.muted=muted;this.track=track;
+        this.ink=ink;this.accent=accent;this.up=up;this.muted=muted;this.track=track;
+        tint=accent;
         dp=getResources().getDisplayMetrics().density;
         pen.setTextAlign(Paint.Align.CENTER);pen.setStrokeCap(Paint.Cap.ROUND);
         pen.setStrokeJoin(Paint.Join.ROUND);
+        motion.setDuration(240);
+        motion.setInterpolator(new android.view.animation.LinearInterpolator());
+        motion.addUpdateListener(a->{
+            speed=from+(target-from)*a.getAnimatedFraction();
+            if(latest==null && a.getAnimatedFraction()>=1f)scale=100;
+            value=latest==null?"—":SpeedJob.number(speed);
+            invalidate();
+        });
+        setContentDescription("Шкала скорости");
     }
-    void update(double mbps,float[] values){
-        speed=(float)mbps;value=SpeedJob.number(mbps);
-        samples=values;peak=Math.max(1,speed);
-        for(float point:values)peak=Math.max(peak,point);
-        setContentDescription(mbps>0?value+" Мбит/с":"Скорость ещё не измерена");
-        invalidate();
+    void update(SpeedJob.Point[] points){
+        SpeedJob.Point next=points.length==0?null:points[points.length-1];
+        if(next==latest)return; // Repeated link callbacks must not restart the animation.
+        motion.cancel();
+        if(next!=null){
+            boolean newDirection=latest==null || latest.upload!=next.upload;
+            if(newDirection)scale=100;
+            tint=next.upload?up:accent;
+            for(SpeedJob.Point point:points){
+                while(point.mbps>scale && scale<100000)scale*=scale==200?5:2;
+            }
+        }
+        latest=next;
+        from=speed;
+        target=next==null?0:next.mbps;
+        setContentDescription(next==null?"Шкала скорости":
+            (next.upload?"Отдача ":"Загрузка ")+SpeedJob.speed(target));
+        rebuildHistory(points);
+        motion.start();
+    }
+    private void rebuildHistory(SpeedJob.Point[] points){
+        history.reset();fill=null;
+        if(points.length<2)return;
+        firstProgress=points[0].progress;
+        // Coordinates are normalized. New samples extend the line, never stretch it.
+        for(int i=0;i<points.length;i++){
+            SpeedJob.Point point=points[i];
+            float y=1-Math.min(1,point.mbps/scale);
+            if(i==0)history.moveTo(point.progress,y);
+            else history.lineTo(point.progress,y);
+        }
+        fill=new LinearGradient(0,0,0,1,(tint&0xffffff)|0x55000000,tint&0xffffff,Shader.TileMode.CLAMP);
+    }
+    @Override protected void onDetachedFromWindow(){
+        motion.cancel();
+        super.onDetachedFromWindow();
     }
     private void stroke(int color,float width){
         pen.setColor(color);pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(width*dp);
@@ -41,12 +89,11 @@ final class SpeedChart extends View {
         float r=Math.min(cx-10*dp,(h-56*dp)/1.16f);
         if(r<=0)return;
         float cy=r+9*dp;
-        int max=100;
-        while(peak>max && max<100000)max*=max==200?5:2;
+        int max=scale;
         dial.set(cx-r,cy-r,cx+r,cy+r);
         stroke(track,7);c.drawArc(dial,172,196,false,pen);
         if(speed>0){
-            stroke(accent,7);c.drawArc(dial,172,196*Math.min(1,speed/max),false,pen);
+            stroke(tint,7);c.drawArc(dial,172,196*Math.min(1,speed/max),false,pen);
         }
         for(int i=0;i<=20;i++){
             double angle=Math.toRadians(172+i*9.8);
@@ -65,17 +112,16 @@ final class SpeedChart extends View {
         text(c,"Мбит/с",cx,cy+3*dp,Math.min(13*dp,r*0.13f),muted,false);
         float bottom=h-3*dp;
         stroke(track,1);c.drawLine(0,bottom,w,bottom,pen);
-        if(samples.length<2)return;
-        history.reset();
-        for(int i=0;i<samples.length;i++){
-            float x=w*i/(samples.length-1),y=bottom-32*dp*samples[i]/peak;
-            if(i==0)history.moveTo(x,y);else history.lineTo(x,y);
-        }
-        stroke(accent,1.8f);c.drawPath(history,pen);
-        history.lineTo(w,bottom);history.lineTo(0,bottom);history.close();
+        if(fill==null)return;
+        float height=32*dp;
+        matrix.setScale(w,height);
+        matrix.postTranslate(0,bottom-height);
+        history.transform(matrix,line);
+        stroke(tint,1.8f);c.drawPath(line,pen);
+        line.lineTo(w*latest.progress,bottom);
+        line.lineTo(w*firstProgress,bottom);line.close();
         pen.setStyle(Paint.Style.FILL);
-        pen.setShader(new LinearGradient(0,bottom-32*dp,0,bottom,
-            (accent&0xffffff)|0x55000000,accent&0xffffff,Shader.TileMode.CLAMP));
-        c.drawPath(history,pen);pen.setShader(null);
+        fill.setLocalMatrix(matrix);
+        pen.setShader(fill);c.drawPath(line,pen);pen.setShader(null);
     }
 }

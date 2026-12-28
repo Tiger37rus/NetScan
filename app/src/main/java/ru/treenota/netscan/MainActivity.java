@@ -201,6 +201,7 @@ public final class MainActivity extends Activity {
         if(!wide)shell.addView(bar,new LinearLayout.LayoutParams(-1,-2));
     }
     private void select(int target){
+        if(target!=2 && speedPicking)closeSpeedPicker();
         if(target!=2){stopIptvUi();iptvOpen=false;iptvScanOpen=false;speedOpen=false;}
         section=target;
         for(int i=0;i<tabs.length;i++){
@@ -975,8 +976,12 @@ public final class MainActivity extends Activity {
     private IptvChannel iptvChannel;
     private boolean iptvPending,iptvOpen,iptvDiag,iptvFull,iptvScanOpen,iptvScanPending;
     private boolean speedOpen;
+    private boolean speedPicking,speedRefreshing;
+    private EditText speedQuery;
+    private LinearLayout speedRows;
+    private android.text.TextWatcher speedFilter;
     private SpeedJob speedJob;
-    private TextView speedDown,speedUp,speedDelay,speedStage,speedServer;
+    private TextView speedDown,speedUp,speedDelay,speedStage,speedServer,speedServerTitle;
     private LinearLayout speedChoice;
     private ImageView speedArrow;
     private SpeedChart speedChart;
@@ -1365,6 +1370,7 @@ public final class MainActivity extends Activity {
         if(iptvDiag){iptvDiag=false;scan();return;}
         if(iptvScanOpen){stopIptvScan();iptvScanOpen=false;scan();return;}
         if(iptvOpen){stopIptvUi();iptvOpen=false;select(2);return;}
+        if(speedPicking){exitSpeedPicker(false);return;}
         if(speedOpen){speedOpen=false;select(2);return;}
         super.onBackPressed();
     }
@@ -1510,6 +1516,7 @@ public final class MainActivity extends Activity {
         devices.removeCallbacks(speedTick);
         speedChart=null;speedStart=null;
         if(speedServers.isEmpty())speedServers=SpeedStore.load(this);
+        if(speedPicking){fillSpeedPicker();return;}
         LinearLayout top=new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         devices.addView(top);
@@ -1541,10 +1548,11 @@ public final class MainActivity extends Activity {
         speedLabel(info,run.ipv4+" · "+adapter,14,ink);
         speedLabel(info,(state.link.isEmpty()?"":state.link+" · ")+"Замер без VPN",13,muted);
         LinearLayout box=card(devices,surface);
-        speedChart=new SpeedChart(this,ink,dark?0xff70baff:accent,muted,track);
+        speedChart=new SpeedChart(this,ink,dark?0xff70baff:accent,good,muted,track);
         box.addView(speedChart,new LinearLayout.LayoutParams(-1,dp(180)));
         speedStage=speedLabel(box,"",14,accent);
         speedStage.setGravity(Gravity.CENTER);
+        speedStage.setMinLines(2);
         speedStage.setTypeface(Typeface.DEFAULT_BOLD);
         speedStage.setPadding(0,dp(5),0,dp(6));
         LinearLayout metrics=new LinearLayout(this);
@@ -1564,8 +1572,11 @@ public final class MainActivity extends Activity {
         LinearLayout description=new LinearLayout(this);description.setOrientation(LinearLayout.VERTICAL);
         description.setPadding(dp(12),0,dp(8),0);
         speedChoice.addView(description,new LinearLayout.LayoutParams(0,-2,1));
-        speedLabel(description,"Сервер измерения",15,ink).setTypeface(Typeface.DEFAULT_BOLD);
+        speedServerTitle=speedLabel(description,"Сервер измерения",15,ink);
+        speedServerTitle.setTypeface(Typeface.DEFAULT_BOLD);
         speedServer=speedLabel(description,"",14,muted);
+        speedServer.setSingleLine(true);
+        speedServer.setEllipsize(android.text.TextUtils.TruncateAt.END);
         speedArrow=new ImageView(this);speedArrow.setImageDrawable(icon(5,accent,16));
         speedChoice.addView(speedArrow,new LinearLayout.LayoutParams(dp(16),dp(16)));
         speedChoice.setOnClickListener(v->chooseSpeedServer());
@@ -1610,24 +1621,113 @@ public final class MainActivity extends Activity {
             job.stop=true;scan();return;
         }
         LinkHub.note("Speedtest · старт · "+NetLink.kind(LinkHub.snapshot())+" · "+job.server+" · подключение не закрывается");
-        scan();
+        refreshSpeedLive();
     }
     private void chooseSpeedServer(){
-        java.util.List<IperfCatalog.Server> list=speedServers.isEmpty()?SpeedStore.load(this):speedServers;
-        String[] rows=new String[list.size()+2];
-        rows[0]="Автоматически";
-        for(int i=0;i<list.size();i++)rows[i+1]=list.get(i).label();
-        rows[rows.length-1]="Свой адрес";
-        dialog().setTitle("Сервер измерения").setItems(rows,(d,i)->{
-            if(i==0){speedAuto=true;speedManualHost="";}
-            else if(i==rows.length-1){askSpeedHost();return;}
-            else{
-                IperfCatalog.Server server=list.get(i-1);
-                speedAuto=false;speedManualHost="";speedHost=server.host;speedPort=server.firstPort();
+        if(speedJob!=null && !speedJob.done)return;
+        speedPicking=true;
+        select(2);
+    }
+    private void closeSpeedPicker(){
+        speedPicking=false;
+        android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if(keyboard!=null)keyboard.hideSoftInputFromWindow(devices.getWindowToken(),0);
+        speedQuery=null;speedRows=null;speedFilter=null;
+    }
+    private void exitSpeedPicker(boolean changed){
+        if(changed)speedJob=null;
+        closeSpeedPicker();
+        select(2);
+    }
+    private void fillSpeedPicker(){
+        LinearLayout top=new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        devices.addView(top);
+        control(top,Shape.BACK,"Назад",v->exitSpeedPicker(false));
+        label(top,"Сервер измерения",19).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        control(top,Shape.UPDATE,"Обновить список",v->refreshSpeedCatalog());
+        serverRow(devices,"Автоматически","Подобрать доступный сервер",speedAuto,v->{
+            speedAuto=true;speedManualHost="";exitSpeedPicker(true);
+        });
+        boolean custom=!speedAuto && !speedManualHost.isEmpty();
+        serverRow(devices,"Свой адрес",custom?speedManualHost+":"+speedPort:"Указать сервер и порт",custom,v->askSpeedHost());
+        EditText query=speedQuery=new EditText(this);
+        query.setHint("Город, оператор или адрес");
+        query.setContentDescription("Поиск по списку серверов");
+        query.setSingleLine(true);query.setTextSize(15);query.setTextColor(ink);
+        query.setHintTextColor(dark?0xffb0bfd0:0xff506277);
+        query.setPadding(dp(14),dp(12),dp(14),dp(12));
+        query.setBackground(panel(dark?0xff203248:0xffe3edf8,14));
+        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        LinearLayout.LayoutParams input=new LinearLayout.LayoutParams(-1,-2);
+        input.topMargin=dp(16);devices.addView(query,input);
+        speedRows=new LinearLayout(this);speedRows.setOrientation(LinearLayout.VERTICAL);
+        devices.addView(speedRows,new LinearLayout.LayoutParams(-1,-2));
+        showSpeedServers();
+    }
+    private void serverRow(LinearLayout parent,String title,String detail,boolean selected,View.OnClickListener click){
+        int bg=selected?(dark?0xff193b59:0xffddecff):surface;
+        LinearLayout row=card(parent,bg);
+        row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14),dp(9),dp(12),dp(9));
+        row.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x22478cf0),panel(bg,14),null));
+        LinearLayout text=new LinearLayout(this);text.setOrientation(LinearLayout.VERTICAL);
+        row.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+        speedLabel(text,title,16,selected?accent:ink).setTypeface(Typeface.DEFAULT_BOLD);
+        speedLabel(text,detail,13,dark?0xffb0bfd0:0xff506277);
+        if(selected){
+            TextView mark=speedLabel(row,"✓",19,accent);
+            mark.setPadding(dp(8),0,0,0);mark.setContentDescription("Выбрано");
+        }
+        row.setSelected(selected);row.setFocusable(true);row.setOnClickListener(click);
+    }
+    private void showSpeedServers(){
+        if(speedFilter!=null)speedQuery.removeTextChangedListener(speedFilter);
+        speedRows.removeAllViews();
+        java.util.List<IperfCatalog.Server> list=new java.util.ArrayList<>(speedServers);
+        java.text.Collator order=java.text.Collator.getInstance(new java.util.Locale("ru"));
+        list.sort((a,b)->{
+            int city=order.compare(a.cityName(),b.cityName());
+            return city!=0?city:order.compare(a.brand(),b.brand());
+        });
+        // Keep the selected endpoint visible even after a catalog update.
+        if(!speedAuto && speedManualHost.isEmpty()){
+            int chosen=-1;
+            for(int i=0;i<list.size();i++){
+                IperfCatalog.Server item=list.get(i);
+                if(item.host.equals(speedHost) && item.firstPort()==speedPort){chosen=i;break;}
             }
-            speedJob=null;scan();
-        }).setNeutralButton("Обновить список",(d,i)->refreshSpeedCatalog())
-            .setNegativeButton("Отмена",null).show();
+            if(chosen>=0)list.add(0,list.remove(chosen));
+            else list.add(0,new IperfCatalog.Server("Выбранный сервер","—",speedHost,new int[]{speedPort}));
+        }
+        for(IperfCatalog.Server server:list){
+            boolean selected=!speedAuto && speedManualHost.isEmpty() && server==list.get(0);
+            String title=server.city.equals("—")?server.brand():server.cityName()+" · "+server.brand();
+            serverRow(speedRows,title,server.endpoint(),selected,v->{
+                speedAuto=false;speedManualHost="";speedHost=server.host;speedPort=server.firstPort();
+                exitSpeedPicker(true);
+            });
+        }
+        TextView empty=label(speedRows,"По вашему запросу серверов нет",15);
+        empty.setGravity(Gravity.CENTER);
+        LinearLayout rows=speedRows;
+        speedFilter=new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void afterTextChanged(android.text.Editable s){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                String query=s.toString();
+                int shown=0;
+                for(int i=0;i<list.size();i++){
+                    boolean match=list.get(i).matches(query);
+                    rows.getChildAt(i).setVisibility(match?View.VISIBLE:View.GONE);
+                    if(match)shown++;
+                }
+                empty.setVisibility(shown==0?View.VISIBLE:View.GONE);
+            }
+        };
+        speedQuery.addTextChangedListener(speedFilter);
+        speedFilter.onTextChanged(speedQuery.getText(),0,0,0);
     }
     private void askSpeedHost(){
         LinearLayout form=new LinearLayout(this);
@@ -1637,31 +1737,39 @@ public final class MainActivity extends Activity {
         EditText port=new EditText(this);port.setHint("Порт");port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         port.setText(String.valueOf(speedPort<=0?5201:speedPort));
         label(form,"Адрес сервера",14);form.addView(host);label(form,"Порт",14);form.addView(port);
-        dialog().setTitle("Свой сервер").setView(form)
-            .setPositiveButton("Сохранить",(d,i)->{
-                String name=host.getText().toString().trim();
-                int value=0;
-                try{value=Integer.parseInt(port.getText().toString().trim());}catch(NumberFormatException ignored){}
-                if(!IperfCatalog.hostOk(name) || value<1 || value>65535){
-                    Toast.makeText(this,"Нужны адрес и порт сервера.",Toast.LENGTH_LONG).show();
-                    return;
-                }
-                speedAuto=false;speedManualHost=name;speedHost=name;speedPort=value;speedJob=null;scan();
-            }).setNegativeButton("Отмена",null).show();
+        host.setSingleLine(true);port.setSingleLine(true);
+        AlertDialog editor=dialog().setTitle("Свой сервер").setView(form)
+            .setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null).show();
+        editor.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            String name=host.getText().toString().trim();
+            int value=0;
+            try{value=Integer.parseInt(port.getText().toString().trim());}catch(NumberFormatException ignored){}
+            if(!IperfCatalog.hostOk(name)){host.setError("Проверьте адрес сервера");return;}
+            if(value<1 || value>65535){port.setError("Укажите порт от 1 до 65535");return;}
+            speedAuto=false;speedManualHost=name;speedHost=name;speedPort=value;
+            editor.dismiss();exitSpeedPicker(true);
+        });
     }
     private void refreshSpeedCatalog(){
+        if(speedRefreshing)return;
+        speedRefreshing=true;
         Toast.makeText(this,"Обновляю список серверов. Это не измерение скорости.",Toast.LENGTH_SHORT).show();
         IO.execute(()->{
             String text=SpeedStore.refresh(this);
             runOnUiThread(()->{
+                speedRefreshing=false;
+                if(isDestroyed() || isFinishing())return;
                 speedServers=SpeedStore.load(this);
                 Toast.makeText(this,text,Toast.LENGTH_LONG).show();
                 log(text+" · каталог не идёт через измерение USB");
-                if(speedOpen)scan();
+                if(speedPicking && speedRows!=null)showSpeedServers();
             });
         });
     }
     private final Runnable speedTick=this::refreshSpeedLive;
+    private static void speedText(TextView view,String text){
+        if(!text.contentEquals(view.getText()))view.setText(text);
+    }
     private void refreshSpeedLive(){
         if(!speedOpen || speedChart==null || speedStart==null || isDestroyed())return;
         devices.removeCallbacks(speedTick);
@@ -1669,20 +1777,22 @@ public final class MainActivity extends Activity {
         boolean active=job!=null && !job.done;
         boolean stopping=active && job.stop;
         boolean error=job!=null && job.done && !job.reason.isEmpty() && !"Остановлено".equals(job.reason);
-        double value=job==null?0:active?job.liveMbps:job.downMbps;
-        speedChart.update(value,job==null?new float[0]:job.chart());
-        speedDown.setText(job==null?"—":SpeedJob.number(job.downMbps));
-        speedUp.setText(job==null?"—":SpeedJob.number(job.upMbps));
-        speedDelay.setText("Задержка TCP  ·  "+(job==null || job.rttMs<=0?"—":job.rttMs+" мс"));
-        speedStage.setText(job==null?"Готово к проверке":stopping?"Останавливаем…":
-            job.done && job.reason.isEmpty()?"Готово · скорость загрузки":job.stage);
-        speedStage.setTextColor(error?(dark?0xffffba85:0xffa43a11):accent);
-        speedServer.setText(serverLine());
+        speedChart.update(job==null?new SpeedJob.Point[0]:job.chart());
+        speedText(speedDown,job==null?"—":SpeedJob.number(job.downMbps));
+        speedText(speedUp,job==null?"—":SpeedJob.number(job.upMbps));
+        speedText(speedDelay,"Задержка TCP  ·  "+(job==null || job.rttMs<=0?"—":job.rttMs+" мс"));
+        speedText(speedStage,job==null?"Готово к проверке":stopping?"Останавливаем…":
+            job.done && job.reason.isEmpty()?"Проверка завершена":job.stage);
+        speedStage.setTextColor(error?(dark?0xffffba85:0xffa43a11):
+            active && job.downBytes>0?(dark?0xff73dfc2:0xff08745e):accent);
+        speedText(speedServerTitle,error && job.reason.startsWith("Сервер занят")?
+            "Выбрать другой сервер":"Сервер измерения");
+        speedText(speedServer,serverLine());
         speedChoice.setEnabled(!active);
         speedArrow.setVisibility(active?View.INVISIBLE:View.VISIBLE);
         speedStart.setEnabled(!stopping);
-        speedStart.setText(active?"Остановить":job==null?"Начать проверку":"Повторить проверку");
-        if(active && !isFinishing() && hasWindowFocus())devices.postDelayed(speedTick,250);
+        speedText(speedStart,active?"Остановить":job==null?"Начать проверку":"Повторить проверку");
+        if(active && !isFinishing() && hasWindowFocus())devices.postDelayed(speedTick,200);
     }
     private void fillIptv(){
         if(iptvFull){if(cinema!=null)viewport.removeView(cinema);cinema=new FrameLayout(this);
@@ -2986,6 +3096,8 @@ public final class MainActivity extends Activity {
     }
 
     private void scan() {
+        // Link updates must not recreate the search field or close its keyboard.
+        if(speedPicking && speedRows!=null && speedRows.getParent()==devices && !engineerOpen)return;
         indicators.clear();
         resultLabels.clear();
         if(iptvPlayer!=null){

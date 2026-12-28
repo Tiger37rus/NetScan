@@ -14,15 +14,82 @@ final class IperfCatalog {
         Server(String name,String city,String host,int[] ports){
             this.name=name;this.city=city;this.host=host;this.ports=ports;
         }
-        String title(){
+        String brand(){
             String brand=name;
             if(brand.toLowerCase(Locale.ROOT).endsWith(" "+city.toLowerCase(Locale.ROOT)))
                 brand=brand.substring(0,brand.length()-city.length()-1).trim();
-            if(city.equals("—") || city.equalsIgnoreCase(brand))return brand;
-            return brand+" · "+("Moscow".equalsIgnoreCase(city)?"Москва":city);
+            switch(brand.toLowerCase(Locale.ROOT)){
+                case "mts": return "МТС";
+                case "ttk": return "ТТК";
+                case "ertelecom": return "ЭР-Телеком";
+                case "beeline": return "Билайн";
+                default: return brand;
+            }
         }
-        String label(){return title()+" · "+host+":"+ports[0];}
+        String cityName(){return localCity(city);}
+        String title(){
+            String brand=brand();
+            if(city.equals("—") || city.equalsIgnoreCase(brand))return brand;
+            return brand+" · "+cityName();
+        }
+        String endpoint(){return host+":"+firstPort();}
+        boolean matches(String query){
+            String key=normalize(name+" "+city+" "+title()+" "+endpoint());
+            for(String token:normalize(query).split(" +"))if(!key.contains(token))return false;
+            return true;
+        }
         int firstPort(){return ports[0];}
+    }
+    private static String normalize(String value){
+        return value.trim().toLowerCase(Locale.ROOT).replace('ё','е').replace("-","");
+    }
+    private static String localCity(String city){
+        switch(city.toLowerCase(Locale.ROOT)){
+            case "astrakhan": return "Астрахань";
+            case "barnaul": return "Барнаул";
+            case "bryansk": return "Брянск";
+            case "cheboksary": return "Чебоксары";
+            case "chelyabinsk": return "Челябинск";
+            case "irkutsk": return "Иркутск";
+            case "izhevsk": return "Ижевск";
+            case "kazan": return "Казань";
+            case "kirov": return "Киров";
+            case "krasnodar": return "Краснодар";
+            case "krasnoyarsk": return "Красноярск";
+            case "kurgan": return "Курган";
+            case "kursk": return "Курск";
+            case "lipetsk": return "Липецк";
+            case "magnitogorsk": return "Магнитогорск";
+            case "moscow": return "Москва";
+            case "naberezhnye chelny": return "Набережные Челны";
+            case "nizhny novgorod": return "Нижний Новгород";
+            case "novokuznetsk": return "Новокузнецк";
+            case "novosibirsk": return "Новосибирск";
+            case "omsk": return "Омск";
+            case "orenburg": return "Оренбург";
+            case "penza": return "Пенза";
+            case "perm": return "Пермь";
+            case "rostov-on-don": return "Ростов-на-Дону";
+            case "ryazan": return "Рязань";
+            case "saint petersburg": return "Санкт-Петербург";
+            case "samara": return "Самара";
+            case "saransk": return "Саранск";
+            case "saratov": return "Саратов";
+            case "tomsk": return "Томск";
+            case "tula": return "Тула";
+            case "tver": return "Тверь";
+            case "tyumen": return "Тюмень";
+            case "ufa": return "Уфа";
+            case "ulyanovsk": return "Ульяновск";
+            case "vladimir": return "Владимир";
+            case "volgograd": return "Волгоград";
+            case "voronezh": return "Воронеж";
+            case "yakutsk": return "Якутск";
+            case "yaroslavl": return "Ярославль";
+            case "yekaterinburg": return "Екатеринбург";
+            case "yoshkar-ola": return "Йошкар-Ола";
+            default: return city;
+        }
     }
     static List<Server> parse(String text){
         List<Server> out=new ArrayList<>();
