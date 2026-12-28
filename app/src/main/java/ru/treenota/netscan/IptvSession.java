@@ -73,7 +73,7 @@ final class IptvSession {
                     }
                     if(!run.iptvContinue && meter.firstNs==0)break;
                 }
-                run.stage(meter.report());
+                if(meter.reportDue(now))run.stage(meter.report());
             }
         }finally{
             leave(current);

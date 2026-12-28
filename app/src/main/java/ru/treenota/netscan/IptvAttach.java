@@ -31,8 +31,9 @@ final class IptvAttach {
             run.iptvPipe.clear();
             run.iptvAttach.start(run.iptv);
         }
-        run.iptvAttach.meter.tick(clock.getAsLong(),PhyWatch.down(run),false,run.iptvContinue);
-        run.iptvReport=run.iptvAttach.meter.report();
+        long now=clock.getAsLong();
+        run.iptvAttach.meter.tick(now,PhyWatch.down(run),false,run.iptvContinue);
+        if(run.iptvAttach.meter.reportDue(now))run.iptvReport=run.iptvAttach.meter.report();
         run.iptvLive=true;
         run.iptvWantFilter=true;
     }
@@ -82,7 +83,7 @@ final class IptvAttach {
             LinkHub.note("IPTV · UDP не выбранный поток · "+meter.lastDrop);
         }
         meter.tick(now,PhyWatch.down(run),false,run.iptvContinue);
-        run.iptvReport=meter.report();
+        if(meter.reportDue(now))run.iptvReport=meter.report();
     }
     private void join(){
         byte[] group=IptvAddress.parse(current.group);

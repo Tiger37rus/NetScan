@@ -973,6 +973,8 @@ public final class MainActivity extends Activity {
     private IptvList iptvBook;
     private IptvPlayer iptvPlayer;
     private TextView iptvStateView,iptvReportView,iptvPlayView,iptvScanView;
+    private LinearLayout iptvQualityBox;
+    private TextView iptvQualityTitle,iptvQualityDetail;
     private String iptvPlayKey="";
     private IptvScanJob iptvScanJob;
     private IptvAutoJob iptvAutoJob;
@@ -1660,6 +1662,10 @@ public final class MainActivity extends Activity {
         devices.addView(top);
         control(top,Shape.BACK,"Назад",v->{iptvDiag=false;scan();});
         label(top,"Подробная диагностика",18).setTypeface(Typeface.DEFAULT_BOLD);
+        iptvQualityBox=card(devices,dark?0xff193b59:0xffddecff);
+        iptvQualityTitle=label(iptvQualityBox,"",18);
+        iptvQualityDetail=label(iptvQualityBox,"",14);
+        iptvQualityDetail.setPadding(0,0,0,0);
         iptvReportView=label(card(devices,surface),"",14);
         iptvReportView.setLineSpacing(dp(3),1f);
         iptvReportView.setText(styledReport());
@@ -1975,7 +1981,14 @@ public final class MainActivity extends Activity {
         return "";
     }
     private CharSequence styledReport(){
-        android.text.SpannableString report=new android.text.SpannableString(iptvDiagText());
+        IptvDiagnostics info=new IptvDiagnostics(iptvReportText());
+        iptvQualityBox.setVisibility(info.status.isEmpty()?View.GONE:View.VISIBLE);
+        iptvQualityTitle.setText(info.status);
+        boolean warning=IptvQuality.warning(info.status);
+        iptvQualityTitle.setTextColor(info.status.equals(IptvQuality.OK)?(dark?0xff70f1ce:0xff006450):
+            warning?(dark?0xffffc277:0xff854300):accent);
+        iptvQualityDetail.setText(info.detail);
+        android.text.SpannableString report=new android.text.SpannableString(info.text(livePlay()));
         java.util.regex.Matcher titles=java.util.regex.Pattern.compile(
             "(?m)^(Сеть|Multicast и IGMP|Качество потока|Видео и аудио|Декодирование|Обнаруженные UDP-потоки)$").matcher(report);
         while(titles.find()){
@@ -1985,24 +1998,6 @@ public final class MainActivity extends Activity {
             report.setSpan(new android.text.style.RelativeSizeSpan(1.16f),a,b,flags);
         }
         return report;
-    }
-    private String iptvDiagText(){
-        String report=iptvReportText();
-        IptvPlay play=livePlay();
-        return "Сеть\n"+sectionOf(report,"Адрес ","Источник ","Ethernet","UDP","Отброшено","Данные ")
-            +"\nMulticast и IGMP\n"+sectionOf(report,"IGMP","конфигурация")
-            +"\nКачество потока\n"+sectionOf(report,"Битрейт","Средний","Минимум","Максимум","Пакетов","Приём","MPEG-TS","Ошибки")
-            +"\nВидео и аудио\n"+(report.contains("Название в потоке · ")?sectionOf(report,"Название в потоке · "):"")+(play==null?"Плеер ещё не запускался\n":play.report())
-            +"\nДекодирование\n"+(play==null?"":play.decoder+"\n"+play.audioDecoder+"\n"+play.surface+"\n"+play.position+"\n")
-            +"\nОбнаруженные UDP-потоки\n"+sectionOf(report,"→","Обнаруженные");
-    }
-    private String sectionOf(String report,String... keys){
-        if(report==null)return "";
-        StringBuilder out=new StringBuilder();
-        java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();
-        for(String line:report.split("\n"))for(String key:keys)if(line.contains(key))seen.add(line);
-        for(String line:seen)out.append(line).append('\n');
-        return out.length()==0?"нет данных\n":out.toString();
     }
     private void attachPlayer(android.view.ViewGroup parent,boolean full){
         if(iptvPlayer==null)iptvPlayer=new IptvPlayer(this);

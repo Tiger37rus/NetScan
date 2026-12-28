@@ -9,7 +9,7 @@ import java.util.Set;
 /** MPEG-TS continuity, PAT/PMT names and encryption flags. UDP loss is not inferred from CC errors. */
 final class IptvTs {
     static final int SIZE=188, NULL=0x1fff;
-    int packets,errors,payloadBytes;
+    int packets,errors,payloadBytes,damaged;
     boolean seen,encrypted;
     IptvServiceInfo service=new IptvServiceInfo();
     final Set<String> videos=new LinkedHashSet<>();
@@ -22,7 +22,7 @@ final class IptvTs {
     private final Map<Integer,Integer> programs=new HashMap<>();
     private final Set<Integer> pmtPids=new HashSet<>();
     void reset(){
-        packets=errors=payloadBytes=syncMiss=0;
+        packets=errors=payloadBytes=syncMiss=damaged=0;
         seen=encrypted=false;
         service=new IptvServiceInfo();
         program=-1;
@@ -74,7 +74,13 @@ final class IptvTs {
         int adapt=(flags>>4)&3;
         int cc=flags&15;
         encrypted=service.access()==IptvServiceInfo.Access.FLAGGED;
-        if(pid==NULL || adapt==0)return;
+        if(pid==NULL)return;
+        if((udp[at+1]&128)!=0 || adapt==0 || (adapt==3 && (udp[at+4]&255)>182)){
+            damaged++;
+            last.remove(pid);
+            payload.remove(pid);
+            return;
+        }
         boolean hasPayload=adapt==1 || adapt==3;
         boolean discontinuity=false;
         if(adapt==2 || adapt==3){
