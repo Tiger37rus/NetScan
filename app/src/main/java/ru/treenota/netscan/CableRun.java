@@ -37,6 +37,7 @@ final class CableRun {
     volatile long deadlineNs;
     volatile long uiStarted;
     volatile int session;
+    volatile IptvMembership.Mode igmpMode=IptvMembership.Mode.AUTO;
     volatile IptvChannel iptv;
     volatile boolean iptvContinue;
     volatile boolean iptvLive,iptvWantFilter;

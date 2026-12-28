@@ -1879,6 +1879,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             live.iptv=null;live.iptvLive=false;
+            live.igmpMode=igmpMode();
             live.iptvScan=iptvScanJob;
             live.iptvWantFilter=true;
             log("Поиск IPTV использует текущее подключение "+live.ipv4);
@@ -2163,12 +2164,11 @@ public final class MainActivity extends Activity {
         CableRun live=LinkHub.run;
         if(live!=null && live.iptvScan!=null && live.mode!=CableRun.Mode.IPTV){
             live.iptvScan.cancelled=true;
-            IptvScanAttach.halt(live);
+            // The Ethernet reader releases the group on its next pump or in finally.
             live.iptvScan=null;
         }
         if(live!=null && live.iptvAuto!=null && live.mode!=CableRun.Mode.IPTV){
             live.iptvAuto.cancelled=true;
-            IptvAutoAttach.halt(live);
             live.iptvAuto=null;
         }
         if(activeRun!=null && (activeRun.iptvScan!=null || activeRun.iptvAuto!=null)){
@@ -2242,6 +2242,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             live.iptv=null;live.iptvLive=false;
+            live.igmpMode=igmpMode();
             live.iptvAuto=iptvAutoJob;
             live.iptvWantFilter=true;
             log("Автоматический поиск IPTV использует текущее подключение "+live.ipv4);
@@ -2497,12 +2498,42 @@ public final class MainActivity extends Activity {
             closeIptvDialogs();
             pickIptvNet();
         }));
-        iptvSettingsDialog=dialog().setView(body).create();
+        label(body,"Версия IGMP",16).setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout versions=new LinearLayout(this);
+        body.addView(versions,new LinearLayout.LayoutParams(-1,-2));
+        showIgmpModes(versions);
+        TextView hint=label(body,"Для следующего запуска IPTV или поиска через USB. На системном Ethernet версию выбирает Android.",13);
+        hint.setTextColor(dark?0xffafc3d9:0xff4a6078);
+        ScrollView settingsScroll=new ScrollView(this);
+        settingsScroll.addView(body);
+        iptvSettingsDialog=dialog().setView(settingsScroll).create();
         iptvSettingsDialog.setOnDismissListener(d->{
             if(iptvDialogs.current()==IptvDialogNav.Screen.SETTINGS)iptvDialogs.close();
             iptvSettingsDialog=null;
         });
         iptvSettingsDialog.show();
+    }
+    private IptvMembership.Mode igmpMode(){
+        return IptvMembership.Mode.read(getSharedPreferences(IptvLibrary.PREFS,0).getString("igmp_mode","AUTO"));
+    }
+    private void showIgmpModes(LinearLayout row){
+        row.removeAllViews();
+        IptvMembership.Mode selected=igmpMode();
+        for(IptvMembership.Mode mode:IptvMembership.Mode.values()){
+            boolean active=mode==selected;
+            String title=mode==IptvMembership.Mode.AUTO?"Авто":mode==IptvMembership.Mode.V2?"v2":"v3";
+            Button b=modeButton(row,title,active,v->{
+                getSharedPreferences(IptvLibrary.PREFS,0).edit().putString("igmp_mode",mode.name()).apply();
+                showIgmpModes(row);
+            });
+            b.setSelected(active);
+            b.setContentDescription(mode.title+(active?", выбрано":""));
+            b.setPadding(dp(2),0,dp(2),0);
+            b.setMinWidth(0);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+            if(mode!=IptvMembership.Mode.AUTO)lp.leftMargin=dp(6);
+            b.setLayoutParams(lp);
+        }
     }
     private Button modeButton(LinearLayout parent,String title,boolean selected,View.OnClickListener click){
         Button b=button(parent,IptvSearchView.modeCaption(title,selected),click);
@@ -2639,6 +2670,7 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this,"Нет адреса IPv4. Произвольный адрес не подставлен.",Toast.LENGTH_LONG).show();
                 return;
             }
+            live.igmpMode=igmpMode();
             live.iptv=channel;
             live.iptvContinue=false;
             live.iptvWantFilter=true;
@@ -2929,6 +2961,7 @@ public final class MainActivity extends Activity {
             run.login=login;run.target=target;
             if(task==Task.ASIX_WATCH || task==Task.LAN_CHECK || task==Task.USB_RATE || task==Task.IPTV)run.keepAcrossPause=true;
             if(task==Task.IPTV){
+                run.igmpMode=igmpMode();
                 run.iptv=iptvChannel;
                 if(iptvScanJob!=null && !iptvScanJob.done)run.iptvScan=iptvScanJob;
                 if(iptvAutoJob!=null && !iptvAutoJob.done)run.iptvAuto=iptvAutoJob;

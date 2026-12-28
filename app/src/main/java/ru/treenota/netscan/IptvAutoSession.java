@@ -8,12 +8,13 @@ final class IptvAutoSession {
     private final EcmTrial.Input input;
     private final LanMarker.Output output;
     private final CableRun run;
+    private final IptvMembership membership;
     private final byte[] mac,local;
     private final java.util.function.LongSupplier clock;
-    private String joined;
     IptvAutoSession(EcmTrial.Input input,LanMarker.Output output,CableRun run,byte[] mac,byte[] local,
                     java.util.function.LongSupplier clock){
         this.input=input;this.output=output;this.run=run;this.mac=mac;this.local=local;this.clock=clock;
+        membership=new IptvMembership(run.igmpMode,output,mac,local);
     }
     EcmTrial.Input input(){
         return new EcmTrial.Input(){
@@ -70,13 +71,19 @@ final class IptvAutoSession {
     private void listen(IptvAutoJob job,IptvDiscover discover,byte[] buffer,int ms){
         long until=clock.getAsLong()+ms*1_000_000L;
         while(!stop() && clock.getAsLong()<until){
+            membership.tick(clock.getAsLong());
             int n=input.read(buffer,80);
-            if(n>0)discover.frame(buffer,n,clock.getAsLong());
+            if(n>0){
+                long now=clock.getAsLong();
+                observeQuery(buffer,n,now);
+                discover.frame(buffer,n,now);
+            }
             job.take(discover);
             run.stage(job.report(System.currentTimeMillis()));
         }
     }
     private void discoverGroup(IptvAutoJob job,IptvDiscover discover,byte[] buffer,String group,int port,byte[] query){
+        if(stop())return;
         join(group);
         if(query!=null)sendUdp(group,port,query);
         listen(job,discover,buffer,DISCOVERY_MS);
@@ -88,8 +95,10 @@ final class IptvAutoSession {
         long until=clock.getAsLong()+PROBE_MS*1_000_000L;
         try{
             while(!stop() && clock.getAsLong()<until){
+                membership.tick(clock.getAsLong());
                 int n=input.read(buffer,80);
                 if(n<=0)continue;
+                observeQuery(buffer,n,clock.getAsLong());
                 discover.frame(buffer,n,clock.getAsLong());
                 byte[] ip=IptvParse.ipv4(buffer,n);
                 if(ip==null)continue;
@@ -106,16 +115,13 @@ final class IptvAutoSession {
             job.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
         else if(hit==null)LinkHub.note("IPTV · "+hint.group+":"+hint.port+" · "+probe.miss());
     }
+    private void observeQuery(byte[] b,int n,long now){
+        if(n>=34 && b[23]==2)membership.query(IptvParse.ipv4(b,n),now);
+    }
     private void join(String group){
-        leave();
-        joined=group;
-        send(IptvAddress.parse(group),Igmp.v2(local,IptvAddress.parse(group),false));
+        membership.join(group,"",clock.getAsLong());
     }
-    private void leave(){
-        if(joined==null)return;
-        send(IptvAddress.parse(joined),Igmp.v2(local,IptvAddress.parse(joined),true));
-        joined=null;
-    }
+    private void leave(){membership.leave();}
     private void sendUdp(String group,int port,byte[] payload){
         byte[] dest=IptvAddress.parse(group);
         byte[] ip=new byte[28+payload.length];

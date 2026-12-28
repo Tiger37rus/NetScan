@@ -17,7 +17,7 @@ final class IptvSystem {
         IptvChannel channel=run.iptv;
         IptvMeter meter=new IptvMeter(channel,System.nanoTime());
         run.iptvPipe.open();
-        meter.tap=run.iptvPipe;
+        meter.tap=run.iptvPipe;meter.systemEthernet=true;
         run.iptvPlay.start(System.nanoTime());
         MulticastSocket socket=null;
         InetAddress group=null;
@@ -33,7 +33,7 @@ final class IptvSystem {
                     channel=run.iptv;
                     run.iptvPipe.clear();
                     meter=new IptvMeter(channel,System.nanoTime());
-                    meter.tap=run.iptvPipe;
+                    meter.tap=run.iptvPipe;meter.systemEthernet=true;
                     run.iptvPlay.start(System.nanoTime());
                     socket=bind(network,iface,channel);
                     group=InetAddress.getByName(channel.group);

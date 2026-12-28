@@ -12,25 +12,23 @@ final class Igmp {
         return packet(local,group,leave?LEAVE:V2_REPORT,group);
     }
     static byte[] v3(byte[] local,byte[] group,byte[] source){
-        byte[] body=new byte[16];
+        return v3Record(local,group,source,source==null?4:5);
+    }
+    static byte[] v3Record(byte[] local,byte[] group,byte[] source,int record){
+        byte[] body=new byte[source==null?16:20];
         body[0]=(byte)V3_REPORT;
         put(body,6,1);
-        put(body,8,1);
-        body[10]=4;
+        body[8]=(byte)record;
+        put(body,10,source==null?0:1);
         System.arraycopy(group,0,body,12,4);
-        if(source!=null && source.length==4){
-            body=Arrays.copyOf(body,20);
-            put(body,10,5);
-            put(body,14,1);
-            System.arraycopy(source,0,body,16,4);
-        }
+        if(source!=null)System.arraycopy(source,0,body,16,4);
         put(body,2,~sum(body,0,body.length,0));
-        return wrap(local,group,body);
+        return wrap(local,new byte[]{(byte)224,0,0,22},body);
     }
     static int type(byte[] ip,int n){
-        if(ip==null || n<24 || (ip[0]&0xf0)!=0x40 || ip[9]!=2)return 0;
+        if(ip==null || n>ip.length || n<28 || (ip[0]&0xf0)!=0x40 || ip[9]!=2)return 0;
         int ihl=(ip[0]&15)*4;
-        if(ihl+8>n)return 0;
+        if(ihl<20 || ihl+8>n)return 0;
         return ip[ihl]&255;
     }
     static String queryVersion(byte[] ip,int n){

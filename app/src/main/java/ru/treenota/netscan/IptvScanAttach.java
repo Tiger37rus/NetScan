@@ -3,32 +3,40 @@ package ru.treenota.netscan;
 /** Scan on an already running Ethernet session. The session keeps the only USB reader. */
 final class IptvScanAttach {
     private final CableRun run;
-    private final LanMarker.Output output;
-    private final byte[] mac,local;
+    private final IptvScanJob request;
+    private final IptvMembership membership;
+    private final byte[] local;
     private final java.util.function.LongSupplier clock;
     private String current;
     private IptvScan.Probe probe;
     private long untilNs;
     private int index;
-    private IptvScanAttach(CableRun run,LanMarker.Output output,byte[] mac,byte[] local,
+    private IptvScanAttach(CableRun run,IptvScanJob request,LanMarker.Output output,byte[] mac,byte[] local,
                            java.util.function.LongSupplier clock){
-        this.run=run;this.output=output;this.mac=mac;this.local=local;this.clock=clock;
+        this.run=run;this.local=local;this.clock=clock;
+        this.request=request;
+        membership=new IptvMembership(run.igmpMode,output,mac,local);
     }
     static void pump(CableRun run,LanMarker.Output output,byte[] mac,byte[] local,
                      java.util.function.LongSupplier clock){
         if(run==null)return;
-        if(run.iptvScan==null || run.iptvScan.done){
+        IptvScanJob job=run.iptvScan;
+        if(run.iptvScanAttach!=null && run.iptvScanAttach.request!=job)run.iptvScanAttach.stop();
+        if(job==null || job.done){
             if(run.iptvScanAttach!=null)run.iptvScanAttach.stop();
             return;
         }
         if(local==null || (local[0]|local[1]|local[2]|local[3])==0){
-            run.iptvScan.status="Нет адреса IPv4. Произвольный адрес не подставлен.";
+            job.status="Нет адреса IPv4. Произвольный адрес не подставлен.";
             return;
         }
-        if(run.iptvScanAttach==null)run.iptvScanAttach=new IptvScanAttach(run,output,mac,local,clock);
-        run.iptvScanAttach.tick();
-        run.iptvWantFilter=true;
-        run.stage(run.iptvScan.report(System.currentTimeMillis()));
+        if(run.iptvScanAttach==null)run.iptvScanAttach=new IptvScanAttach(run,job,output,mac,local,clock);
+        IptvScanAttach active=run.iptvScanAttach;
+        active.tick();
+        if(active.request==run.iptvScan){
+            if(run.iptvScanAttach==active)run.iptvWantFilter=true;
+            run.stage(active.request.report(System.currentTimeMillis()));
+        }
     }
     static void frame(CableRun run,byte[] buffer,int n,long now){
         if(run==null || run.iptvScanAttach==null)return;
@@ -43,9 +51,10 @@ final class IptvScanAttach {
         if(run!=null && run.iptv==null)run.iptvWantFilter=false;
     }
     private void tick(){
-        IptvScanJob job=run.iptvScan;
-        if(run.cancelled() || LinkHub.haltIo){stop();return;}
+        IptvScanJob job=request;
+        if(request.cancelled || request.done || run.cancelled() || LinkHub.haltIo){stop();return;}
         long now=clock.getAsLong();
+        membership.tick(now);
         if(probe!=null && now<untilNs)return;
         if(probe!=null)finishProbe();
         if(index>=job.range.size()){
@@ -66,7 +75,7 @@ final class IptvScanAttach {
         if(probe==null || current==null)return;
         byte[] ip=IptvParse.ipv4(frame,n);
         if(ip==null)return;
-        if(Igmp.asks(ip,ip.length,IptvAddress.parse(current)))join();
+        membership.query(ip,now);
         IptvParse.Udp udp=IptvParse.udp(ip,ip.length);
         if(udp==null)return;
         if(!IptvAddress.text(udp.dst).equals(current) || udp.dstPort!=probe.port)return;
@@ -76,33 +85,18 @@ final class IptvScanAttach {
     }
     private void finishProbe(){
         IptvScanHit hit=probe==null?null:probe.hit();
-        if(hit!=null)run.iptvScan.add(hit);
+        if(hit!=null)request.add(hit);
         leave();
         probe=null;
         index++;
-        run.iptvScan.checked=index;
+        request.checked=index;
     }
     private void stop(){
         if(probe!=null)finishProbe();
         leave();
         run.iptvScanAttach=null;
-        if(run.iptv==null)run.iptvWantFilter=false;
+        if(run.iptv==null && run.iptvAuto==null)run.iptvWantFilter=false;
     }
-    private void join(){
-        if(current==null)return;
-        send(IptvAddress.parse(current),Igmp.v2(local,IptvAddress.parse(current),false));
-    }
-    private void leave(){
-        if(current==null)return;
-        send(IptvAddress.parse(current),Igmp.v2(local,IptvAddress.parse(current),true));
-        current=null;
-    }
-    private void send(byte[] group,byte[] ip){
-        byte[] frame=new byte[Math.max(60,14+ip.length)];
-        System.arraycopy(IptvAddress.mac(group),0,frame,0,6);
-        System.arraycopy(mac,0,frame,6,6);
-        Dhcp.put(frame,12,0x0800);
-        System.arraycopy(ip,0,frame,14,ip.length);
-        try{output.send(frame);}catch(RuntimeException ignored){}
-    }
+    private void join(){membership.join(current,"",clock.getAsLong());}
+    private void leave(){membership.leave();current=null;}
 }

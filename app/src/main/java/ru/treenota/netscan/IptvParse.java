@@ -46,6 +46,8 @@ final class IptvParse {
         if(udp==null || channel==null)return "кадр не разобран";
         boolean address=Arrays.equals(udp.dst,IptvAddress.parse(channel.group));
         boolean port=udp.dstPort==channel.port;
+        if(address && port && !channel.source.isEmpty() && !Arrays.equals(udp.src,IptvAddress.parse(channel.source)))
+            return "адрес источника не совпал";
         if(address && port)return "";
         if(!address && !port)return "адрес и порт назначения не совпали";
         if(!address)return "адрес назначения не совпал";

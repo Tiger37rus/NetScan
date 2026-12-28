@@ -3,34 +3,42 @@ package ru.treenota.netscan;
 /** Automatic discovery on an already running Ethernet session. */
 final class IptvAutoAttach {
     private final CableRun run;
+    private final IptvAutoJob request;
+    private final IptvMembership membership;
     private final LanMarker.Output output;
     private final byte[] mac,local;
     private final java.util.function.LongSupplier clock;
     private final IptvDiscover discover=new IptvDiscover();
     private int phase;
     private long untilNs;
-    private String joined;
     private int probeAt;
     private IptvScan.Probe probe;
-    private IptvAutoAttach(CableRun run,LanMarker.Output output,byte[] mac,byte[] local,
+    private IptvAutoAttach(CableRun run,IptvAutoJob request,LanMarker.Output output,byte[] mac,byte[] local,
                            java.util.function.LongSupplier clock){
         this.run=run;this.output=output;this.mac=mac;this.local=local;this.clock=clock;
+        this.request=request;
+        membership=new IptvMembership(run.igmpMode,output,mac,local);
     }
     static void pump(CableRun run,LanMarker.Output output,byte[] mac,byte[] local,
                      java.util.function.LongSupplier clock){
         if(run==null)return;
-        if(run.iptvAuto==null || run.iptvAuto.done){
+        IptvAutoJob job=run.iptvAuto;
+        if(run.iptvAutoAttach!=null && run.iptvAutoAttach.request!=job)run.iptvAutoAttach.stop();
+        if(job==null || job.done){
             if(run.iptvAutoAttach!=null)run.iptvAutoAttach.stop();
             return;
         }
         if(local==null || (local[0]|local[1]|local[2]|local[3])==0){
-            run.iptvAuto.stage="Нет адреса IPv4. Произвольный адрес не подставлен.";
+            job.stage="Нет адреса IPv4. Произвольный адрес не подставлен.";
             return;
         }
-        if(run.iptvAutoAttach==null)run.iptvAutoAttach=new IptvAutoAttach(run,output,mac,local,clock);
-        run.iptvAutoAttach.tick();
-        run.iptvWantFilter=true;
-        run.stage(run.iptvAuto.report(System.currentTimeMillis()));
+        if(run.iptvAutoAttach==null)run.iptvAutoAttach=new IptvAutoAttach(run,job,output,mac,local,clock);
+        IptvAutoAttach active=run.iptvAutoAttach;
+        active.tick();
+        if(active.request==run.iptvAuto){
+            if(run.iptvAutoAttach==active)run.iptvWantFilter=true;
+            run.stage(active.request.report(System.currentTimeMillis()));
+        }
     }
     static void frame(CableRun run,byte[] buffer,int n,long now){
         if(run==null || run.iptvAutoAttach==null)return;
@@ -45,9 +53,10 @@ final class IptvAutoAttach {
         if(run!=null && run.iptv==null && run.iptvScan==null)run.iptvWantFilter=false;
     }
     private void tick(){
-        IptvAutoJob job=run.iptvAuto;
-        if(run.cancelled() || LinkHub.haltIo){stop();return;}
+        IptvAutoJob job=request;
+        if(request.cancelled || request.done || run.cancelled() || LinkHub.haltIo){stop();return;}
         long now=clock.getAsLong();
+        membership.tick(now);
         if(untilNs==0)startPhase(0,now);
         if(now<untilNs)return;
         if(phase==0)startPhase(1,now);
@@ -59,7 +68,7 @@ final class IptvAutoAttach {
     private void startPhase(int next,long now){
         leave();
         phase=next;
-        IptvAutoJob job=run.iptvAuto;
+        IptvAutoJob job=request;
         if(next==0){
             job.stage="Пассивное прослушивание";
             untilNs=now+IptvAutoSession.PASSIVE_MS*1_000_000L;
@@ -81,27 +90,27 @@ final class IptvAutoAttach {
     }
     private void finishDiscovery(long now){
         leave();
-        run.iptvAuto.take(discover);
-        IptvAutoSession.refreshPlan(run.iptvAuto);
-        if(run.iptvAuto.confirmed()>0 || run.iptvAuto.planned.isEmpty()){
+        request.take(discover);
+        IptvAutoSession.refreshPlan(request);
+        if(request.confirmed()>0 || request.planned.isEmpty()){
             complete();
             return;
         }
         phase=4;
         probeAt=0;
-        run.iptvAuto.plannedCount=run.iptvAuto.planned.size();
-        run.iptvAuto.stage="Проверка известных адресов · "+run.iptvAuto.plannedCount;
+        request.plannedCount=request.planned.size();
+        request.stage="Проверка известных адресов · "+request.plannedCount;
         startProbe(now);
     }
     private void nextProbe(long now){
         finishProbe();
         probeAt++;
-        run.iptvAuto.checked=probeAt;
-        if(probeAt>=run.iptvAuto.planned.size()){complete();return;}
+        request.checked=probeAt;
+        if(probeAt>=request.planned.size()){complete();return;}
         startProbe(now);
     }
     private void startProbe(long now){
-        IptvAutoHint hint=run.iptvAuto.planned.get(probeAt);
+        IptvAutoHint hint=request.planned.get(probeAt);
         probe=new IptvScan.Probe(hint.group,hint.port);
         join(hint.group);
         untilNs=now+IptvAutoSession.PROBE_MS*1_000_000L;
@@ -109,16 +118,17 @@ final class IptvAutoAttach {
     private void finishProbe(){
         if(probe==null)return;
         IptvScanHit hit=probe.hit();
-        IptvAutoHint hint=run.iptvAuto.planned.get(Math.min(probeAt,run.iptvAuto.planned.size()-1));
+        IptvAutoHint hint=request.planned.get(Math.min(probeAt,request.planned.size()-1));
         if(hit!=null && hit.mpeg)
-            run.iptvAuto.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
+            request.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
         leave();
         probe=null;
-        run.iptvAuto.take(discover);
+        request.take(discover);
     }
     private void feed(byte[] buffer,int n,long now){
+        observeQuery(buffer,n,now);
         discover.frame(buffer,n,now);
-        run.iptvAuto.take(discover);
+        request.take(discover);
         if(probe==null)return;
         byte[] ip=IptvParse.ipv4(buffer,n);
         if(ip==null)return;
@@ -131,8 +141,8 @@ final class IptvAutoAttach {
     }
     private void complete(){
         leave();
-        run.iptvAuto.take(discover);
-        run.iptvAuto.finish(System.currentTimeMillis(),run.iptvAuto.confirmed()==0?IptvDiscover.empty():"Поиск завершён");
+        request.take(discover);
+        request.finish(System.currentTimeMillis(),request.confirmed()==0?IptvDiscover.empty():"Поиск завершён");
         run.iptvAutoAttach=null;
         if(run.iptv==null && run.iptvScan==null)run.iptvWantFilter=false;
     }
@@ -142,16 +152,13 @@ final class IptvAutoAttach {
         run.iptvAutoAttach=null;
         if(run.iptv==null && run.iptvScan==null)run.iptvWantFilter=false;
     }
+    private void observeQuery(byte[] b,int n,long now){
+        if(n>=34 && b[23]==2)membership.query(IptvParse.ipv4(b,n),now);
+    }
     private void join(String group){
-        leave();
-        joined=group;
-        send(IptvAddress.parse(group),Igmp.v2(local,IptvAddress.parse(group),false));
+        membership.join(group,"",clock.getAsLong());
     }
-    private void leave(){
-        if(joined==null)return;
-        send(IptvAddress.parse(joined),Igmp.v2(local,IptvAddress.parse(joined),true));
-        joined=null;
-    }
+    private void leave(){membership.leave();}
     private void sendUdp(String group,int port,byte[] payload){
         byte[] dest=IptvAddress.parse(group);
         byte[] ip=new byte[28+payload.length];

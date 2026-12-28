@@ -3,14 +3,15 @@ package ru.treenota.netscan;
 /** IPTV on an already running Ethernet session. The session keeps the only USB reader. */
 final class IptvAttach {
     private final CableRun run;
-    private final LanMarker.Output output;
-    private final byte[] mac,local;
+    private final IptvMembership membership;
+    private final byte[] local;
     private final java.util.function.LongSupplier clock;
     private IptvChannel current;
     private IptvMeter meter;
     private IptvAttach(CableRun run,LanMarker.Output output,byte[] mac,byte[] local,
                        java.util.function.LongSupplier clock){
-        this.run=run;this.output=output;this.mac=mac;this.local=local;this.clock=clock;
+        this.run=run;this.local=local;this.clock=clock;
+        membership=new IptvMembership(run.igmpMode,output,mac,local);
     }
     static void pump(CableRun run,LanMarker.Output output,byte[] mac,byte[] local,
                      java.util.function.LongSupplier clock){
@@ -32,6 +33,7 @@ final class IptvAttach {
             run.iptvAttach.start(run.iptv);
         }
         long now=clock.getAsLong();
+        run.iptvAttach.membership.tick(now);
         run.iptvAttach.meter.tick(now,PhyWatch.down(run),false,run.iptvContinue);
         if(run.iptvAttach.meter.reportDue(now))run.iptvReport=run.iptvAttach.meter.report();
         run.iptvLive=true;
@@ -49,13 +51,12 @@ final class IptvAttach {
         current=channel;
         meter=new IptvMeter(channel,clock.getAsLong());
         run.iptvPipe.open();
-        meter.tap=run.iptvPipe;
+        meter.tap=run.iptvPipe;meter.membership=membership;
         run.iptvPlay.start(clock.getAsLong());
         LinkHub.note("IPTV · конфигурация "+IptvAddress.text(local));
         LinkHub.note("IPTV · источник IGMP "+IptvAddress.text(local));
-        LinkHub.note("IPTV · версия IGMP IGMPv2");
-        LinkHub.note("IPTV · отправляется IGMPv2 Membership Report. Это не подтверждает приём подписки коммутатором.");
-        join();
+        membership.join(channel.group,channel.source,clock.getAsLong());
+        LinkHub.note("IPTV · "+membership.description()+". Отправка не подтверждает приём подписки коммутатором.");
         run.stage(meter.report());
         run.iptvReport=meter.report();
     }
@@ -68,7 +69,7 @@ final class IptvAttach {
                 meter.igmp.add(version);
                 if(kind==Igmp.QUERY)LinkHub.note("IPTV · получен IGMP Query · "+Igmp.queryVersion(ip,ip.length));
             }
-            if(Igmp.asks(ip,ip.length,IptvAddress.parse(current.group)))join();
+            membership.query(ip,now);
         }
         long before=meter.packets;
         int drops=meter.dropped;
@@ -85,20 +86,7 @@ final class IptvAttach {
         meter.tick(now,PhyWatch.down(run),false,run.iptvContinue);
         if(meter.reportDue(now))run.iptvReport=meter.report();
     }
-    private void join(){
-        byte[] group=IptvAddress.parse(current.group);
-        send(group,Igmp.v2(local,group,false));
-        if(!current.source.isEmpty()){
-            byte[] source=IptvAddress.parse(current.source);
-            if(source!=null)send(group,Igmp.v3(local,group,source));
-        }
-    }
-    private void leave(){
-        if(current==null)return;
-        LinkHub.note("IPTV · отправка Leave");
-        byte[] group=IptvAddress.parse(current.group);
-        send(group,Igmp.v2(local,group,true));
-    }
+    private void leave(){membership.leave();}
     private void stop(){
         leave();
         if(meter!=null){
@@ -110,13 +98,5 @@ final class IptvAttach {
         run.iptvWantFilter=false;
         run.iptvPipe.close();
         run.iptvPlay.stop();
-    }
-    private void send(byte[] group,byte[] ip){
-        byte[] frame=new byte[Math.max(60,14+ip.length)];
-        System.arraycopy(IptvAddress.mac(group),0,frame,0,6);
-        System.arraycopy(mac,0,frame,6,6);
-        Dhcp.put(frame,12,0x0800);
-        System.arraycopy(ip,0,frame,14,ip.length);
-        try{output.send(frame);}catch(RuntimeException ignored){}
     }
 }

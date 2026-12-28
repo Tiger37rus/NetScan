@@ -26,6 +26,8 @@ final class IptvMeter {
     int ethernet,multicastFrames,udp,selected,dropped,vlan;
     String lastDrop="",dropNote="";
     IptvTap tap;
+    IptvMembership membership;
+    boolean systemEthernet;
     final IptvTs mpeg=new IptvTs();
     long tsBytes;
     int tsBps;
@@ -179,7 +181,9 @@ final class IptvMeter {
         }
         long duration=packets==0?0:Math.max(0,lastNs-firstNs);
         s.append("Приём ").append(duration/1_000_000_000L).append(" с\n");
-        s.append("IGMP ").append(igmp.isEmpty()?"версия не подтверждена":String.join(", ",igmp)).append('\n');
+        if(membership!=null)s.append(membership.description()).append('\n');
+        else if(systemEthernet)s.append("IGMP · управляет Android\n");
+        if(!igmp.isEmpty())s.append("IGMP в сети · ").append(String.join(", ",igmp)).append('\n');
         s.append("MPEG-TS ").append(ts?"есть":"не обнаружен").append('\n');
         if(ts)s.append("Ошибки последовательности MPEG-TS ").append(tsErrors).append('\n');
         s.append(IptvQuality.STATUS).append(quality.status()).append('\n');

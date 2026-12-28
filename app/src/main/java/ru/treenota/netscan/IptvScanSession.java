@@ -3,14 +3,15 @@ package ru.treenota.netscan;
 /** Sequential multicast probe on the existing Ethernet pipe. One group at a time. */
 final class IptvScanSession {
     private final EcmTrial.Input input;
-    private final LanMarker.Output output;
     private final CableRun run;
-    private final byte[] mac,local;
+    private final IptvMembership membership;
+    private final byte[] local;
     private final java.util.function.LongSupplier clock;
     private String current;
     IptvScanSession(EcmTrial.Input input,LanMarker.Output output,CableRun run,byte[] mac,byte[] local,
                     java.util.function.LongSupplier clock){
-        this.input=input;this.output=output;this.run=run;this.mac=mac;this.local=local;this.clock=clock;
+        this.input=input;this.run=run;this.local=local;this.clock=clock;
+        membership=new IptvMembership(run.igmpMode,output,mac,local);
     }
     EcmTrial.Input input(){
         return new EcmTrial.Input(){
@@ -59,6 +60,7 @@ final class IptvScanSession {
         long until=clock.getAsLong()+job.range.waitMs*1_000_000L;
         try{
             while(!stop() && clock.getAsLong()<until){
+                membership.tick(clock.getAsLong());
                 int n=input.read(buffer,80);
                 if(n>0)feed(probe,buffer,n,clock.getAsLong());
             }
@@ -71,7 +73,7 @@ final class IptvScanSession {
     private void feed(IptvScan.Probe probe,byte[] frame,int n,long now){
         byte[] ip=IptvParse.ipv4(frame,n);
         if(ip==null)return;
-        if(Igmp.asks(ip,ip.length,IptvAddress.parse(current)))join(current);
+        membership.query(ip,now);
         IptvParse.Udp udp=IptvParse.udp(ip,ip.length);
         if(udp==null)return;
         if(!IptvAddress.text(udp.dst).equals(current) || udp.dstPort!=probe.port)return;
@@ -79,21 +81,7 @@ final class IptvScanSession {
         byte[] payload=java.util.Arrays.copyOfRange(ip,ihl+8,Math.min(ip.length,ihl+8+udp.payload));
         probe.accept(payload,now);
     }
-    private boolean join(String group){
-        return send(IptvAddress.parse(group),Igmp.v2(local,IptvAddress.parse(group),false));
-    }
-    private void leave(){
-        if(current==null)return;
-        send(IptvAddress.parse(current),Igmp.v2(local,IptvAddress.parse(current),true));
-        current=null;
-    }
-    private boolean send(byte[] group,byte[] ip){
-        byte[] frame=new byte[Math.max(60,14+ip.length)];
-        System.arraycopy(IptvAddress.mac(group),0,frame,0,6);
-        System.arraycopy(mac,0,frame,6,6);
-        Dhcp.put(frame,12,0x0800);
-        System.arraycopy(ip,0,frame,14,ip.length);
-        try{return output.send(frame)==frame.length;}catch(RuntimeException e){return false;}
-    }
+    private boolean join(String group){return membership.join(group,"",clock.getAsLong());}
+    private void leave(){membership.leave();current=null;}
     private boolean stop(){return run.cancelled() || LinkHub.haltIo;}
 }
