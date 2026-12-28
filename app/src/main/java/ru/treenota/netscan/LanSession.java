@@ -165,7 +165,7 @@ final class LanSession {
         byte[] ip=path.unwrap(buffer,n,now);
         if(ip!=null){
             if(!firstIn && path.ipv4In==1)LinkHub.note("Первый входящий IPv4");
-            if(SpeedAttach.take(run,ip,ip.length,now)){
+            if(run.speedEngine!=null && SpeedAttach.take(run,ip,ip.length,clock.getAsLong())){
                 // Measurement stays on USB and is not written to VPN/TUN.
             }else if(run.tunnel!=null && run.tunnel.ready() && !run.waitLink){run.tunnel.write(ip,ip.length);path.delivered();}
         }

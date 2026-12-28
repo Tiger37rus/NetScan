@@ -2,253 +2,312 @@ package ru.treenota.netscan;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 
-/** Runs iPerf3 on the active session. Does not open DHCP, PPPoE, VPN or Android sockets. */
+/** All I/O is driven by the existing USB session's reader thread. */
 final class SpeedEngine {
-    private final SpeedJob job;
-    private final SpeedPort port;
+    private enum Phase { DNS, CONNECT, PARAMS, CREATE, STREAMS, RUNNING, EXCHANGE, HEADER, BODY, DISPLAY, DONE }
+    private static final long SECOND=1_000_000_000L;
+    private static final int EMPTY=-256;
+    final SpeedJob job;
+    final SpeedPort port;
     private final List<IperfCatalog.Server> catalog;
     private final Random random=new Random();
-    private byte[] cookie=Iperf3.cookie(random);
     private final List<TcpFlow> data=new ArrayList<>();
+    private final HashSet<String> triedHosts=new HashSet<>();
+    private final int initialFailures;
+    private final long initialRx,initialTx;
+    private Phase phase=Phase.DNS;
     private TcpFlow control;
-    private byte[] dest;
-    private int sport=40000,dnsId,dnsPort=14000,tryAt,portAt;
-    private long started,phaseAt,sampleAt,bytesAt,phaseBytes;
-    private int phase; // 0 dns, 1 connect, 2 cookie, 3 params, 4 streams, 5 run, 6 end, 7 results
-    private boolean reverse=true,cookieSent,paramsSent,endSent;
+    private byte[] cookie,dest,resolver;
+    private int dnsId,dnsPort,dnsAttempts,serverIndex,portIndex,attempts,resultSize;
+    private int nextLocal=36000+random.nextInt(10000);
+    private long phaseAt,lastDns,sampleAt,sampled,now,searchAt;
+    private boolean reverse=true,started,dnsSent;
+    private long[] measured;
+    private int[] retries;
     SpeedEngine(SpeedJob job,SpeedPort port,List<IperfCatalog.Server> catalog){
         this.job=job;this.port=port;this.catalog=catalog==null?List.of():catalog;
+        initialFailures=port.usbFail;initialRx=port.usbRx;initialTx=port.usbTx;
+        triedHosts.add(job.host.toLowerCase(java.util.Locale.ROOT));
     }
-    void pump(long now){
+    void pump(long time){
+        now=time;
         if(job.done)return;
-        if(started==0)started=now;
         if(job.stop){close("Остановлено");return;}
-        if(phase==0)dns(now);
-        else if(phase==1)connect(now);
-        else run(now);
-        flush(now);
-    }
-    boolean mine(byte[] ip,int n){
-        if(ip==null || n<20 || port==null)return false;
-        if(!Arrays.equals(Arrays.copyOfRange(ip,16,20),port.local))return false;
-        int ihl=(ip[0]&15)*4;
-        if(ihl<20 || ihl+4>n)return false;
-        if(ip[9]==17)return Dhcp.word(ip,ihl+2)==dnsPort;
-        if(ip[9]!=6)return false;
-        int dport=Dhcp.word(ip,ihl+2);
-        if(control!=null && dport==control.sport)return true;
-        for(TcpFlow flow:data)if(dport==flow.sport)return true;
-        return false;
-    }
-    void input(byte[] ip,int n,long now){
-        if(!mine(ip,n))return;
-        port.received(n);
-        if(ip[9]==17){
-            byte[] answer=DnsQuery.answer(ip,n,port.local,dnsPort,dnsId);
-            if(answer!=null){dest=answer;phase=1;job.stage="Адрес сервера получен";}
-            return;
+        if(!started){started=true;searchAt=now;beginHost();}
+        if(phase==Phase.DNS || phase==Phase.CONNECT || phase==Phase.PARAMS || phase==Phase.CREATE){
+            if(now-searchAt>=24*SECOND){close("Истекло время выбора сервера · "+job.stage);return;}
         }
-        if(control!=null)control.input(ip,n,now);
-        for(TcpFlow flow:data)flow.input(ip,n,now);
-        ackAll();
+        if(phase==Phase.DNS)dns();
+        if(job.done || phase==Phase.DNS)return;
+        if(phase==Phase.CONNECT && control==null){
+            if(!port.ppp && port.path.nextHop(dest)==null){close("Нет шлюза для адреса сервера");return;}
+            connect();
+        }
+        advance();
+        if(job.done || control==null)return;
+        drive(control);
+        if(phase==Phase.STREAMS || phase==Phase.RUNNING)
+            for(TcpFlow flow:data)drive(flow);
     }
-    void close(String why){
-        if(control!=null)control.abort();
-        for(TcpFlow flow:data)flow.abort();
-        data.clear();
-        job.usbFail=port==null?0:port.usbFail;
-        job.usbRx=port==null?0:port.usbRx;
-        job.usbTx=port==null?0:port.usbTx;
-        job.finish(why);
+    private void enter(Phase next,String stage){
+        phase=next;phaseAt=now;job.stage=stage;
+        LinkHub.note("Speedtest · "+stage+" · "+job.host+":"+job.port);
     }
-    private void dns(long now){
+    private void beginHost(){
+        dest=null;job.ip="";job.rttMs=0;
         if(IperfCatalog.ipv4(job.host)){
-            dest=LanPath.parse(job.host);phase=1;return;
+            resolved(LanPath.parse(job.host));return;
         }
-        if(port.dns==null || (port.dns[0]|port.dns[1]|port.dns[2]|port.dns[3])==0){
-            nextServer("DNS активного подключения не получен");return;
-        }
-        if(phaseAt==0 || now-phaseAt>1_000_000_000L){
-            dnsId=1+random.nextInt(65000);dnsPort=14000+random.nextInt(1000);
-            byte[] query=DnsQuery.packet(port.local,port.dns,dnsPort,dnsId,job.host);
-            if(query==null){nextServer("Имя сервера некорректно");return;}
-            port.send(query,now);phaseAt=now;job.stage="DNS · "+job.host;
-        }
-        if(now-started>8_000_000_000L && dest==null)nextServer("DNS не ответил");
+        startDns(port.dns);
     }
-    private void connect(long now){
-        if(dest==null){phase=0;return;}
-        if(control==null){
-            sport=40000+random.nextInt(2000);
-            control=new TcpFlow(port.local,dest,sport,job.port,port.mtu);
-            control.connect(now,random.nextInt());
-            phaseAt=now;job.ip=text(dest);job.stage="Подключение · "+job.host+":"+job.port;
-            LinkHub.note("Speedtest · TCP "+job.ip+":"+job.port+" · USB, не VPN");
-        }
-        drive(control,now);
-        if(control.state==TcpFlow.FAILED){nextServer(control.error);return;}
-        if(control.state==TcpFlow.OPEN){
-            job.rttMs=Math.max(1,control.rttNs/1_000_000L);
-            phase=2;cookieSent=false;job.stage="Сервер ответил";
-        }else if(now-phaseAt>5_000_000_000L)nextServer("Сервер не ответил");
+    private void startDns(byte[] address){
+        resolver=address;dnsAttempts=0;dnsSent=false;
+        dnsId=random.nextInt(65536);dnsPort=14000+random.nextInt(10000);
+        enter(Phase.DNS,"Определяем адрес сервера");
     }
-    private void run(long now){
-        if(control==null){phase=1;return;}
-        drive(control,now);
-        for(TcpFlow flow:data)drive(flow,now);
-        if(control.state==TcpFlow.FAILED){close(control.error);return;}
-        if(phase==2){
-            if(!cookieSent){control.send(cookie);cookieSent=true;}
-            int state=readState();
-            if(state==Integer.MIN_VALUE)return;
-            if(Iperf3.busy(state)){nextServer(Iperf3.stateName(state));return;}
-            if(state!=Iperf3.PARAM_EXCHANGE){close("Сервер ответил неожиданно.");return;}
-            phase=3;paramsSent=false;
+    private void dns(){
+        if(!Ipcp.valid(resolver)){close("Подключение не получило DNS-сервер");return;}
+        if(now-phaseAt>=3*SECOND){
+            String error=port.usbFail>initialFailures?"Ошибка передачи DNS по USB":
+                "Запрос DNS не отправлен · "+port.route(resolver,now);
+            dnsFailed(dnsSent?"DNS не ответил":error);return;
         }
-        if(phase==3){
-            if(!paramsSent){control.send(Iperf3.params(Iperf3.SECONDS,job.streams,reverse));paramsSent=true;}
-            int state=readState();
-            if(state==Integer.MIN_VALUE)return;
-            if(state!=Iperf3.CREATE_STREAMS){close("Сервер не открыл потоки.");return;}
-            phase=4;openData(now);
-        }
-        if(phase==4){
-            boolean ready=true;
-            for(TcpFlow flow:data)if(flow.state!=TcpFlow.OPEN)ready=false;
-            if(!ready){
-                if(now-phaseAt>5_000_000_000L)close("Потоки измерения не открылись.");
-                return;
+        if(dnsAttempts!=0 && now-lastDns<(dnsSent?SECOND:250_000_000L))return;
+        byte[] query=DnsQuery.packet(port.local,resolver,dnsPort,dnsId,job.host);
+        if(query==null){next("Некорректное имя сервера",true);return;}
+        boolean sent=port.send(query,now);
+        if(dnsAttempts==0 || sent!=dnsSent)
+            LinkHub.note("Speedtest · DNS "+text(resolver)+" · "+port.route(resolver,now)
+                +(sent?" · запрос отправлен":" · запрос не отправлен"));
+        dnsSent|=sent;dnsAttempts++;lastDns=now;
+    }
+    private void dnsFailed(String error){
+        LinkHub.note("Speedtest · "+text(resolver)+" · "+error);
+        if(Ipcp.valid(port.backup) && !Arrays.equals(port.backup,resolver))startDns(port.backup);
+        else next(error,true);
+    }
+    private void resolved(byte[] ip){
+        dest=ip;job.ip=text(ip);
+        enter(Phase.CONNECT,"Подключение к серверу");
+    }
+    private void connect(){
+        cookie=Iperf3.cookie(random);
+        control=new TcpFlow(port.local,dest,nextLocal++,job.port,port.mtu);
+        control.connect(now,random.nextInt());
+        LinkHub.note("Speedtest · TCP "+job.ip+":"+job.port+" · "+port.route(dest,now)+" · USB");
+    }
+    private TcpFlow match(byte[] ip,int n){
+        if(control==null || n<40 || n>ip.length || ip[9]!=6)return null;
+        int h=(ip[0]&15)*4;
+        if(h<20 || h+20>n || Dhcp.word(ip,h)!=job.port)return null;
+        for(int i=0;i<4;i++)if(ip[12+i]!=dest[i] || ip[16+i]!=port.local[i])return null;
+        int local=Dhcp.word(ip,h+2);
+        if(local==control.sport)return control;
+        for(TcpFlow flow:data)if(local==flow.sport)return flow;
+        return null;
+    }
+    boolean input(byte[] ip,int n,long time){
+        if(ip==null || n<20 || n>ip.length || job.done)return false;
+        now=time;
+        if(ip[9]==17 && phase==Phase.DNS && dnsSent){
+            DnsQuery.Reply reply=DnsQuery.answer(ip,n,port.local,resolver,dnsPort,dnsId,job.host);
+            if(reply==null)return false;
+            port.received(n);
+            if(reply.address==null)dnsFailed(reply.error);
+            else{
+                LinkHub.note("Speedtest · DNS "+job.host+" → "+text(reply.address));
+                resolved(reply.address);
             }
-            for(TcpFlow flow:data)flow.send(cookie);
-            int state=readState();
-            if(state==Integer.MIN_VALUE)return;
-            if(state!=Iperf3.TEST_START && state!=Iperf3.TEST_RUNNING){close("Сервер не начал измерение.");return;}
-            phase=5;phaseAt=now;sampleAt=now;bytesAt=now;phaseBytes=0;
-            job.stage=reverse?"Загрузка":"Отдача";
+            return true;
         }
-        if(phase==5){
-            measure(now);
-            if(now-phaseAt>=Iperf3.SECONDS*1_000_000_000L){
-                finishPhase(now);
-                control.send(new byte[]{(byte)Iperf3.TEST_END});
-                endSent=true;phase=6;phaseAt=now;
-                for(TcpFlow flow:data)flow.close();
-            }
-        }
-        if(phase==6){
-            int state=readState();
-            if(state==Iperf3.EXCHANGE_RESULTS || state==Iperf3.DISPLAY_RESULTS || state==Iperf3.IPERF_DONE
-                    || now-phaseAt>4_000_000_000L){
-                if(reverse){
-                    reverse=false;
-                    resetControl();
-                    phase=1;dest=LanPath.parse(job.ip);job.stage="Отдача";
-                    return;
-                }
-                job.downMbps=mbps(job.downBytes,job.downMs);
-                job.upMbps=mbps(job.upBytes,job.upMs);
-                LinkHub.note(report());
-                close("");
-            }
-        }
+        TcpFlow flow=match(ip,n);
+        if(flow==null)return false;
+        port.received(n);
+        flow.input(ip,n,now);
+        byte[] ack=flow.ackPacket();
+        if(ack!=null)port.send(ack,now);
+        return true;
     }
-    private void measure(long now){
-        if(!reverse){
-            byte[] zeros=new byte[Math.max(536,control.mss)];
-            for(TcpFlow flow:data)if(flow.state==TcpFlow.OPEN)flow.send(zeros);
-        }
-        long total=0;
-        for(TcpFlow flow:data)total+=reverse?flow.rxBytes:flow.txBytes;
-        long delta=total-phaseBytes;
-        if(now-sampleAt>=200_000_000L){
-            double mbps=mbps(delta,(now-sampleAt)/1_000_000L);
-            job.sample((float)mbps);
-            sampleAt=now;phaseBytes=total;
-        }
-        if(reverse)job.downBytes=total;else job.upBytes=total;
-        job.retx=control.retx;for(TcpFlow flow:data)job.retx+=flow.retx;
-    }
-    private void finishPhase(long now){
-        long ms=Math.max(1,(now-phaseAt)/1_000_000L);
-        if(reverse){job.downMs=ms;job.downBytes=sumRx();}
-        else{job.upMs=ms;job.upBytes=sumTx();}
-    }
-    private void openData(long now){
-        data.clear();
-        for(int i=0;i<job.streams;i++){
-            TcpFlow flow=new TcpFlow(port.local,dest,sport+1+i,job.port,port.mtu);
-            flow.countOnly=reverse;
-            flow.connect(now,random.nextInt());
-            data.add(flow);
-        }
-        phaseAt=now;
-    }
-    private void drive(TcpFlow flow,long now){
+    private void drive(TcpFlow flow){
         for(byte[] packet:flow.tick(now))port.send(packet,now);
         for(byte[] packet:flow.flush(now))port.send(packet,now);
     }
-    private void flush(long now){
-        if(control!=null)drive(control,now);
-        for(TcpFlow flow:data)drive(flow,now);
-        ackAll();
+    private void advance(){
+        if(phase==Phase.DONE){
+            if(!control.pending())complete();
+            else if(now-phaseAt>3*SECOND)close("Сервер не подтвердил завершение");
+            return;
+        }
+        if(control.state==TcpFlow.FAILED && control.available()==0){next(control.error,false);return;}
+        if(control.state==TcpFlow.FIN && control.available()==0){next("Сервер закрыл соединение",false);return;}
+        if(phase!=Phase.RUNNING && now-phaseAt>5*SECOND){
+            next("Нет ответа · "+job.stage,false);return;
+        }
+        switch(phase){
+            case CONNECT:
+                if(control.state!=TcpFlow.OPEN)return;
+                job.rttMs=Math.max(1,control.rttNs/1_000_000L);
+                control.send(cookie);
+                enter(Phase.PARAMS,"Согласование с iPerf3");
+                break;
+            case PARAMS:
+                if(!expect(Iperf3.PARAM_EXCHANGE))return;
+                control.send(Iperf3.params(Iperf3.SECONDS,job.streams,reverse));
+                enter(Phase.CREATE,"Подготовка измерения");
+                break;
+            case CREATE:
+                if(!expect(Iperf3.CREATE_STREAMS))return;
+                for(int i=0;i<job.streams;i++){
+                    TcpFlow flow=new TcpFlow(port.local,dest,nextLocal++,job.port,port.mtu);
+                    flow.countOnly=true;flow.connect(now,random.nextInt());data.add(flow);
+                }
+                enter(Phase.STREAMS,"Открываем потоки");
+                break;
+            case STREAMS:
+                for(TcpFlow flow:data){
+                    if(flow.state==TcpFlow.FAILED || flow.state==TcpFlow.FIN){next("Не удалось открыть потоки",false);return;}
+                    if(flow.state==TcpFlow.OPEN && flow.txBytes==0 && !flow.pending())flow.send(cookie);
+                }
+                for(TcpFlow flow:data)if(flow.state!=TcpFlow.OPEN || flow.txBytes==0)return;
+                int state=readState();
+                if(state==Iperf3.TEST_START)state=readState();
+                if(state==EMPTY)return;
+                if(state!=Iperf3.TEST_RUNNING){unexpected(state);return;}
+                sampled=0;sampleAt=now;job.liveMbps=0;
+                enter(Phase.RUNNING,reverse?"Загрузка":"Отдача");
+                measure();
+                break;
+            case RUNNING:
+                if(control.available()>0){unexpected(readState());return;}
+                measure();
+                break;
+            case EXCHANGE:
+                if(!expect(Iperf3.EXCHANGE_RESULTS))return;
+                control.send(Iperf3.results(measured,retries,reverse?job.downMs:job.upMs,reverse));
+                enter(Phase.HEADER,"Получаем результаты");
+                break;
+            case HEADER:
+                if(control.available()<4)return;
+                byte[] header=new byte[4];control.read(header);
+                resultSize=Iperf3.length(header);
+                if(resultSize<2 || resultSize>65536){close("Некорректный размер ответа iPerf3");return;}
+                phase=Phase.BODY;
+                break;
+            case BODY:
+                if(control.available()<resultSize)return;
+                // Rates come from the local TCP counters. Consume exactly the framed server JSON.
+                byte[] result=new byte[resultSize];control.read(result);
+                if(result[0]!='{' || result[resultSize-1]!='}'){close("Некорректный ответ iPerf3");return;}
+                phase=Phase.DISPLAY;
+                break;
+            case DISPLAY:
+                if(!expect(Iperf3.DISPLAY_RESULTS))return;
+                control.send(new byte[]{Iperf3.IPERF_DONE});
+                enter(Phase.DONE,"Завершаем измерение");
+                break;
+            default:break;
+        }
     }
-    private void ackAll(){
-        if(control!=null && control.state==TcpFlow.OPEN){
-            byte[] ack=control.ackPacket();
-            if(ack!=null)port.send(ack,System.nanoTime());
+    private void measure(){
+        boolean end=now-phaseAt>=Iperf3.SECONDS*SECOND;
+        long total=0;
+        int retransmits=control.retx;
+        if(end){measured=new long[data.size()];retries=new int[data.size()];}
+        for(int i=0;i<data.size();i++){
+            TcpFlow flow=data.get(i);
+            if(!end && flow.state!=TcpFlow.OPEN){
+                close(flow.error.isEmpty()?"Поток прерван · "+job.stage:flow.error);return;
+            }
+            long bytes=reverse?flow.rxBytes:Math.max(0,flow.ackedBytes-Iperf3.COOKIE);
+            total+=bytes;retransmits+=flow.retx;
+            if(end){measured[i]=bytes;retries[i]=flow.retx;}
+            else if(!reverse){
+                int count=Math.min(4,flow.room());
+                if(count>0)flow.send(new byte[count*flow.mss]);
+            }
         }
-        for(TcpFlow flow:data)if(flow.state==TcpFlow.OPEN || flow.state==TcpFlow.FIN){
-            byte[] ack=flow.ackPacket();
-            if(ack!=null)port.send(ack,System.nanoTime());
+        job.retx=retransmits;
+        if(now-sampleAt>=200_000_000L){
+            job.sample((float)mbps(total-sampled,(now-sampleAt)/1_000_000L));sampleAt=now;sampled=total;
         }
+        if(!end)return;
+        if(total==0){close(job.stage+" · нет подтверждённых данных");return;}
+        long ms=(now-phaseAt)/1_000_000L;
+        if(reverse){job.downBytes=total;job.downMs=ms;job.downMbps=mbps(total,ms);}
+        else{job.upBytes=total;job.upMs=ms;job.upMbps=mbps(total,ms);}
+        LinkHub.note("Speedtest · "+job.stage+" · "+total+" Б за "+ms+" мс · повторы TCP "+job.retx);
+        control.send(new byte[]{Iperf3.TEST_END});
+        enter(Phase.EXCHANGE,"Обмен результатами");
     }
     private int readState(){
         byte[] one=new byte[1];
-        if(control.read(one)<1)return Integer.MIN_VALUE;
-        return one[0];
+        return control.read(one)==1?one[0]:EMPTY;
     }
-    private void nextServer(String why){
-        job.timeouts++;
+    private boolean expect(int expected){
+        int state=readState();
+        if(state==expected)return true;
+        if(state!=EMPTY)unexpected(state);
+        return false;
+    }
+    private void unexpected(int state){
+        next("iPerf3 · "+Iperf3.stateName(state),false);
+    }
+    private void complete(){
+        control.close();drive(control);
+        reset(false);
+        if(reverse){
+            reverse=false;job.liveMbps=0;searchAt=now;
+            enter(Phase.CONNECT,"Готовим отдачу");
+        }else close("");
+    }
+    private void next(String why,boolean skipHost){
         LinkHub.note("Speedtest · "+job.host+":"+job.port+" · "+why);
-        if(control!=null)control.abort();
-        control=null;data.clear();dest=null;cookieSent=false;paramsSent=false;
-        if(!job.auto || tryAt>=7){close(why);return;}
-        if(portAt+1<currentPorts()){portAt++;job.port=ports()[portAt];phase=0;started=System.nanoTime();return;}
-        tryAt++;portAt=0;
-        if(tryAt>=catalog.size()){close("Свободный сервер не найден.");return;}
-        IperfCatalog.Server server=catalog.get(tryAt);
-        job.server=server.label();job.host=server.host;job.port=server.firstPort();
-        phase=0;started=System.nanoTime();job.stage="Другой сервер · "+server.city;
+        job.timeouts++;
+        // Keep both directions on the same endpoint. Never silently mix measurements.
+        if(!job.auto || !reverse || job.downBytes>0 || ++attempts>=8 || serverIndex>=catalog.size()){
+            close(why);return;
+        }
+        reset(true);
+        IperfCatalog.Server server=catalog.get(serverIndex);
+        if(!skipHost && dest!=null && portIndex==0 && server.ports.length>1){
+            job.port=server.ports[++portIndex];job.rttMs=0;
+            enter(Phase.CONNECT,"Пробуем другой порт");return;
+        }
+        while(++serverIndex<catalog.size()){
+            server=catalog.get(serverIndex);
+            if(!triedHosts.add(server.host.toLowerCase(java.util.Locale.ROOT)))continue;
+            portIndex=0;job.server=server.title();job.host=server.host;job.port=server.firstPort();
+            beginHost();return;
+        }
+        close(why);
     }
-    private int currentPorts(){return ports().length;}
-    private int[] ports(){
-        if(tryAt<catalog.size())return catalog.get(tryAt).ports;
-        return new int[]{job.port};
+    private void reset(boolean abort){
+        if(control!=null)release(control,abort);
+        for(TcpFlow flow:data)release(flow,abort);
+        data.clear();control=null;
     }
-    private void resetControl(){
-        if(control!=null)control.abort();
-        for(TcpFlow flow:data)flow.abort();
-        data.clear();control=null;cookie=Iperf3.cookie(random);cookieSent=false;paramsSent=false;endSent=false;
+    private void release(TcpFlow flow,boolean abort){
+        if(abort){
+            byte[] rst=flow.resetPacket();
+            if(rst!=null)port.send(rst,now);
+        }
+        flow.abort();
     }
-    private long sumRx(){long n=0;for(TcpFlow flow:data)n+=flow.rxBytes;return n;}
-    private long sumTx(){long n=0;for(TcpFlow flow:data)n+=flow.txBytes;return n;}
-    private String report(){
-        return "Speedtest · "+job.server+" · "+job.ip+":"+job.port
-            +" · потоков "+job.streams
-            +" · загрузка "+SpeedJob.speed(mbps(job.downBytes,job.downMs))
-            +" · отдача "+SpeedJob.speed(mbps(job.upBytes,job.upMs))
-            +" · задержка TCP "+job.rttMs+" мс"
-            +" · байт "+(job.downBytes+job.upBytes)
-            +" · повторов TCP "+job.retx
-            +" · USB RX "+job.usbRx+" · USB TX "+job.usbTx
-            +" · ошибок USB "+job.usbFail
-            +" · путь USB, не Wi-Fi и не мобильная сеть";
+    void disconnected(String why){finish(why,false);}
+    void close(String why){finish(why,true);}
+    private void finish(String why,boolean canSend){
+        if(job.done)return;
+        reset(canSend);
+        job.usbFail=port.usbFail-initialFailures;job.usbRx=port.usbRx-initialRx;job.usbTx=port.usbTx-initialTx;
+        LinkHub.note("Speedtest · "+(why.isEmpty()?"Готово":why)+" · "+job.host+":"+job.port+
+            " · загрузка "+SpeedJob.speed(job.downMbps)+" · отдача "+SpeedJob.speed(job.upMbps)+
+            " · USB RX "+job.usbRx+" Б · TX "+job.usbTx+" Б · ошибок USB "+job.usbFail);
+        job.finish(why);
     }
     static double mbps(long bytes,long ms){return ms<=0?0:(bytes*8.0)/(ms*1000.0);}
-    private static String text(byte[] ip){
-        return (ip[0]&255)+"."+(ip[1]&255)+"."+(ip[2]&255)+"."+(ip[3]&255);
-    }
+    private static String text(byte[] ip){return Dhcp.ip(ip,0);}
 }

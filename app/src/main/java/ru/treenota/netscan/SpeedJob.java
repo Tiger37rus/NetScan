@@ -32,8 +32,13 @@ final class SpeedJob {
         stage=reason.isEmpty()?"Готово":reason;
         done=true;stop=true;
     }
+    static String number(double mbps){
+        if(mbps<=0)return "—";
+        if(mbps<0.01)return "<0,01";
+        return String.format(java.util.Locale.ROOT,mbps<1?"%.2f":"%.1f",mbps).replace('.',',');
+    }
     static String speed(double mbps){
         if(mbps<=0)return "—";
-        return String.format(java.util.Locale.US,"%.2f Мбит/с",mbps);
+        return number(mbps)+" Мбит/с";
     }
 }

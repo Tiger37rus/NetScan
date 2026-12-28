@@ -12,20 +12,24 @@ import static ru.treenota.netscan.Dhcp.word;
 final class TcpFlow {
     static final int CLOSED=0,SYN=1,OPEN=2,FIN=3,FAILED=4;
     final byte[] local,remote;
-    final int sport,dport,mss;
+    final int sport,dport;
+    int mss;
     int state=CLOSED;
     String error="";
     int retx,dupAcks;
-    long rttNs,rxBytes,txBytes;
+    long rttNs,rxBytes,txBytes,ackedBytes;
     boolean countOnly;
-    private long sndUna,sndNxt,rcvNxt,peerWnd=65535;
-    private int peerMss=536,peerScale,ourScale=7,ipId=1;
+    // sndNxt includes queued bytes. sentEdge only includes bytes actually put on the wire.
+    private long sndUna,sndNxt,sentEdge,rcvNxt,peerWnd=65535;
+    private boolean ackPending;
+    private int cwnd=10,credit;
+    private int peerMss=1460,peerScale,ourScale=2,ipId=1;
     private long synAt,rtoNs=400_000_000L,lastSend;
     private final List<Seg> flight=new ArrayList<>();
     private final List<Hold> later=new ArrayList<>();
     private final List<byte[]> inbox=new ArrayList<>();
     private int inboxAt;
-    private boolean finSent,finSeen,peerFin;
+    private boolean finSent,peerFin;
     private static final class Seg { long seq,sent; byte[] data; int flags,tries; }
     private static final class Hold { long seq; byte[] data; int flags; }
     TcpFlow(byte[] local,byte[] remote,int sport,int dport,int mtu){
@@ -47,7 +51,7 @@ final class TcpFlow {
                 out.add(synPacket());
             }else if(sndNxt==sndUna){
                 out.add(synPacket());
-                sndNxt=sndUna+1;
+                sentEdge=sndNxt=(sndUna+1)&0xffffffffL;
             }
             return out;
         }
@@ -55,17 +59,18 @@ final class TcpFlow {
             retransmit(now,out);
             if(state==FIN && !finSent && flight.isEmpty()){
                 out.add(segment(0x11,sndNxt,new byte[0]));
-                finSent=true;sndNxt++;
+                finSent=true;sentEdge=sndNxt=(sndNxt+1)&0xffffffffL;
             }
         }
         return out;
     }
     void input(byte[] ip,int n,long now){
-        if(ip==null || n<40 || state==CLOSED || state==FAILED)return;
+        if(ip==null || n<40 || n>ip.length || state==CLOSED || state==FAILED)return;
         int ihl=(ip[0]&15)*4;
         if((ip[0]&0xf0)!=0x40 || ip[9]!=6 || ihl<20 || ihl+20>n)return;
         if(!Arrays.equals(Arrays.copyOfRange(ip,12,16),remote) || !Arrays.equals(Arrays.copyOfRange(ip,16,20),local))return;
-        int total=Math.min(n,word(ip,2));
+        int total=word(ip,2);
+        if(total>n || (word(ip,6)&0x3fff)!=0)return;
         if(total<ihl+20)return;
         if(word(ip,ihl)!=dport || word(ip,ihl+2)!=sport)return;
         int thl=((ip[ihl+12]>>4)&15)*4;
@@ -76,10 +81,10 @@ final class TcpFlow {
         int wnd=word(ip,ihl+14);
         if((flags&4)!=0){fail("Сервер сбросил TCP.");return;}
         if(state==SYN){
-            if((flags&0x12)!=0x12)return;
+            if((flags&0x12)!=0x12 || ack!=sndNxt)return;
             parseOptions(ip,ihl+20,ihl+thl);
             rcvNxt=(seq+1)&0xffffffffL;
-            sndUna=ack;sndNxt=Math.max(sndNxt,ack);
+            sndUna=ack;ackPending=true;
             rttNs=Math.max(1,now-synAt);
             rtoNs=Math.max(200_000_000L,rttNs*3);
             peerWnd=wnd;
@@ -87,22 +92,37 @@ final class TcpFlow {
             return;
         }
         if((flags&0x10)!=0){
-            peerWnd=((long)wnd)<<peerScale;
-            acked(ack,now);
+            long newWnd=((long)wnd)<<peerScale;
+            acked(ack,now,total==ihl+thl && newWnd==peerWnd);
+            peerWnd=newWnd;
         }
         int dataAt=ihl+thl,dataLen=total-dataAt;
         if(dataLen>0 || (flags&1)!=0){
+            ackPending=true;
+            if(seq!=rcvNxt && ahead(rcvNxt,seq)){
+                long overlap=(rcvNxt-seq)&0xffffffffL;
+                if(overlap>dataLen)return;
+                dataAt+=(int)overlap;dataLen-=(int)overlap;seq=rcvNxt;
+            }
             if(seq==rcvNxt){
                 take(ip,dataAt,dataLen,flags);
                 drain();
             }else if(ahead(seq,rcvNxt) && later.size()<48){
+                for(Hold h:later)if(h.seq==seq)return;
                 Hold hold=new Hold();hold.seq=seq;hold.flags=flags;
                 hold.data=dataLen>0?Arrays.copyOfRange(ip,dataAt,dataAt+dataLen):new byte[0];
                 later.add(hold);
             }
         }
     }
-    byte[] ackPacket(){return state==OPEN || state==FIN?segment(0x10,sndNxt,new byte[0]):null;}
+    byte[] ackPacket(){
+        if(!ackPending || (state!=OPEN && state!=FIN))return null;
+        ackPending=false;
+        return segment(0x10,sentEdge,null);
+    }
+    byte[] resetPacket(){return state==OPEN || state==FIN?segment(0x14,sentEdge,null):null;}
+    int room(){return Math.max(0,Math.min(cwnd,(int)(peerWnd/mss))-flight.size());}
+    boolean pending(){return !flight.isEmpty();}
     void send(byte[] data){
         if(state!=OPEN || data==null || data.length==0)return;
         int queued=0;
@@ -119,15 +139,14 @@ final class TcpFlow {
     List<byte[]> flush(long now){
         List<byte[]> out=new ArrayList<>();
         if(state!=OPEN && state!=FIN)return out;
-        long window=Math.min(peerWnd,128L*mss);
-        long inflight=(sndNxt-sndUna)&0xffffffffL;
+        long window=Math.min(peerWnd,cwnd*(long)mss);
         for(Seg seg:flight){
             if(seg.sent!=0)continue;
             long used=(seg.seq-sndUna)&0xffffffffL;
             if(used+seg.data.length>window)break;
             out.add(segment(seg.flags,seg.seq,seg.data));
             seg.sent=now;seg.tries=1;lastSend=now;
-            txBytes+=seg.data.length;
+            txBytes+=seg.data.length;sentEdge=(seg.seq+seg.data.length)&0xffffffffL;
             if(out.size()>=24)break;
         }
         return out;
@@ -155,7 +174,10 @@ final class TcpFlow {
     private void take(byte[] ip,int at,int len,int flags){
         if(len>0){
             rxBytes+=len;
-            if(!countOnly)inbox.add(Arrays.copyOfRange(ip,at,at+len));
+            if(!countOnly){
+                if(rxBytes>131072){fail("Слишком большой ответ iPerf3");return;}
+                inbox.add(Arrays.copyOfRange(ip,at,at+len));
+            }
             rcvNxt=(rcvNxt+len)&0xffffffffL;
         }
         if((flags&1)!=0){peerFin=true;rcvNxt=(rcvNxt+1)&0xffffffffL;if(state==OPEN)state=FIN;}
@@ -167,33 +189,52 @@ final class TcpFlow {
             Iterator<Hold> it=later.iterator();
             while(it.hasNext()){
                 Hold hold=it.next();
-                if(hold.seq==rcvNxt){it.remove();take(hold.data,0,hold.data.length,hold.flags);again=true;break;}
+                if(ahead(hold.seq,rcvNxt))continue;
+                it.remove();
+                long skip=(rcvNxt-hold.seq)&0xffffffffL;
+                if(skip<=hold.data.length){
+                    take(hold.data,(int)skip,hold.data.length-(int)skip,hold.flags);
+                    again=true;break;
+                }
             }
         }
     }
-    private void acked(long ack,long now){
-        if(!ahead(ack,sndUna) && ack!=sndUna)return;
-        if(ack==sndUna){dupAcks++;if(dupAcks>=3){for(Seg seg:flight)seg.sent=0;dupAcks=0;retx++;}return;}
+    private void acked(long ack,long now,boolean pureAck){
+        if(ahead(ack,sentEdge))return;
+        if(ack==sndUna){
+            if(pureAck && !flight.isEmpty() && flight.get(0).sent!=0 && ++dupAcks==3){
+                flight.get(0).sent=now-rtoNs;
+            }
+            return;
+        }
+        if(!ahead(ack,sndUna))return;
         dupAcks=0;
+        ackedBytes+=((ack-sndUna)&0xffffffffL)-(finSent && ack==sentEdge?1:0);
         sndUna=ack;
-        flight.removeIf(seg->{
-            long end=(seg.seq+seg.data.length)&0xffffffffL;
-            return end==ack || ahead(ack,end);
-        });
+        while(!flight.isEmpty()){
+            Seg seg=flight.get(0);
+            if(!ahead(ack,seg.seq))break;
+            int delta=(int)((ack-seg.seq)&0xffffffffL);
+            if(delta<seg.data.length){
+                seg.data=Arrays.copyOfRange(seg.data,delta,seg.data.length);seg.seq=ack;break;
+            }
+            flight.remove(0);
+            if(cwnd<128 && (cwnd<32 || ++credit>=cwnd)){cwnd++;credit=0;}
+        }
         if(rttNs==0)rttNs=Math.max(1,now-lastSend);
     }
     private void retransmit(long now,List<byte[]> out){
         for(Seg seg:flight){
-            if(seg.sent==0 || now-seg.sent<rtoNs)continue;
+            if(seg.sent==0 || now-seg.sent<rtoNs)return;
             if(seg.tries>=6){fail("TCP не дождался подтверждения.");return;}
             out.add(segment(seg.flags,seg.seq,seg.data));
-            seg.sent=now;seg.tries++;retx++;
+            seg.sent=now;seg.tries++;retx++;cwnd=Math.max(2,cwnd/2);credit=0;
             rtoNs=Math.min(2_000_000_000L,rtoNs*2);
             break;
         }
     }
     private byte[] synPacket(){
-        byte[] opt=new byte[]{2,4,(byte)(mss>>>8),(byte)mss,1,3,3,(byte)ourScale,1,1,4,2};
+        byte[] opt=new byte[]{2,4,(byte)(mss>>>8),(byte)mss,1,3,3,(byte)ourScale};
         return packet(0x02,sndUna,0,opt,new byte[0]);
     }
     private byte[] segment(int flags,long seq,byte[] data){
@@ -208,7 +249,7 @@ final class TcpFlow {
         put(ip,20,sport);put(ip,22,dport);
         put32(ip,24,seq);put32(ip,28,ack);
         ip[32]=(byte)((thl/4)<<4);ip[33]=(byte)flags;
-        int wnd=Math.min(65535,65535);
+        int wnd=65535;
         put(ip,34,wnd);
         if(opt!=null)System.arraycopy(opt,0,ip,40,opt.length);
         if(data.length>0)System.arraycopy(data,0,ip,20+thl,data.length);
@@ -224,10 +265,10 @@ final class TcpFlow {
             int len=ip[i+1]&255;
             if(len<2 || i+len>to)break;
             if(kind==2 && len==4)peerMss=word(ip,i+2);
-            if(kind==3 && len==3)peerScale=ip[i+2]&255;
+            if(kind==3 && len==3)peerScale=Math.min(14,ip[i+2]&255);
             i+=len;
         }
-        if(peerMss>=536){/* keep local mss */}
+        if(peerMss>=536)mss=Math.min(mss,peerMss);
     }
     static int checksum(byte[] ip,int off,int len){
         int seed=sum(ip,12,8,6+len);

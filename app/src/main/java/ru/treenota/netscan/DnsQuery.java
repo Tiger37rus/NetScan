@@ -17,34 +17,50 @@ final class DnsQuery {
         System.arraycopy(local,0,ip,12,4);System.arraycopy(dns,0,ip,16,4);
         put(ip,10,0);put(ip,10,~sum(ip,0,20,0)&0xffff);
         put(ip,20,sport);put(ip,22,53);put(ip,24,8+dnsLen);
-        put(ip,28,id);ip[30]=1;ip[32]=1;
+        put(ip,28,id);put(ip,30,0x0100);put(ip,32,1); // RD, one question (network byte order)
         System.arraycopy(name,0,ip,40,name.length);
         put(ip,40+name.length,1);put(ip,42+name.length,1);
         int udp=sum(ip,20,ip.length-20,sum(ip,12,8,17+(ip.length-20)));
-        put(ip,26,~udp&0xffff);
+        put(ip,26,udp==0xffff?0xffff:~udp);
         return ip;
     }
-    static byte[] answer(byte[] ip,int n,byte[] local,int sport,int id){
-        if(ip==null || n<40 || (ip[0]&0xf0)!=0x40 || ip[9]!=17)return null;
-        int ihl=(ip[0]&15)*4;
-        if(ihl<20 || ihl+8>n)return null;
-        if(!Arrays.equals(Arrays.copyOfRange(ip,16,20),local))return null;
-        if(word(ip,ihl)!=53 || word(ip,ihl+2)!=sport || word(ip,ihl+8)!=id)return null;
-        if((ip[ihl+10]&128)==0)return null;
-        int dns=ihl+8,end=Math.min(n,word(ip,2));
-        int questions=word(ip,dns+4),answers=word(ip,dns+6);
+    /** Returns null for a foreign or malformed datagram. A matching negative answer is actionable. */
+    static final class Reply {
+        final byte[] address;
+        final String error;
+        Reply(byte[] address,String error){this.address=address;this.error=error;}
+    }
+    static Reply answer(byte[] ip,int n,byte[] local,byte[] resolver,int sport,int id,String host){
+        if(ip==null || n<40 || n>ip.length || (ip[0]&0xf0)!=0x40 || ip[9]!=17)return null;
+        int ihl=(ip[0]&15)*4,end=word(ip,2),dns=ihl+8;
+        if(ihl<20 || end>n || dns+12>end || (word(ip,6)&0x3fff)!=0)return null;
+        if(!Arrays.equals(Arrays.copyOfRange(ip,12,16),resolver)
+                || !Arrays.equals(Arrays.copyOfRange(ip,16,20),local))return null;
+        int len=end-ihl;
+        if(word(ip,ihl)!=53 || word(ip,ihl+2)!=sport || word(ip,ihl+4)!=len || word(ip,dns)!=id)return null;
+        if(word(ip,ihl+6)!=0 && sum(ip,ihl,len,sum(ip,12,8,17+len))!=65535)return null;
+        int flags=word(ip,dns+2);
+        if((flags&0xf800)!=0x8000 || word(ip,dns+4)!=1)return null;
+        byte[] name=encode(host);
         int at=dns+12;
-        for(int i=0;i<questions;i++){at=skip(ip,at,end);if(at<0 || at+4>end)return null;at+=4;}
+        if(name==null || at+name.length+4>end)return null;
+        for(byte b:name)if(Character.toLowerCase(b&255)!=Character.toLowerCase(ip[at++]&255))return null;
+        if(word(ip,at)!=1 || word(ip,at+2)!=1)return null;
+        at+=4;
+        if((flags&512)!=0)return new Reply(null,"Ответ DNS обрезан");
+        int code=flags&15;
+        if(code!=0)return new Reply(null,code==3?"DNS не нашёл имя сервера":"Ошибка DNS · код "+code);
+        int answers=word(ip,dns+6);
         for(int i=0;i<answers;i++){
             at=skip(ip,at,end);
             if(at<0 || at+10>end)return null;
-            int type=word(ip,at),len=word(ip,at+8);
+            int type=word(ip,at),cls=word(ip,at+2),size=word(ip,at+8);
             at+=10;
-            if(at+len>end)return null;
-            if(type==1 && len==4)return Arrays.copyOfRange(ip,at,at+4);
-            at+=len;
+            if(at+size>end)return null;
+            if(type==1 && cls==1 && size==4)return new Reply(Arrays.copyOfRange(ip,at,at+4),"");
+            at+=size;
         }
-        return null;
+        return new Reply(null,"DNS не вернул адрес IPv4");
     }
     static byte[] encode(String host){
         if(!IperfCatalog.hostOk(host) || IperfCatalog.ipv4(host))return null;

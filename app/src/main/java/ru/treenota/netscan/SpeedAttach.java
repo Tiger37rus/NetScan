@@ -6,43 +6,37 @@ import java.util.List;
 final class SpeedAttach {
     static void pump(CableRun run,long now){
         if(run==null)return;
-        if(run.cancelled() || run.speedPort==null){
-            if(run.speedEngine!=null){
-                run.speedEngine.close(run.cancelled()?"Подключение закрыто":"Нет сетевого пути");
-                run.speedEngine=null;
-            }
+        SpeedJob job=run.speed;
+        if(run.cancelled() || run.speedPort==null || run.waitLink){
+            String reason=run.cancelled()?"Подключение закрыто":run.waitLink?"Кабель отключён":"Нет сетевого пути";
+            if(run.speedEngine!=null)run.speedEngine.disconnected(reason);
+            run.speedEngine=null;
+            if(job!=null && !job.done)job.finish(reason);
             return;
         }
-        if(run.speed==null){
-            if(run.speedEngine!=null){run.speedEngine.close("Остановлено");run.speedEngine=null;}
-            return;
+        if(run.speedEngine!=null && (run.speedEngine.job!=job || run.speedEngine.port!=run.speedPort)){
+            run.speedEngine.disconnected("Подключение изменилось");
+            run.speedEngine=null;
         }
-        if(run.waitLink){
-            if(run.speedEngine!=null)run.speedEngine.close("Кабель отключён");
-            run.speedEngine=null;run.speed=null;
-            return;
-        }
-        if(run.speed.done){
+        if(job==null || job.done){
             run.speedEngine=null;
             return;
         }
         if(run.speedEngine==null){
             List<IperfCatalog.Server> catalog=IperfCatalog.autoOrder(run.speedCatalog);
-            run.speedEngine=new SpeedEngine(run.speed,run.speedPort,catalog);
+            run.speedEngine=new SpeedEngine(job,run.speedPort,catalog);
             LinkHub.note("Speedtest · активное подключение сохраняется");
         }
         run.speedEngine.pump(now);
-        if(run.speed.done)run.speedEngine=null;
+        if(job.done)run.speedEngine=null;
     }
     static boolean take(CableRun run,byte[] ip,int n,long now){
         if(run==null || run.speedEngine==null || ip==null)return false;
-        if(!run.speedEngine.mine(ip,n))return false;
-        run.speedEngine.input(ip,n,now);
-        return true;
+        return run.speedEngine.input(ip,n,now);
     }
     static void halt(CableRun run){
         if(run==null)return;
-        if(run.speedEngine!=null)run.speedEngine.close(run.cancelled()?"Подключение закрыто":"Сеанс завершён");
+        if(run.speedEngine!=null)run.speedEngine.disconnected(run.cancelled()?"Подключение закрыто":"Сеанс завершён");
         run.speedEngine=null;
         run.speedPort=null;
         if(run.speed!=null && !run.speed.done)run.speed.finish("Подключение закрыто");

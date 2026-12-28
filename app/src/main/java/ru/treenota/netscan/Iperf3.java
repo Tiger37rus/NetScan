@@ -17,8 +17,24 @@ final class Iperf3 {
         return out;
     }
     static byte[] params(int seconds,int streams,boolean reverse){
-        String json="{\"tcp\":true,\"omit\":0,\"time\":"+seconds+",\"parallel\":"+streams
-            +",\"len\":131072,\"bandwidth\":0,\"client_version\":\"3.17\",\"reverse\":"+(reverse?"true":"false")+"}";
+        // iPerf3 checks presence, not the boolean value, of the reverse key.
+        return frame("{\"tcp\":true,\"omit\":0,\"time\":"+seconds+",\"parallel\":"+streams
+            +",\"len\":131072,\"client_version\":\"NetScan\""+(reverse?",\"reverse\":true":"")+"}");
+    }
+    static byte[] results(long[] bytes,int[] retries,long ms,boolean reverse){
+        StringBuilder json=new StringBuilder("{\"cpu_util_total\":0,\"cpu_util_user\":0,\"cpu_util_system\":0,"
+            +"\"sender_has_retransmits\":"+(reverse?-1:1)+",\"streams\":[");
+        for(int i=0;i<bytes.length;i++){
+            if(i>0)json.append(',');
+            // The reference protocol numbers parallel streams 1, 3, 4, 5, ...
+            json.append("{\"id\":").append(i==0?1:i+2).append(",\"bytes\":").append(bytes[i])
+                .append(",\"retransmits\":").append(reverse?-1:retries[i])
+                .append(",\"jitter\":0,\"errors\":0,\"packets\":0,\"start_time\":0,\"end_time\":")
+                .append(ms/1000.0).append('}');
+        }
+        return frame(json.append("]}").toString());
+    }
+    private static byte[] frame(String json){
         byte[] body=json.getBytes(StandardCharsets.UTF_8);
         byte[] out=new byte[4+body.length];
         out[0]=(byte)(body.length>>>24);out[1]=(byte)(body.length>>>16);

@@ -14,7 +14,14 @@ final class IperfCatalog {
         Server(String name,String city,String host,int[] ports){
             this.name=name;this.city=city;this.host=host;this.ports=ports;
         }
-        String label(){return name+" · "+city+" · "+host+":"+ports[0];}
+        String title(){
+            String brand=name;
+            if(brand.toLowerCase(Locale.ROOT).endsWith(" "+city.toLowerCase(Locale.ROOT)))
+                brand=brand.substring(0,brand.length()-city.length()-1).trim();
+            if(city.equals("—") || city.equalsIgnoreCase(brand))return brand;
+            return brand+" · "+("Moscow".equalsIgnoreCase(city)?"Москва":city);
+        }
+        String label(){return title()+" · "+host+":"+ports[0];}
         int firstPort(){return ports[0];}
     }
     static List<Server> parse(String text){

@@ -113,7 +113,7 @@ final class PppSession {
                     run.ready=true;run.stage(status((now-onlineAt)/SECOND)+lastPing);ping=null;
                 }
                 if(online && run.speedPort==null)
-                    run.speedPort=new SpeedPort(output,peer,sid,ip.local,Ipcp.valid(ip.dns1)?ip.dns1:ip.dns2,mru);
+                    run.speedPort=new SpeedPort(output,peer,sid,ip.local,ip.dns1,ip.dns2,mru);
                 if(online)SpeedAttach.pump(run,now);
                 if(online && run.tunnel!=null && run.tunnel.ready())pump(b);
                 int n=input.read(b,online && run.speed!=null && !run.speed.done?4:online && run.tunnel!=null?40:200);

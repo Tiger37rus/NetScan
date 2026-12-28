@@ -4,8 +4,7 @@ package ru.treenota.netscan;
 final class NetLink {
     static boolean ready(CableRun run,LinkState state){
         if(run==null || state==null || run.cancelled())return false;
-        if(state.phase!=LinkState.Phase.CONNECTED && state.phase!=LinkState.Phase.WAIT_LINK
-                && state.phase!=LinkState.Phase.RECOVERING)return false;
+        if(state.phase!=LinkState.Phase.CONNECTED || run.waitLink)return false;
         if(run.ipv4==null || run.ipv4.isEmpty() || "—".equals(run.ipv4))return false;
         return run.speedPort!=null;
     }

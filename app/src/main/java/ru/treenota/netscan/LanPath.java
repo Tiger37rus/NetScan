@@ -90,17 +90,7 @@ final class LanPath {
         return ip;
     }
     byte[] dns(byte[] dest,int id){
-        byte[] q={7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
-        byte[] ip=new byte[20+8+12+q.length];
-        ip[0]=0x45;put(ip,2,ip.length);ip[8]=64;ip[9]=17;
-        System.arraycopy(local,0,ip,12,4);System.arraycopy(dest,0,ip,16,4);
-        put(ip,10,0);put(ip,10,~sum(ip,0,20,0));
-        put(ip,20,12000);put(ip,22,53);put(ip,24,8+12+q.length);
-        put(ip,28,id);ip[30]=1;ip[32]=1;
-        System.arraycopy(q,0,ip,40,q.length);
-        int udp=sum(ip,20,ip.length-20,sum(ip,12,8,17+(ip.length-20)));
-        put(ip,26,~udp);
-        return ip;
+        return DnsQuery.packet(local,dest,12000,id,"example.com");
     }
     boolean echoReply(byte[] ip,int n,int id){
         return echoReply(ip,n,id,-1,null);
