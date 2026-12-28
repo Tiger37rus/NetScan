@@ -485,7 +485,7 @@ public final class MainActivity extends Activity {
             if(!phaseChanged && state!=null && state.phase==LinkState.Phase.CONNECTED && now-shownLink<800)return;
             shownLink=now;
             if(state!=null)shownPhase=state.phase;
-            if(!phaseChanged && speedOpen && speedChart!=null && NetLink.ready(LinkHub.run,state)){
+            if(!phaseChanged && this.speedOpen && this.speedChart!=null && NetLink.ready(LinkHub.run,state)){
                 refreshSpeedLive();return;
             }
             scan();
