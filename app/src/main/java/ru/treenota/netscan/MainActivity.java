@@ -973,6 +973,7 @@ public final class MainActivity extends Activity {
     private IptvList iptvBook;
     private IptvPlayer iptvPlayer;
     private TextView iptvStateView,iptvReportView,iptvPlayView,iptvScanView;
+    private TextView miniErrors,miniRate,miniResolution;
     private LinearLayout iptvQualityBox;
     private TextView iptvQualityTitle,iptvQualityDetail;
     private String iptvPlayKey="";
@@ -1487,7 +1488,19 @@ public final class MainActivity extends Activity {
         playerControls(stage,false);
         if(iptvChannel!=null)label(devices,iptvChannel.name,18).setTypeface(Typeface.DEFAULT_BOLD);
         else label(devices,"Канал не выбран",16);
-        iptvStateView=label(devices,iptvHeadline(),14);
+        LinearLayout mini=card(devices,dark?0xff193b59:0xffddecff);
+        mini.setPadding(dp(12),dp(7),dp(12),dp(7));
+        LinearLayout first=new LinearLayout(this),second=new LinearLayout(this);
+        first.setBaselineAligned(false);second.setBaselineAligned(false);
+        mini.addView(first,new LinearLayout.LayoutParams(-1,-2));
+        mini.addView(second,new LinearLayout.LayoutParams(-1,-2));
+        iptvStateView=miniCell(first,16,6,Gravity.START);
+        iptvStateView.setTypeface(Typeface.DEFAULT_BOLD);
+        miniErrors=miniCell(first,13,4,Gravity.END);
+        iptvPlayView=miniCell(second,13,43,Gravity.START);
+        miniRate=miniCell(second,13,33,Gravity.CENTER);
+        miniResolution=miniCell(second,13,24,Gravity.END);
+        updateMini();
         button(devices,"Подробная диагностика",v->{iptvDiag=true;scan();});
         if(iptvLiveNow() && liveWait())
             button(devices,"Продолжить ожидание",v->{if(LinkHub.run!=null)LinkHub.run.iptvContinue=true;if(activeRun!=null)activeRun.iptvContinue=true;});
@@ -1795,7 +1808,12 @@ public final class MainActivity extends Activity {
     private void resultTitle(LinearLayout box,IptvScanHit hit){
         String title=hit.title(book());
         label(box,title,16).setTypeface(Typeface.DEFAULT_BOLD);
-        if(!title.equals(hit.key()))label(box,hit.key(),13).setTextColor(dark?0xffafc3d9:0xff4a6078);
+        if(!title.equals(hit.key())){
+            IptvChannel saved=book().find(hit.key());
+            boolean own=saved!=null && saved.name.equals(title);
+            label(box,hit.key()+(own?" · Имя из списка":" · Имя из сети"),13)
+                .setTextColor(dark?0xffafc3d9:0xff4a6078);
+        }
     }
     private void autoHitRow(IptvAutoHit hit){
         LinearLayout box=card(devices,surface);
@@ -1964,16 +1982,29 @@ public final class MainActivity extends Activity {
         Toast.makeText(this,added==0?"Новых каналов нет":"Добавлено каналов: "+added,Toast.LENGTH_LONG).show();
         scan();
     }
-    private String iptvHeadline(){
-        IptvPlay play=livePlay();
-        String report=iptvReportText();
-        String rate=lineOf(report,"Битрейт сети ");
-        String errors=lineOf(report,"Ошибки последовательности MPEG-TS ");
-        String resolution=play==null || play.resolution.equals("нет")?"":play.resolution;
-        return (play==null?"Остановлено":play.title())
-            +(rate.isEmpty()?"":" · "+rate)
-            +(errors.isEmpty()?"":" · ошибки TS "+errors)
-            +(resolution.isEmpty()?"":" · "+resolution);
+    private TextView miniCell(LinearLayout row,int sp,int weight,int gravity){
+        TextView text=label(row,"",sp);
+        text.setLines(1);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        text.setGravity(Gravity.CENTER_VERTICAL|gravity);
+        text.setPadding(0,0,0,0);
+        text.setAutoSizeTextTypeUniformWithConfiguration(11,sp,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        int height=Math.round((sp+10)*getResources().getDisplayMetrics().scaledDensity);
+        text.setLayoutParams(new LinearLayout.LayoutParams(0,height,weight));
+        return text;
+    }
+    private void updateMini(){
+        IptvMini info=new IptvMini(iptvReportText(),livePlay(),iptvChannel==null?null:iptvChannel.key(),iptvLiveNow());
+        int amber=dark?0xffffc277:0xff854300;
+        iptvStateView.setText(info.status);
+        iptvStateView.setTextColor(IptvQuality.warning(info.status)?amber:
+            IptvQuality.OK.equals(info.status)?(dark?0xff70f1ce:0xff006450):accent);
+        miniErrors.setText(info.errors);
+        miniErrors.setTextColor(info.hasErrors?amber:ink);
+        iptvPlayView.setText(info.playback);
+        iptvPlayView.setTextColor(info.warning?amber:ink);
+        miniRate.setText(info.rate);
+        miniResolution.setText(info.resolution);
     }
     private String lineOf(String report,String prefix){
         if(report==null)return "";
@@ -2044,7 +2075,7 @@ public final class MainActivity extends Activity {
     }
     private void refreshIptvLive(){
         if(iptvPlayer!=null)iptvPlayer.snapshot();
-        if(iptvStateView!=null)iptvStateView.setText(iptvHeadline());
+        if(iptvStateView!=null && !iptvFull && !iptvDiag && !iptvScanOpen)updateMini();
         if(iptvDiag && iptvReportView!=null)iptvReportView.setText(styledReport());
         if(iptvScanOpen && iptvScanView!=null && iptvScanManual && iptvScanJob!=null && iptvScanJob.current(iptvSearchSeq))
             iptvScanView.setText(iptvScanJob.report(System.currentTimeMillis()));
