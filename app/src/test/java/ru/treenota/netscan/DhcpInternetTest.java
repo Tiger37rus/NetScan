@@ -7,6 +7,7 @@ public class DhcpInternetTest {
         assertTrue(DhcpInternet.rtl(0x0BDA,0x8153));
         assertTrue(DhcpInternet.forward(0x0BDA,0x8153,true));
         assertFalse(DhcpInternet.forward(0x0BDA,0x8153,false));
+        assertTrue(DhcpInternet.rtl(0x0BDA,0x8153));
         assertFalse(DhcpInternet.forward(0x0B95,0x1790,true));
         assertFalse(DhcpInternet.rtl(0x0B95,0x1790));
         assertFalse(DhcpInternet.forward(0x0B95,0x1790,false));

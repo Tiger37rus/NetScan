@@ -112,8 +112,11 @@ final class PppSession {
                     lastPing="\n"+ping.report();
                     run.ready=true;run.stage(status((now-onlineAt)/SECOND)+lastPing);ping=null;
                 }
+                if(online && run.speedPort==null)
+                    run.speedPort=new SpeedPort(output,peer,sid,ip.local,Ipcp.valid(ip.dns1)?ip.dns1:ip.dns2,mru);
+                if(online)SpeedAttach.pump(run,now);
                 if(online && run.tunnel!=null && run.tunnel.ready())pump(b);
-                int n=input.read(b,online && run.tunnel!=null?40:200);
+                int n=input.read(b,online && run.speed!=null && !run.speed.done?4:online && run.tunnel!=null?40:200);
                 if(run.cancelled())break;
                 if(UsbRead.immediateMiss(n,clock.getAsLong()-now)){
                     errors++;
@@ -135,7 +138,9 @@ final class PppSession {
                     byte[] ipPacket=new byte[1600];
                     int size=PppWrap.ipv4(b,n,peer,sid,ipPacket);
                     if(size>0 && run.marks!=null)run.marks.mark("Первый входящий IPv4");
-                    if(size>0 && run.tunnel!=null && run.tunnel.ready())run.tunnel.write(ipPacket,size);
+                    if(size>0 && SpeedAttach.take(run,ipPacket,size,clock.getAsLong())){
+                        // Measurement stays on USB and is not written to VPN/TUN.
+                    }else if(size>0 && run.tunnel!=null && run.tunnel.ready())run.tunnel.write(ipPacket,size);
                     continue;
                 }
                 int proto=word(b,20),code=b[22]&255,id=b[23]&255,end=22+word(b,24);
@@ -202,7 +207,7 @@ final class PppSession {
                 }
             }
             return online?"Сеанс завершён.\n"+status((clock.getAsLong()-onlineAt)/SECOND)+lastPing+stats():"Подключение отменено."+stats();
-        }finally{run.ready=false;run.login.clear();}
+        }finally{SpeedAttach.halt(run);run.ready=false;run.login.clear();}
     }
     private String stats(){
         return "\nEthernet RX "+rxEth+" · Session "+rxSess+" · LCP "+rxLcp

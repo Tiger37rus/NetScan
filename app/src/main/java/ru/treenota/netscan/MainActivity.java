@@ -201,7 +201,7 @@ public final class MainActivity extends Activity {
         if(!wide)shell.addView(bar,new LinearLayout.LayoutParams(-1,-2));
     }
     private void select(int target){
-        if(target!=2){stopIptvUi();iptvOpen=false;iptvScanOpen=false;}
+        if(target!=2){stopIptvUi();iptvOpen=false;iptvScanOpen=false;speedOpen=false;}
         section=target;
         for(int i=0;i<tabs.length;i++){
             boolean active=section==i;
@@ -213,8 +213,8 @@ public final class MainActivity extends Activity {
                 panel(active?(dark?0xff203c58:0xffe6f1ff):Color.TRANSPARENT,16),null));
         }
         heading.setCompoundDrawables(icon(engineerOpen?3:section==0?4:section,accent,25),null,null,null);
-        heading.setText(engineerOpen?"Инженерное меню":iptvOpen && section==2?"IPTV":section==0?"NetScan":section==1?"Подключение":TABS[section]);
-        heading.setVisibility(iptvOpen && section==2?View.GONE:View.VISIBLE);
+        heading.setText(engineerOpen?"Инженерное меню":iptvOpen && section==2?"IPTV":speedOpen && section==2?"Скорость":section==0?"NetScan":section==1?"Подключение":TABS[section]);
+        heading.setVisibility((iptvOpen || speedOpen) && section==2?View.GONE:View.VISIBLE);
         net.setVisibility(!engineerOpen && section==1?View.VISIBLE:View.GONE);
         tools.setVisibility(!engineerOpen && section==3?View.VISIBLE:View.GONE);
         profiles.setVisibility(!engineerOpen && section==1?View.VISIBLE:View.GONE);
@@ -474,6 +474,7 @@ public final class MainActivity extends Activity {
             if(liveState!=null)liveState.setText(nowState.detail(System.currentTimeMillis()));
             if(nowState.phase!=shownPhase){shownPhase=nowState.phase;scan();}
             else if(iptvOpen && (iptvLiveNow() || iptvScanRunning() || (iptvScanOpen && !iptvSearchSettled)))refreshIptvLive();
+            else if(speedOpen)refreshSpeedLive();
         }
     };
     private final java.util.function.Consumer<LinkState> linkListener=state->runOnUiThread(()->{
@@ -970,6 +971,15 @@ public final class MainActivity extends Activity {
     private StaticProfile staticProfile;
     private IptvChannel iptvChannel;
     private boolean iptvPending,iptvOpen,iptvDiag,iptvFull,iptvScanOpen,iptvScanPending;
+    private boolean speedOpen;
+    private SpeedJob speedJob;
+    private TextView speedLive,speedDown,speedUp,speedDelay,speedStage,speedServer,speedLink;
+    private SpeedChart speedChart;
+    private Button speedStart;
+    private java.util.List<IperfCatalog.Server> speedServers=java.util.List.of();
+    private boolean speedAuto=true;
+    private String speedHost="",speedManualHost="";
+    private int speedPort=5201;
     private IptvList iptvBook;
     private IptvPlayer iptvPlayer;
     private TextView iptvStateView,iptvReportView,iptvPlayView,iptvScanView;
@@ -1350,6 +1360,7 @@ public final class MainActivity extends Activity {
         if(iptvDiag){iptvDiag=false;scan();return;}
         if(iptvScanOpen){stopIptvScan();iptvScanOpen=false;scan();return;}
         if(iptvOpen){stopIptvUi();iptvOpen=false;select(2);return;}
+        if(speedOpen){speedOpen=false;select(2);return;}
         super.onBackPressed();
     }
 
@@ -1460,8 +1471,158 @@ public final class MainActivity extends Activity {
             fillIptv();
             return;
         }
+        if(speedOpen){
+            fillSpeed();
+            return;
+        }
         LinearLayout box=card(devices,surface);
         action(box,"IPTV и мультикаст",true,v->{iptvOpen=true;select(2);});
+        if(speedAllowed())action(box,"Скорость интернета",true,v->{speedOpen=true;select(2);});
+    }
+    private boolean speedAllowed(){
+        if(usb==null)return true;
+        for(UsbDevice d:usb.getDeviceList().values())
+            if(!CompatPolicy.speedtestAllowed(compat(d,revs.get(d.getDeviceName()))))return false;
+        return true;
+    }
+    private void fillSpeed(){
+        if(speedServers.isEmpty())speedServers=SpeedStore.load(this);
+        LinearLayout top=new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        devices.addView(top);
+        control(top,Shape.BACK,"Назад",v->{speedOpen=false;select(2);});
+        TextView name=label(top,"Скорость интернета",20);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout box=card(devices,surface);
+        LinkState state=LinkHub.snapshot();
+        CableRun run=LinkHub.run;
+        label(box,NetLink.kind(state)+(state.kind==LinkState.Kind.NONE?"":" · "+NetLink.profile(state)),16);
+        label(box,state.ipv4.isEmpty()?"Адрес ещё не получен":"IP · "+state.ipv4,14);
+        speedLink=label(box,linkLine(),14);
+        label(box,NetLink.pathNote(state),14).setTextColor(accent);
+        if(!NetLink.ready(run,state)){
+            label(box,"Сначала откройте подключение в разделе «Сеть». Speedtest не создаёт отдельный DHCP, PPPoE или статический адрес и не переходит на Wi-Fi или мобильный интернет.",14);
+            button(box,"К разделу «Сеть»",v->select(1));
+            return;
+        }
+        speedLive=label(box,speedJob==null?"—":SpeedJob.speed(speedJob.liveMbps),28);
+        speedLive.setTypeface(Typeface.DEFAULT_BOLD);
+        speedChart=new SpeedChart(this,accent,dark?0xff3a5168:0xffc5d4e4);
+        box.addView(speedChart,new LinearLayout.LayoutParams(-1,dp(120)));
+        speedDown=label(box,"Загрузка · "+(speedJob==null?"—":SpeedJob.speed(speedJob.downMbps)),15);
+        speedUp=label(box,"Отдача · "+(speedJob==null?"—":SpeedJob.speed(speedJob.upMbps)),15);
+        speedDelay=label(box,"Задержка TCP · "+(speedJob==null || speedJob.rttMs<=0?"—":speedJob.rttMs+" мс"),15);
+        speedStage=label(box,speedJob==null?"Готово к проверке":speedJob.stage,14);
+        speedServer=label(box,serverLine(),14);
+        speedStart=button(box,speedJob!=null && !speedJob.done?"Остановить":"Начать",v->toggleSpeed());
+        button(box,speedAuto?"Сервер · автоматически":"Сервер · "+serverLine(),v->chooseSpeedServer());
+        button(box,"Обновить список серверов",v->refreshSpeedCatalog());
+        refreshSpeedLive();
+    }
+    private String linkLine(){
+        LinkState state=LinkHub.snapshot();
+        String adapter="адаптер не выбран";
+        if(usb!=null && LinkHub.pendingDevice!=null){
+            UsbDevice d=usb.getDeviceList().get(LinkHub.pendingDevice);
+            if(d!=null)adapter=Probe.family(d.getVendorId(),d.getProductId());
+        }
+        String phy=state.link==null || state.link.isEmpty()?"скорость линии неизвестна":state.link;
+        return adapter+" · линия "+phy;
+    }
+    private String serverLine(){
+        if(speedJob!=null && !speedJob.server.isEmpty())return speedJob.server;
+        if(speedAuto)return "Автоматический выбор";
+        if(!speedManualHost.isEmpty())return speedManualHost+":"+speedPort;
+        return speedHost.isEmpty()?"Сервер не выбран":speedHost+":"+speedPort;
+    }
+    private void toggleSpeed(){
+        if(speedJob!=null && !speedJob.done){speedJob.stop=true;return;}
+        CableRun run=LinkHub.run;
+        if(!NetLink.ready(run,LinkHub.snapshot())){
+            Toast.makeText(this,"Сначала откройте подключение в разделе «Сеть».",Toast.LENGTH_LONG).show();
+            return;
+        }
+        if(speedServers.isEmpty())speedServers=SpeedStore.load(this);
+        java.util.List<IperfCatalog.Server> order=IperfCatalog.autoOrder(speedServers);
+        SpeedJob job=new SpeedJob();
+        job.auto=speedAuto;
+        if(speedAuto){
+            if(order.isEmpty()){Toast.makeText(this,"Список серверов пуст.",Toast.LENGTH_LONG).show();return;}
+            IperfCatalog.Server server=order.get(0);
+            job.server=server.label();job.host=server.host;job.port=server.firstPort();
+        }else if(!speedManualHost.isEmpty()){
+            job.manual=true;job.host=speedManualHost;job.port=speedPort;job.server=speedManualHost+":"+speedPort;
+        }else{
+            job.host=speedHost;job.port=speedPort;job.server=speedHost+":"+speedPort;
+        }
+        run.speedCatalog=order;
+        speedJob=job;
+        run.speed=job;
+        LinkHub.note("Speedtest · старт · "+NetLink.kind(LinkHub.snapshot())+" · "+job.server+" · подключение не закрывается");
+        scan();
+    }
+    private void chooseSpeedServer(){
+        java.util.List<IperfCatalog.Server> list=speedServers.isEmpty()?SpeedStore.load(this):speedServers;
+        String[] rows=new String[list.size()+2];
+        rows[0]="Автоматически";
+        for(int i=0;i<list.size();i++)rows[i+1]=list.get(i).label();
+        rows[rows.length-1]="Свой адрес";
+        dialog().setTitle("Сервер измерения").setItems(rows,(d,i)->{
+            if(i==0){speedAuto=true;speedManualHost="";}
+            else if(i==rows.length-1){askSpeedHost();return;}
+            else{
+                IperfCatalog.Server server=list.get(i-1);
+                speedAuto=false;speedManualHost="";speedHost=server.host;speedPort=server.firstPort();
+            }
+            scan();
+        }).setNegativeButton("Отмена",null).show();
+    }
+    private void askSpeedHost(){
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(8),dp(8),dp(8),dp(8));
+        EditText host=new EditText(this);host.setHint("Адрес сервера");host.setText(speedManualHost);
+        EditText port=new EditText(this);port.setHint("Порт");port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        port.setText(String.valueOf(speedPort<=0?5201:speedPort));
+        form.addView(host);form.addView(port);
+        dialog().setTitle("Свой сервер").setView(form)
+            .setPositiveButton("Сохранить",(d,i)->{
+                String name=host.getText().toString().trim();
+                int value=5201;
+                try{value=Integer.parseInt(port.getText().toString().trim());}catch(NumberFormatException ignored){}
+                if(!IperfCatalog.hostOk(name) || value<1 || value>65535){
+                    Toast.makeText(this,"Нужны адрес и порт сервера.",Toast.LENGTH_LONG).show();
+                    return;
+                }
+                speedAuto=false;speedManualHost=name;speedHost=name;speedPort=value;scan();
+            }).setNegativeButton("Отмена",null).show();
+    }
+    private void refreshSpeedCatalog(){
+        Toast.makeText(this,"Обновляю список серверов. Это не измерение скорости.",Toast.LENGTH_SHORT).show();
+        IO.execute(()->{
+            String text=SpeedStore.refresh(this);
+            runOnUiThread(()->{
+                speedServers=SpeedStore.load(this);
+                Toast.makeText(this,text,Toast.LENGTH_LONG).show();
+                log(text+" · каталог не идёт через измерение USB");
+                if(speedOpen)scan();
+            });
+        });
+    }
+    private void refreshSpeedLive(){
+        if(!speedOpen)return;
+        SpeedJob job=speedJob;
+        if(speedLive!=null)speedLive.setText(job==null?"—":SpeedJob.speed(job.done && job.downMbps>0?job.downMbps:job.liveMbps));
+        if(speedChart!=null && job!=null)speedChart.setSamples(job.chart());
+        if(speedDown!=null)speedDown.setText("Загрузка · "+(job==null?"—":SpeedJob.speed(job.downMbps)));
+        if(speedUp!=null)speedUp.setText("Отдача · "+(job==null?"—":SpeedJob.speed(job.upMbps)));
+        if(speedDelay!=null)speedDelay.setText("Задержка TCP · "+(job==null || job.rttMs<=0?"—":job.rttMs+" мс"));
+        if(speedStage!=null)speedStage.setText(job==null?"Готово к проверке":job.stage+(job.reason.isEmpty() || job.reason.equals(job.stage)?"":" · "+job.reason));
+        if(speedServer!=null)speedServer.setText(serverLine());
+        if(speedLink!=null)speedLink.setText(linkLine());
+        if(speedStart!=null)speedStart.setText(job!=null && !job.done?"Остановить":"Начать");
+        if(job!=null && job.done && speedStart!=null && "Остановить".equals(String.valueOf(speedStart.getText())))scan();
     }
     private void fillIptv(){
         if(iptvFull){if(cinema!=null)viewport.removeView(cinema);cinema=new FrameLayout(this);

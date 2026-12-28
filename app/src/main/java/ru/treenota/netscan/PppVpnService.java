@@ -167,10 +167,10 @@ public final class PppVpnService extends VpnService {
         CableRun run=new CableRun(mode,this::stage,LinkHub.pendingStatic,LinkHub.pendingService);
         run.login=LinkHub.pendingLogin;
         run.target=LinkHub.pendingTarget;
-        boolean rtlInternet=ecm!=null && DhcpInternet.forward(device.getVendorId(),device.getProductId(),LinkHub.pendingInternet)
+        boolean rtlLan=ecm!=null && DhcpInternet.rtl(device.getVendorId(),device.getProductId())
             && !LinkHub.systemEthernet;
         run.lan=(port!=null && mode==CableRun.Mode.CONNECT)
-            || (mode==CableRun.Mode.CONNECT && (rtlInternet || chip!=null))
+            || (mode==CableRun.Mode.CONNECT && (rtlLan || chip!=null))
             || (mode==CableRun.Mode.STATIC && (ecm!=null || chip!=null));
         run.session=LinkHub.nextSession();
         run.marks=new LinkMarks(System.nanoTime());
@@ -408,7 +408,7 @@ public final class PppVpnService extends VpnService {
         return new LinkState(phase,kind(),LinkHub.pendingProfile,extra,
             ip==null?"":ip,run.dns,run.link,error,run.mru,startedAt,rx,tx,
             LinkSight.physicalUp(run.link),ip!=null && !ip.isEmpty(),
-            run.mode==CableRun.Mode.ONLINE || (run.lan && path),ready,inet && ready);
+            run.mode==CableRun.Mode.ONLINE || run.lan,ready,inet && ready);
     }
     private LinkState state(LinkState.Phase phase,String error){
         LinkState old=LinkHub.snapshot();

@@ -47,6 +47,10 @@ final class CableRun {
     IptvScanAttach iptvScanAttach;
     volatile IptvAutoJob iptvAuto;
     IptvAutoAttach iptvAutoAttach;
+    volatile SpeedJob speed;
+    volatile SpeedPort speedPort;
+    SpeedEngine speedEngine;
+    java.util.List<IperfCatalog.Server> speedCatalog=java.util.List.of();
     final IptvPipe iptvPipe=new IptvPipe();
     final IptvPlay iptvPlay=new IptvPlay();
     private volatile Probe probe=Probe.NONE;

@@ -28,6 +28,7 @@ final class LanSession {
         LanPath path=new LanPath(client,ack.address,ack.mask,ack.router,dns1,dns2,mtu);
         apply(ack);
         run.mru=path.mtu;
+        run.speedPort=new SpeedPort(path,output);
         plan=RoutePlan.dhcp(run.ipv4,path.prefix,path.mtu,run.dns,"");
         run.stage("Начало передачи DHCP");
         boolean release=true,firstIn=false;
@@ -54,6 +55,7 @@ final class LanSession {
                     long elapsed=(now-start)/1000000L;
                     if(elapsed>=lifetime){release=false;probes="Срок аренды истёк.";break;}
                     if(run.cancelled() || LinkHub.haltIo)break;
+                    SpeedAttach.pump(run,now);
                     int n=input.read(buffer,40);
                     if(n>0)handle(path,buffer,n,now,step,firstIn);
                     continue;
@@ -93,8 +95,9 @@ final class LanSession {
                 IptvAttach.pump(run,output,client,ack.address,clock);
                 IptvScanAttach.pump(run,output,client,ack.address,clock);
                 IptvAutoAttach.pump(run,output,client,ack.address,clock);
+                SpeedAttach.pump(run,now);
                 if(run.cancelled() || LinkHub.haltIo)break;
-                int wait=run.tunnel!=null && run.tunnel.ready()?40:200;
+                int wait=run.speed!=null && !run.speed.done?4:run.tunnel!=null && run.tunnel.ready()?40:200;
                 int n=input.read(buffer,wait);
                 if(n<=0){maybeStats(path,now);continue;}
                 int got=1;
@@ -125,6 +128,7 @@ final class LanSession {
                     if(!Arrays.equals(ack.address,reply.address) || changed(ack,reply)){
                         apply(reply);
                         path=rebuild(client,reply);
+                        run.speedPort=new SpeedPort(path,output);
                         plan=RoutePlan.dhcp(run.ipv4,path.prefix,path.mtu,run.dns,"");
                         path.clearArp();
                         if(run.onOnline!=null)run.onOnline.run();
@@ -142,6 +146,7 @@ final class LanSession {
             IptvAttach.halt(run);
             IptvScanAttach.halt(run);
             IptvAutoAttach.halt(run);
+            SpeedAttach.halt(run);
             run.waitLink=false;run.recovering=false;
             if(release && !LinkHub.haltIo)release(Dhcp.message(request,ack,true),path);
             else if(release)LinkHub.note("DHCPRELEASE пропущен при остановке.");
@@ -160,7 +165,9 @@ final class LanSession {
         byte[] ip=path.unwrap(buffer,n,now);
         if(ip!=null){
             if(!firstIn && path.ipv4In==1)LinkHub.note("Первый входящий IPv4");
-            if(run.tunnel!=null && run.tunnel.ready() && !run.waitLink){run.tunnel.write(ip,ip.length);path.delivered();}
+            if(SpeedAttach.take(run,ip,ip.length,now)){
+                // Measurement stays on USB and is not written to VPN/TUN.
+            }else if(run.tunnel!=null && run.tunnel.ready() && !run.waitLink){run.tunnel.write(ip,ip.length);path.delivered();}
         }
         IptvAttach.frame(run,buffer,n,now);
         IptvScanAttach.frame(run,buffer,n,now);

@@ -23,6 +23,7 @@ final class StaticSession {
         run.mru=1500;
         plan=RoutePlan.ipv4(run.ipv4,LanPath.prefix(profile.mask),1500,dns1(),dns2(),!profile.hasGateway());
         LanPath path=new LanPath(mac,profile.local,profile.mask,profile.gateway,profile.dns1(),profile.dns2(),1500);
+        run.speedPort=new SpeedPort(path,output);
         run.stage("Проверяем, свободен ли адрес");
         String conflict=probe(path,buffer);
         if(conflict!=null)return conflict;
@@ -43,6 +44,7 @@ final class StaticSession {
                     wasDown=true;
                     run.recovering=false;
                     drain(path);
+                    SpeedAttach.pump(run,now);
                     int n=input.read(buffer,40);
                     if(n>0)handle(path,buffer,n,now);
                     continue;
@@ -64,7 +66,8 @@ final class StaticSession {
                 IptvAttach.pump(run,output,mac,profile.local,clock);
                 IptvScanAttach.pump(run,output,mac,profile.local,clock);
                 IptvAutoAttach.pump(run,output,mac,profile.local,clock);
-                int wait=run.tunnel!=null && run.tunnel.ready()?40:200;
+                SpeedAttach.pump(run,now);
+                int wait=run.speed!=null && !run.speed.done?4:run.tunnel!=null && run.tunnel.ready()?40:200;
                 int n=input.read(buffer,wait);
                 if(n<=0){maybeStats(path,now);continue;}
                 handle(path,buffer,n,now);
@@ -83,6 +86,7 @@ final class StaticSession {
             IptvAttach.halt(run);
             IptvScanAttach.halt(run);
             IptvAutoAttach.halt(run);
+            SpeedAttach.halt(run);
             run.waitLink=false;run.recovering=false;
             run.stage(card(path)+"\n"+path.stats());
             LinkHub.note(path.stats());
@@ -115,7 +119,9 @@ final class StaticSession {
         if(ip!=null){
             localSeen=true;
             if(path.ipv4In==1)LinkHub.note("Первый входящий IPv4");
-            if(run.tunnel!=null && run.tunnel.ready() && !run.waitLink){run.tunnel.write(ip,ip.length);path.delivered();}
+            if(SpeedAttach.take(run,ip,ip.length,now)){
+                // Measurement stays on USB and is not written to VPN/TUN.
+            }else if(run.tunnel!=null && run.tunnel.ready() && !run.waitLink){run.tunnel.write(ip,ip.length);path.delivered();}
         }
         if(profile.hasGateway() && path.cached(profile.gateway,now)!=null)gatewaySeen=true;
         IptvAttach.frame(run,buffer,n,now);
