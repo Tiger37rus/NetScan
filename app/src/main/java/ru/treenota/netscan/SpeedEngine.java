@@ -25,13 +25,25 @@ final class SpeedEngine {
     private int dnsId,dnsPort,dnsAttempts,serverIndex,portIndex,attempts,resultSize;
     private int nextLocal=36000+random.nextInt(10000);
     private long phaseAt,lastDns,sampleAt,sampled,now,searchAt;
-    private boolean reverse=true,started,dnsSent,busyRetried;
+    private boolean reverse=true,started,dnsSent,retried;
+    private final List<byte[]> batch=new ArrayList<>(24);
+    private long writeStart,lastPump,maxGap;
+    private int ackWrites,pumps,txStart;
+    private boolean exchangeWaiting;
+    private long readNs;
+    private int reads,emptyReads;
     private long[] measured;
     private int[] retries;
     SpeedEngine(SpeedJob job,SpeedPort port,List<IperfCatalog.Server> catalog){
         this.job=job;this.port=port;this.catalog=catalog==null?List.of():catalog;
         initialFailures=port.usbFail;initialRx=port.usbRx;initialTx=port.usbTx;
         triedHosts.add(job.host.toLowerCase(java.util.Locale.ROOT));
+    }
+    boolean measuring(){return phase==Phase.RUNNING && !job.done;}
+    boolean uploading(){return !reverse && measuring();}
+    void recordRead(int n,long ns){
+        reads++;readNs+=ns;
+        if(n<=0)emptyReads++;
     }
     void pump(long time){
         now=time;
@@ -53,11 +65,17 @@ final class SpeedEngine {
             if(!port.ppp && port.path.nextHop(dest)==null){close("Нет шлюза для адреса сервера");return;}
             connect();
         }
+        if(phase==Phase.RUNNING){
+            maxGap=Math.max(maxGap,now-lastPump);
+            lastPump=now;pumps++;
+            if(reverse)for(TcpFlow flow:data)ack(flow,now-phaseAt<Iperf3.SECONDS*SECOND);
+        }
         advance();
         if(job.done || control==null)return;
         drive(control);
-        if(phase==Phase.STREAMS || phase==Phase.RUNNING)
+        if(phase==Phase.STREAMS || phase==Phase.RUNNING){
             for(TcpFlow flow:data)drive(flow);
+        }
     }
     private void enter(Phase next,String stage){
         phase=next;phaseAt=now;job.stage=stage;
@@ -134,13 +152,32 @@ final class SpeedEngine {
         if(flow==null)return false;
         port.received(n);
         flow.input(ip,n,now);
-        byte[] ack=flow.ackPacket();
-        if(ack!=null)port.send(ack,now);
+        ack(flow,flow!=control && phase==Phase.RUNNING && reverse);
         return true;
     }
+    private void ack(TcpFlow flow,boolean pair){
+        byte[] ack=flow.ackPacket(pair,now);
+        if(ack!=null && port.send(ack,now) && flow!=control && phase==Phase.RUNNING)ackWrites++;
+    }
     private void drive(TcpFlow flow){
-        for(byte[] packet:flow.tick(now))port.send(packet,now);
-        for(byte[] packet:flow.flush(now))port.send(packet,now);
+        batch.clear();
+        flow.tick(now,batch);
+        flow.flush(now,batch);
+        for(int i=0;i<batch.size();i++)port.send(batch.get(i),now);
+        batch.clear();
+    }
+    private void traceControl(){
+        LinkHub.note("Speedtest · "+phase+" · "+job.host+":"+job.port+
+            " · передано TCP "+control.txBytes+" Б · подтверждено "+control.ackedBytes+
+            " Б · принято "+control.rxBytes+" Б · повторы "+control.retx+
+            " · ошибки контрольной суммы "+control.badChecksums+" · USB ошибок "+(port.usbFail-initialFailures));
+    }
+    private boolean retrySelected(String message){
+        if(job.auto || retried || job.stop || port.usbFail!=initialFailures)return false;
+        retried=true;
+        reset(true);
+        enter(Phase.RETRY,message+" · повтор через 2 с");
+        return true;
     }
     private void advance(){
         if(phase==Phase.DONE){
@@ -151,7 +188,21 @@ final class SpeedEngine {
         if(control.state==TcpFlow.FAILED && control.available()==0){next(control.error,false);return;}
         if(control.state==TcpFlow.FIN && control.available()==0){next("Сервер закрыл соединение",false);return;}
         if(phase!=Phase.RUNNING && now-phaseAt>5*SECOND){
-            next("Нет ответа · "+job.stage,false);return;
+            // A completed transfer must never be repeated just to obtain the server report.
+            if(phase==Phase.EXCHANGE && control.available()==0){
+                if(!exchangeWaiting){exchangeWaiting=true;traceControl();}
+                if(now-phaseAt<=10*SECOND)return;
+                traceControl();
+                close("Сервер не подтвердил результаты · показаны локальные замеры");return;
+            }
+            if(phase==Phase.PARAMS && control.available()==0){
+                traceControl();
+                if(!retrySelected("Нет ответа iPerf3"))next("Нет ответа iPerf3 · попробуйте другой сервер",false);
+                return;
+            }
+            if(phase!=Phase.EXCHANGE && phase!=Phase.PARAMS){
+                traceControl();next("Нет ответа · "+job.stage,false);return;
+            }
         }
         switch(phase){
             case CONNECT:
@@ -184,6 +235,9 @@ final class SpeedEngine {
                 if(state==EMPTY)return;
                 if(state!=Iperf3.TEST_RUNNING){unexpected(state);return;}
                 sampled=0;sampleAt=now;job.clearTrace();
+                ackWrites=pumps=0;txStart=port.usbOk;writeStart=port.writeNs;
+                lastPump=now;maxGap=0;exchangeWaiting=false;
+                reads=emptyReads=0;readNs=0;
                 enter(Phase.RUNNING,reverse?"Загрузка":"Отдача");
                 measure();
                 break;
@@ -201,14 +255,14 @@ final class SpeedEngine {
                 byte[] header=new byte[4];control.read(header);
                 resultSize=Iperf3.length(header);
                 if(resultSize<2 || resultSize>65536){close("Некорректный размер ответа iPerf3");return;}
-                phase=Phase.BODY;
+                phase=Phase.BODY;phaseAt=now;
                 break;
             case BODY:
                 if(control.available()<resultSize)return;
                 // Rates come from the local TCP counters. Consume exactly the framed server JSON.
                 byte[] result=new byte[resultSize];control.read(result);
                 if(result[0]!='{' || result[resultSize-1]!='}'){close("Некорректный ответ iPerf3");return;}
-                phase=Phase.DISPLAY;
+                phase=Phase.DISPLAY;phaseAt=now;
                 break;
             case DISPLAY:
                 if(!expect(Iperf3.DISPLAY_RESULTS))return;
@@ -232,8 +286,7 @@ final class SpeedEngine {
             total+=bytes;retransmits+=flow.retx;
             if(end){measured[i]=bytes;retries[i]=flow.retx;}
             else if(!reverse){
-                int count=Math.min(4,flow.room());
-                if(count>0)flow.send(new byte[count*flow.mss]);
+                flow.sendTestData(now==phaseAt?4:8);
             }
         }
         job.retx=retransmits;
@@ -242,6 +295,7 @@ final class SpeedEngine {
             sampleAt=now;sampled=total;
         }
         if(!end)return;
+        reportIo();
         if(total==0){close(job.stage+" · нет подтверждённых данных");return;}
         long ms=(now-phaseAt)/1_000_000L;
         if(reverse){job.downBytes=total;job.downMs=ms;job.downMbps=mbps(total,ms);}
@@ -249,6 +303,17 @@ final class SpeedEngine {
         LinkHub.note("Speedtest · "+job.stage+" · "+total+" Б за "+ms+" мс · повторы TCP "+job.retx);
         control.send(new byte[]{Iperf3.TEST_END});
         enter(Phase.EXCHANGE,"Обмен результатами");
+    }
+    private void reportIo(){
+        int segments=0,unordered=0,bad=0;
+        for(TcpFlow flow:data){
+            segments+=flow.receivedSegments;unordered+=flow.outOfOrder;bad+=flow.badChecksums;
+        }
+        LinkHub.note("Speedtest · "+job.stage+" · циклов "+pumps+" · макс. пауза "+maxGap/1_000_000L+
+            " мс · чтений "+reads+" за "+readNs/1_000_000L+" мс · пустых "+emptyReads+
+            " · USB TX "+(port.usbOk-txStart)+" кадров за "+(port.writeNs-writeStart)/1_000_000L+
+            " мс записи · сегментов RX "+segments+" · ACK TX "+ackWrites+" · вне порядка "+unordered+
+            " · ошибки контрольной суммы "+bad);
     }
     private int readState(){
         byte[] one=new byte[1];
@@ -262,12 +327,7 @@ final class SpeedEngine {
     }
     private void unexpected(int state){
         if(state==Iperf3.ACCESS_DENIED && (phase==Phase.PARAMS || phase==Phase.CREATE)){
-            if(!job.auto && !busyRetried){
-                busyRetried=true;
-                reset(true);
-                enter(Phase.RETRY,"Сервер занят · повтор через 2 с");
-                return;
-            }
+            if(retrySelected("Сервер занят"))return;
             next("Сервер занят · выберите другой",true);
             return;
         }

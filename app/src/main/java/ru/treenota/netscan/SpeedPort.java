@@ -12,7 +12,7 @@ final class SpeedPort {
     final byte[] peer;
     final int sid;
     int usbOk,usbFail;
-    long usbTx,usbRx;
+    long usbTx,usbRx,writeNs;
     SpeedPort(LanPath path,LanMarker.Output output){
         this.path=path;this.output=output;this.ppp=false;this.peer=null;this.sid=0;
         this.local=path.local;this.dns=firstDns(path.dns1,path.dns2);this.backup=path.dns2;this.gateway=path.gateway;this.mtu=path.mtu;
@@ -45,7 +45,9 @@ final class SpeedPort {
         }
         if(frame==null)return false;
         boolean ok=false;
+        long before=System.nanoTime();
         try{ok=output.send(frame)==frame.length;}catch(RuntimeException ignored){}
+        finally{writeNs+=System.nanoTime()-before;}
         if(ok){usbOk++;usbTx+=frame.length;}
         else usbFail++;
         return ok;

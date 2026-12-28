@@ -224,6 +224,9 @@ public class SpeedProtocolTest {
     }
     @Test public void silentControlTimesOutWithoutInventingSpeed(){
         start("192.0.2.1",false);control();
+        now+=6*SECOND;tick();assertFalse(job.done);
+        assertTrue(job.stage.contains("повтор"));
+        now+=2*SECOND;tick();control();
         now+=6*SECOND;tick();assertTrue(job.done);
         assertTrue(job.reason.contains("iPerf3"));assertEquals(0,job.downBytes);
     }
@@ -231,13 +234,13 @@ public class SpeedProtocolTest {
         assertEquals(framed.length-4,Iperf3.length(framed));
         return new String(framed,4,framed.length-4,StandardCharsets.UTF_8);
     }
-    private void direction(boolean reverse){
+    private final Peer[] peers=new Peer[4];
+    private Peer beginDirection(boolean reverse){
         Peer c=control();
         c.state(9);tick();
         String params=json(c.consume(payload()));
         assertEquals(reverse,params.contains("reverse"));
         c.state(10);tick();
-        Peer[] peers=new Peer[4];
         for(int i=0;i<4;i++)peers[i]=new Peer(payload());
         tick();
         for(Peer peer:peers){
@@ -245,9 +248,13 @@ public class SpeedProtocolTest {
             peer.confirm();
         }
         tick();tick();assertTrue(sent.isEmpty());
-        c.state(1);tick();assertFalse("Загрузка".equals(job.stage));
-        c.state(2);tick();
+        c.state(1);checkAck(c);tick();assertFalse("Загрузка".equals(job.stage));
+        c.state(2);checkAck(c);tick();
         assertEquals(reverse?"Загрузка":"Отдача",job.stage);
+        return c;
+    }
+    private Peer transfer(boolean reverse){
+        Peer c=beginDirection(reverse);
         if(reverse){
             for(Peer peer:peers)peer.send(0x18,new byte[1000]);
         }else{
@@ -258,6 +265,10 @@ public class SpeedProtocolTest {
         }
         now+=8*SECOND;tick();
         assertArrayEquals(new byte[]{4},c.consume(payload()));
+        return c;
+    }
+    private void direction(boolean reverse){report(transfer(reverse),reverse);}
+    private void report(Peer c,boolean reverse){
         c.state(13);tick();
         String result=json(c.consume(payload()));
         assertTrue(result.contains("\"id\":5"));
@@ -267,6 +278,125 @@ public class SpeedProtocolTest {
         c.send(0x18,(byte)'}',(byte)14);tick();tick();
         assertArrayEquals(new byte[]{16},c.consume(payload()));
         c.confirm();tick();
+    }
+    @Test public void silentSelectedHostCanRecoverWithoutSwitching(){
+        start("192.0.2.1",false);control().confirm();
+        now+=6*SECOND;tick();assertFalse(job.done);
+        now+=2*SECOND;tick();direction(true);tick();direction(false);
+        assertTrue(job.done);assertEquals("",job.reason);
+        assertEquals(5201,job.port);assertEquals("192.0.2.1",job.host);
+    }
+    @Test public void autoSilenceTriesNextPortWithoutWaitingForManualRetry(){
+        start("192.0.2.1",true);control().confirm();
+        now+=6*SECOND;tick();tick();
+        assertEquals(5202,word(payload(),22));
+        assertEquals(0,job.downBytes);
+    }
+    @Test public void delayedUploadReportFinishesWithoutSecondTransfer(){
+        start("192.0.2.1",false);
+        direction(true);tick();Peer c=transfer(false);c.confirm();
+        now+=6*SECOND;tick();
+        assertFalse(job.done);assertEquals("Обмен результатами",job.stage);
+        report(c,false);assertTrue(job.done);assertEquals("",job.reason);
+        assertEquals(4000,job.downBytes);assertEquals(23360,job.upBytes);
+    }
+    @Test public void missingFinalReportPreservesLocalRatesAndEndsOnSameHost(){
+        start("192.0.2.1",true);direction(true);tick();
+        transfer(false).confirm();
+        now+=11*SECOND;tick();
+        assertTrue(job.done);assertTrue(job.reason.contains("локальные"));
+        assertEquals(5201,job.port);assertEquals("192.0.2.1",job.host);
+        assertEquals(0.004,job.downMbps,0.00001);
+        assertEquals(0.02336,job.upMbps,0.00001);
+    }
+    @Test public void stopDuringReportWaitKeepsSession(){
+        start("192.0.2.1",false);transfer(true).confirm();
+        now+=6*SECOND;tick();assertFalse(job.done);
+        job.stop=true;tick();assertEquals("Остановлено",job.reason);
+        assertTrue(job.keepSession);assertEquals(0,job.upBytes);
+    }
+    private void checkAck(Peer p){
+        byte[] ack=sent.remove();
+        assertEquals(40,ack.length);assertEquals(0x10,ack[33]);
+        assertEquals(word(p.syn,20),word(ack,20));
+        assertEquals(p.seq,ByteBuffer.wrap(ack).getInt(28));
+        assertEquals(0xffff,TcpFlow.checksum(ack,20,20));
+    }
+    @Test public void consecutivePacketsUseOneCumulativeAckPerPair(){
+        start("192.0.2.1",false);beginDirection(true);
+        assertTrue(sent.isEmpty());byte[] packet=new byte[1460];
+        for(int i=0;i<100;i++){
+            for(Peer peer:peers)peer.send(0x18,packet);
+            assertTrue(sent.isEmpty());
+            for(Peer peer:peers)peer.send(0x18,packet);
+            assertEquals(4,sent.size());
+            for(Peer peer:peers)checkAck(peer);
+        }
+        now+=8*SECOND;tick();
+        assertEquals(800L*1460,job.downBytes);
+    }
+    @Test public void singleSegmentAckIsFlushedWithoutAnotherPacket(){
+        start("192.0.2.1",false);beginDirection(true);
+        peers[1].send(0x18,new byte[100]);
+        tick();assertTrue(sent.isEmpty());tick();checkAck(peers[1]);
+        tick();assertTrue(sent.isEmpty());
+    }
+    @Test public void gapAndRepairAreAcknowledgedImmediatelyWithoutDoubleCounting(){
+        start("192.0.2.1",false);beginDirection(true);
+        Peer peer=peers[0];int first=peer.seq;
+        peer.seq+=100;peer.send(0x18,new byte[100]);
+        peer.seq=first;checkAck(peer);
+        peer.send(0x18,new byte[100]);peer.seq+=100;checkAck(peer);
+        peer.seq=first;peer.send(0x18,new byte[200]);checkAck(peer);
+        now+=8*SECOND;tick();assertEquals(200,job.downBytes);
+    }
+    @Test public void uploadRefillsWithVerifiedChecksumsAndOnlyCountsConfirmedBytes(){
+        start("192.0.2.1",false);direction(true);tick();beginDirection(false);
+        CableRun run=new CableRun(CableRun.Mode.CONNECT,stage->{});
+        assertEquals(16,SpeedAttach.readBatch(run));
+        run.speedEngine=engine;assertEquals(4,SpeedAttach.readBatch(run));
+        for(Peer peer:peers){
+            for(int i=0;i<4;i++)assertEquals(1460,peer.consume(payload()).length);
+            peer.confirm();
+        }
+        tick();
+        for(Peer peer:peers){
+            for(int i=0;i<8;i++)assertArrayEquals(new byte[1460],peer.consume(payload()));
+        }
+        peers[0].confirm();
+        now+=8*SECOND;tick();
+        assertEquals(1460L*(4*4+8),job.upBytes);
+        assertEquals(16,SpeedAttach.readBatch(run));
+    }
+    @Test public void sessionReaderPreservesFramesTimeoutAndIdlePath(){
+        CableRun run=new CableRun(CableRun.Mode.CONNECT,stage->{});
+        byte[] buffer=new byte[128];
+        EcmTrial.Input input=(bytes,timeout)->{
+            assertTrue(bytes==buffer);bytes[0]=42;
+            return timeout==1?-1:timeout;
+        };
+        assertEquals(200,SpeedAttach.read(run,input,buffer,200));
+        assertEquals(42,buffer[0]);
+        start("192.0.2.1",false);beginDirection(true);run.speedEngine=engine;
+        assertEquals(4,SpeedAttach.read(run,input,buffer,4));
+        assertEquals(-1,SpeedAttach.read(run,input,buffer,1));
+        assertEquals(16,SpeedAttach.readBatch(run));
+    }
+    @Test public void failedUsbWriteDoesNotTriggerBlindRetry(){
+        start("192.0.2.1",false);control();
+        port.usbFail++;now+=6*SECOND;tick();
+        assertTrue(job.done);assertEquals(1,job.usbFail);
+    }
+    @Test public void partialAckOnUploadKeepsRemainingPayloadAndChecksum(){
+        start("192.0.2.1",false);direction(true);tick();beginDirection(false);
+        Peer peer=peers[0];byte[] first=payload();
+        int seq=peer.ack;
+        assertEquals(1460,peer.consume(first).length);
+        peer.ack=seq+350;peer.confirm();sent.clear();
+        now+=SECOND;tick();
+        byte[] retry=payload();
+        assertArrayEquals(new byte[1110],peer.consume(retry));
+        assertEquals(0,job.upBytes);
     }
     @Test public void bothDirectionsFinishAndCountOnlyUsefulConfirmedBytes(){
         start("192.0.2.1",false);

@@ -68,12 +68,13 @@ final class StaticSession {
                 IptvAutoAttach.pump(run,output,mac,profile.local,clock);
                 SpeedAttach.pump(run,now);
                 int wait=run.speed!=null && !run.speed.done?4:run.tunnel!=null && run.tunnel.ready()?40:200;
-                int n=input.read(buffer,wait);
+                int n=SpeedAttach.read(run,input,buffer,wait);
                 if(n<=0){maybeStats(path,now);continue;}
                 handle(path,buffer,n,now);
                 int got=1;
-                while(got<16 && !run.cancelled() && !LinkHub.haltIo){
-                    n=input.read(buffer,1);
+                int batchLimit=SpeedAttach.readBatch(run);
+                while(got<batchLimit && !run.cancelled() && !LinkHub.haltIo){
+                    n=SpeedAttach.read(run,input,buffer,1);
                     if(n<=0)break;
                     got++;
                     handle(path,buffer,n,clock.getAsLong());

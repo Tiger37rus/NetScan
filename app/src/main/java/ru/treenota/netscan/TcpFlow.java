@@ -21,7 +21,11 @@ final class TcpFlow {
     boolean countOnly;
     // sndNxt includes queued bytes. sentEdge only includes bytes actually put on the wire.
     private long sndUna,sndNxt,sentEdge,rcvNxt,peerWnd=65535;
-    private boolean ackPending;
+    private boolean ackPending,canDelay;
+    private long ackAt;
+    int badChecksums,outOfOrder,receivedSegments;
+    private byte[] zeros;
+    private static final byte[] EMPTY=new byte[0];
     private int cwnd=10,credit;
     private int peerMss=1460,peerScale,ourScale=2,ipId=1;
     private long synAt,rtoNs=400_000_000L,lastSend;
@@ -43,17 +47,21 @@ final class TcpFlow {
     }
     List<byte[]> tick(long now){
         List<byte[]> out=new ArrayList<>();
-        if(state==CLOSED || state==FAILED)return out;
+        tick(now,out);
+        return out;
+    }
+    void tick(long now,List<byte[]> out){
+        if(state==CLOSED || state==FAILED)return;
         if(state==SYN){
             if(now-synAt>=rtoNs){
-                if(retx>=4){fail("Сервер не ответил на TCP.");return out;}
+                if(retx>=4){fail("Сервер не ответил на TCP.");return;}
                 retx++;rtoNs=Math.min(2_000_000_000L,rtoNs*2);synAt=now;
                 out.add(synPacket());
             }else if(sndNxt==sndUna){
                 out.add(synPacket());
                 sentEdge=sndNxt=(sndUna+1)&0xffffffffL;
             }
-            return out;
+            return;
         }
         if(state==OPEN || state==FIN){
             retransmit(now,out);
@@ -62,20 +70,19 @@ final class TcpFlow {
                 finSent=true;sentEdge=sndNxt=(sndNxt+1)&0xffffffffL;
             }
         }
-        return out;
     }
     void input(byte[] ip,int n,long now){
         if(ip==null || n<40 || n>ip.length || state==CLOSED || state==FAILED)return;
         int ihl=(ip[0]&15)*4;
         if((ip[0]&0xf0)!=0x40 || ip[9]!=6 || ihl<20 || ihl+20>n)return;
-        if(!Arrays.equals(Arrays.copyOfRange(ip,12,16),remote) || !Arrays.equals(Arrays.copyOfRange(ip,16,20),local))return;
+        for(int i=0;i<4;i++)if(ip[12+i]!=remote[i] || ip[16+i]!=local[i])return;
         int total=word(ip,2);
         if(total>n || (word(ip,6)&0x3fff)!=0)return;
         if(total<ihl+20)return;
         if(word(ip,ihl)!=dport || word(ip,ihl+2)!=sport)return;
         int thl=((ip[ihl+12]>>4)&15)*4;
         if(thl<20 || ihl+thl>total)return;
-        if(checksum(ip,ihl,total-ihl)!=0xffff)return;
+        if(checksum(ip,ihl,total-ihl)!=0xffff){badChecksums++;return;}
         int flags=ip[ihl+13]&255;
         long seq=u32(ip,ihl+4),ack=u32(ip,ihl+8);
         int wnd=word(ip,ihl+14);
@@ -98,7 +105,11 @@ final class TcpFlow {
         }
         int dataAt=ihl+thl,dataLen=total-dataAt;
         if(dataLen>0 || (flags&1)!=0){
-            ackPending=true;
+            if(dataLen>0)receivedSegments++;
+            if(seq!=rcvNxt)outOfOrder++;
+            // Only a first, in-order data segment can wait for a cumulative ACK.
+            canDelay=countOnly && !ackPending && seq==rcvNxt && later.isEmpty() && (flags&1)==0;
+            ackPending=true;ackAt=now;
             if(seq!=rcvNxt && ahead(rcvNxt,seq)){
                 long overlap=(rcvNxt-seq)&0xffffffffL;
                 if(overlap>dataLen)return;
@@ -106,7 +117,7 @@ final class TcpFlow {
             }
             if(seq==rcvNxt){
                 take(ip,dataAt,dataLen,flags);
-                drain();
+                if(!later.isEmpty())drain();
             }else if(ahead(seq,rcvNxt) && later.size()<48){
                 for(Hold h:later)if(h.seq==seq)return;
                 Hold hold=new Hold();hold.seq=seq;hold.flags=flags;
@@ -115,9 +126,11 @@ final class TcpFlow {
             }
         }
     }
-    byte[] ackPacket(){
+    byte[] ackPacket(){return ackPacket(false,0);}
+    byte[] ackPacket(boolean pair,long now){
+        if(pair && canDelay && now-ackAt<2_000_000L)return null;
         if(!ackPending || (state!=OPEN && state!=FIN))return null;
-        ackPending=false;
+        ackPending=false;canDelay=false;
         return segment(0x10,sentEdge,null);
     }
     byte[] resetPacket(){return state==OPEN || state==FIN?segment(0x14,sentEdge,null):null;}
@@ -131,14 +144,25 @@ final class TcpFlow {
         int at=0;
         while(at<data.length){
             int n=Math.min(mss,data.length-at);
-            Seg seg=new Seg();
-            seg.seq=sndNxt;seg.flags=0x18;seg.data=Arrays.copyOfRange(data,at,at+n);
-            flight.add(seg);sndNxt=(sndNxt+n)&0xffffffffL;at+=n;
+            enqueue(Arrays.copyOfRange(data,at,at+n));
+            at+=n;
         }
     }
-    List<byte[]> flush(long now){
-        List<byte[]> out=new ArrayList<>();
-        if(state!=OPEN && state!=FIN)return out;
+    private void enqueue(byte[] payload){
+        Seg seg=new Seg();
+        seg.seq=sndNxt;seg.flags=0x18;seg.data=payload;
+        flight.add(seg);sndNxt=(sndNxt+payload.length)&0xffffffffL;
+    }
+    // Upload payloads are immutable. A partial ACK replaces only that segment's slice.
+    void sendTestData(int limit){
+        if(state!=OPEN || !countOnly)return;
+        int count=Math.min(limit,room());
+        if(count<=0)return;
+        if(zeros==null || zeros.length!=mss)zeros=new byte[mss];
+        for(int i=0;i<count;i++)enqueue(zeros);
+    }
+    void flush(long now,List<byte[]> out){
+        if(state!=OPEN && state!=FIN || sentEdge==sndNxt)return;
         long window=Math.min(peerWnd,cwnd*(long)mss);
         for(Seg seg:flight){
             if(seg.sent!=0)continue;
@@ -149,7 +173,6 @@ final class TcpFlow {
             txBytes+=seg.data.length;sentEdge=(seg.seq+seg.data.length)&0xffffffffL;
             if(out.size()>=24)break;
         }
-        return out;
     }
     int read(byte[] dst){
         if(dst==null || inbox.isEmpty())return 0;
@@ -238,7 +261,7 @@ final class TcpFlow {
         return packet(0x02,sndUna,0,opt,new byte[0]);
     }
     private byte[] segment(int flags,long seq,byte[] data){
-        return packet(flags,seq,rcvNxt,null,data==null?new byte[0]:data);
+        return packet(flags,seq,rcvNxt,null,data==null?EMPTY:data);
     }
     private byte[] packet(int flags,long seq,long ack,byte[] opt,byte[] data){
         int thl=20+(opt==null?0:opt.length);
@@ -252,8 +275,10 @@ final class TcpFlow {
         int wnd=65535;
         put(ip,34,wnd);
         if(opt!=null)System.arraycopy(opt,0,ip,40,opt.length);
-        if(data.length>0)System.arraycopy(data,0,ip,20+thl,data.length);
-        put(ip,36,0);put(ip,36,~checksum(ip,20,thl+data.length)&0xffff);
+        if(data.length>0 && data!=zeros)System.arraycopy(data,0,ip,20+thl,data.length);
+        // New arrays are zero-filled. Include payload length in the pseudo-header even for zeros.
+        int check=data==zeros?sum(ip,20,thl,sum(ip,12,8,6+thl+data.length)):checksum(ip,20,thl+data.length);
+        put(ip,36,~check&0xffff);
         return ip;
     }
     private void parseOptions(byte[] ip,int from,int to){
