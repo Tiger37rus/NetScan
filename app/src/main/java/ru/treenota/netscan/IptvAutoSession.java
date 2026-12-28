@@ -103,8 +103,7 @@ final class IptvAutoSession {
         }finally{leave();}
         IptvScanHit hit=probe.hit();
         if(hit!=null && hit.mpeg)
-            job.addStream(new IptvAutoHit(hit.group,hit.port,"",hit.format,true,hit.rtp,
-                "проверка известного адреса · "+hint.origin,"",new byte[0],clock.getAsLong()));
+            job.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
         else if(hit==null)LinkHub.note("IPTV · "+hint.group+":"+hint.port+" · "+probe.miss());
     }
     private void join(String group){

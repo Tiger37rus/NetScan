@@ -11,6 +11,7 @@ final class IptvTs {
     static final int SIZE=188, NULL=0x1fff;
     int packets,errors,payloadBytes;
     boolean seen,encrypted;
+    IptvServiceInfo service=new IptvServiceInfo();
     final Set<String> videos=new LinkedHashSet<>();
     final Set<String> audios=new LinkedHashSet<>();
     final Set<String> programVideos=new LinkedHashSet<>();
@@ -23,6 +24,7 @@ final class IptvTs {
     void reset(){
         packets=errors=payloadBytes=syncMiss=0;
         seen=encrypted=false;
+        service=new IptvServiceInfo();
         program=-1;
         videos.clear();
         audios.clear();
@@ -33,7 +35,7 @@ final class IptvTs {
         programs.clear();
         pmtPids.clear();
     }
-    int mediaOffset(byte[] udp){
+    static int mediaOffset(byte[] udp){
         if(udp==null)return -1;
         if(udp.length>=SIZE && (udp[0]&255)==0x47)return 0;
         if(udp.length>=12+SIZE && (udp[0]&0xc0)==0x80 && (udp[12]&255)==0x47)return 12;
@@ -68,10 +70,10 @@ final class IptvTs {
         payloadBytes+=SIZE;
         int pid=((udp[at+1]&0x1f)<<8)|(udp[at+2]&255);
         int flags=udp[at+3]&255;
-        int scramble=(flags>>6)&3;
+        service.packet(udp,at);
         int adapt=(flags>>4)&3;
         int cc=flags&15;
-        if(scramble!=0)encrypted=true;
+        encrypted=service.access()==IptvServiceInfo.Access.FLAGGED;
         if(pid==NULL || adapt==0)return;
         boolean hasPayload=adapt==1 || adapt==3;
         boolean discontinuity=false;
@@ -99,7 +101,7 @@ final class IptvTs {
         if(adapt==3)off+=1+(udp[at+4]&255);
         if(off>=at+SIZE)return;
         if((udp[at+1]&0x40)!=0)off+=1+(udp[off]&255);
-        if(off+8>=at+SIZE)return;
+        if(off+8>=at+SIZE || (udp[at+1]&0xc0)!=0x40 || (udp[at+3]&0xc0)!=0)return;
         int table=udp[off]&255;
         int section=((udp[off+1]&0x0f)<<8)|(udp[off+2]&255);
         int end=Math.min(at+SIZE,off+3+section-4);
@@ -107,7 +109,7 @@ final class IptvTs {
             pat(udp,off,end);
             return;
         }
-        if(table!=2 || !pmtPids.contains(pid))return;
+        if(table!=2 || !pmtPids.contains(pid) || off+12>end)return;
         pmt(udp,off,end,pid);
     }
     private void pat(byte[] udp,int off,int end){
@@ -153,7 +155,7 @@ final class IptvTs {
     private static boolean video(String codec){
         return codec.contains("Video") || codec.contains("AVC") || codec.contains("HEVC");
     }
-    private static String codec(int type,byte[] data,int from,int to){
+    static String codec(int type,byte[] data,int from,int to){
         if(type==0x01 || type==0x02)return "MPEG-2 Video";
         if(type==0x1b)return "H.264 / AVC";
         if(type==0x24)return "H.265 / HEVC";

@@ -100,8 +100,7 @@ final class IptvAutoSystem {
         }
         IptvScanHit hit=probe.hit();
         if(hit!=null && hit.mpeg)
-            job.addStream(new IptvAutoHit(hit.group,hit.port,"",hit.format,true,hit.rtp,
-                "проверка известного адреса · "+hint.origin,"",new byte[0],System.nanoTime()));
+            job.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
     }
     private static MulticastSocket bind(Network network,String iface,String group,int port) throws Exception{
         MulticastSocket socket=new MulticastSocket(null);

@@ -1779,6 +1779,13 @@ public final class MainActivity extends Activity {
             }
         }
     }
+    private void accessLine(LinearLayout box,IptvServiceInfo.Access access){
+        String text=access==IptvServiceInfo.Access.UNKNOWN?"Шифрование не определено":access.text;
+        TextView status=label(box,text,13);
+        if(access==IptvServiceInfo.Access.FLAGGED)status.setTextColor(dark?0xffffc277:0xff904700);
+        else if(access==IptvServiceInfo.Access.CLEAR)status.setTextColor(dark?0xff70f1ce:0xff007460);
+        else status.setTextColor(dark?0xffafc3d9:0xff4a6078);
+    }
     private void autoHitRow(IptvAutoHit hit){
         LinearLayout box=card(devices,surface);
         label(box,IptvSearchView.streamTitle(hit),16).setTypeface(Typeface.DEFAULT_BOLD);
@@ -1787,6 +1794,7 @@ public final class MainActivity extends Activity {
         String rate=hit.bps>0?(hit.bps>=1_000_000?String.format(java.util.Locale.US,"%.1f Мбит/с",hit.bps/1_000_000f):(hit.bps/1000)+" кбит/с"):"битрейт ещё не измерен";
         label(box,hit.format+" · "+rate+(hit.sourceIp.isEmpty()?"":" · "+hit.sourceIp)+" · "+hit.origin,13);
         if(hit.mpeg){
+            accessLine(box,hit.scanHit().access);
             button(box,"Смотреть",v->playScanHit(hit.scanHit()));
             button(box,"Добавить в плейлист",v->addScanHit(hit.scanHit()));
         }
@@ -1796,6 +1804,7 @@ public final class MainActivity extends Activity {
         label(box,hit.group+":"+hit.port,16).setTypeface(Typeface.DEFAULT_BOLD);
         String rate=hit.bps>0?(hit.bps>=1_000_000?String.format(java.util.Locale.US,"%.1f Мбит/с",hit.bps/1_000_000f):(hit.bps/1000)+" кбит/с"):"битрейт ещё не измерен";
         label(box,hit.format+" · "+rate,13);
+        if(hit.mpeg)accessLine(box,hit.access);
         button(box,"Смотреть",v->playScanHit(hit));
         button(box,"Добавить в плейлист",v->addScanHit(hit));
     }

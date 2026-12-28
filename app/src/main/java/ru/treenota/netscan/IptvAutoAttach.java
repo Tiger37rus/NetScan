@@ -111,8 +111,7 @@ final class IptvAutoAttach {
         IptvScanHit hit=probe.hit();
         IptvAutoHint hint=run.iptvAuto.planned.get(Math.min(probeAt,run.iptvAuto.planned.size()-1));
         if(hit!=null && hit.mpeg)
-            run.iptvAuto.addStream(new IptvAutoHit(hit.group,hit.port,"",hit.format,true,hit.rtp,
-                "проверка известного адреса · "+hint.origin,"",new byte[0],clock.getAsLong()));
+            run.iptvAuto.addStream(new IptvAutoHit(hit,"проверка известного адреса · "+hint.origin));
         leave();
         probe=null;
         run.iptvAuto.take(discover);

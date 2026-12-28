@@ -34,7 +34,7 @@ final class IptvScan {
         return text(value(start)+index);
     }
     static boolean mpegTs(byte[] udp){
-        return new IptvTs().mediaOffset(udp)>=0;
+        return IptvTs.mediaOffset(udp)>=0;
     }
     static String format(byte[] udp){
         if(udp==null)return "формат не распознан";
@@ -72,6 +72,7 @@ final class IptvScan {
         int packets,bytes,mpegPackets,otherPackets;
         long firstNs,lastNs;
         boolean rtp;
+        private final IptvServiceInfo service=new IptvServiceInfo();
         Probe(String group,int port){this.group=group;this.port=port;}
         void accept(byte[] payload,long now){
             packets++;
@@ -80,6 +81,7 @@ final class IptvScan {
             lastNs=now;
             if(mpegTs(payload)){
                 mpegPackets++;
+                service.feed(payload);
                 if(payload!=null && payload.length>=12 && (payload[0]&0xc0)==0x80 && payload.length>12 && (payload[12]&255)==0x47)
                     rtp=true;
             }else otherPackets++;
@@ -90,7 +92,7 @@ final class IptvScan {
             if(firstNs>0 && lastNs>firstNs)bps=(int)(bytes*8_000_000_000L/(lastNs-firstNs));
             boolean mpeg=mpegPackets>0;
             String format=mpeg?(rtp?"RTP MPEG-TS":"MPEG-TS"):"UDP, формат не распознан";
-            return new IptvScanHit(group,port,mpeg,rtp,format,bps,packets);
+            return new IptvScanHit(group,port,mpeg,rtp,format,bps,packets,service.access());
         }
         String miss(){return NONE;}
     }

@@ -7,14 +7,25 @@ final class IptvAutoHit {
     final boolean mpeg,rtp;
     int bps,packets,bytes;
     long firstNs,lastNs;
+    private final IptvServiceInfo service;
+    private volatile IptvServiceInfo.Access access=IptvServiceInfo.Access.UNKNOWN;
+
+    IptvAutoHit(IptvScanHit hit,String origin){
+        group=hit.group;port=hit.port;sourceIp="";name="";
+        format=hit.format;mpeg=hit.mpeg;rtp=hit.rtp;this.origin=origin;
+        access=hit.access;bps=hit.bps;packets=hit.packets;
+        service=null;
+    }
     IptvAutoHit(String group,int port,String sourceIp,String format,boolean mpeg,boolean rtp,
                 String origin,String name,byte[] payload,long now){
         this.group=group;this.port=port;this.sourceIp=sourceIp==null?"":sourceIp;
         this.format=format;this.mpeg=mpeg;this.rtp=rtp;this.origin=origin;
         this.name=name==null?"":name;
+        service=new IptvServiceInfo();
         note(payload,now);
     }
     void note(byte[] payload,long now){
+        if(service!=null && mpeg){service.feed(payload);access=service.access();}
         packets++;
         bytes+=payload==null?0:payload.length;
         if(firstNs==0)firstNs=now;
@@ -23,6 +34,6 @@ final class IptvAutoHit {
     }
     String key(){return group+":"+port;}
     IptvScanHit scanHit(){
-        return new IptvScanHit(group,port,mpeg,rtp,format,bps,packets);
+        return new IptvScanHit(group,port,mpeg,rtp,format,bps,packets,access);
     }
 }
